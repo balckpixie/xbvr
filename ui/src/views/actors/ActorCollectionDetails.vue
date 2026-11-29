@@ -14,21 +14,6 @@
 
     <div class="modal-card actor-collection-modal">
       <section class="modal-card-body">
-        <div class="top-controls">
-          <div class="is-flex" style="gap: 0.25rem; flex-wrap: wrap;">
-            <span class="tag is-dark is-light" v-if="currentPlayingFile">
-              Playing: {{ currentPlayingFile.filename }}
-            </span>
-          </div>
-          <button
-            rounded
-            class="button is-outlined is-small"
-            @click="hideRightPane = !hideRightPane"
-          >
-            {{ hideRightPane ? 'Show' : 'Hide' }} Detail
-          </button>
-        </div>
-
         <splitpanes
           class="default-theme"
           style="flex: 1; min-height: 0; height: 100%;"
@@ -162,11 +147,18 @@
                       </div>
                     </div>
                   </div>
+                  <div v-if="currentPlayingFile" class="player-playing-file-row">
+                    <span class="tag player-playing-tag" :title="currentPlayingFile.filename">
+                      <b-icon pack="mdi" icon="play" size="is-small" class="mr-1" />
+                      Playing: {{ currentPlayingFile.filename }}
+                    </span>
+                  </div>
                 </div>
               </div>
 
               <!-- 下段タブスイッチャー (Gallery / Player) -->
               <div class="media-switcher-bar">
+                <div class="media-switcher-spacer"></div>
                 <div class="media-switcher-group">
                   <button
                     type="button"
@@ -189,6 +181,18 @@
                     <b-icon pack="mdi" icon="play-circle-outline" size="is-small" />
                     <span>Player</span>
                     <span v-if="currentPlayingFile" class="media-playing-dot" title="Playing"></span>
+                  </button>
+                </div>
+                <div class="media-switcher-right">
+                  <button
+                    type="button"
+                    class="detail-toggle-btn"
+                    :class="{ 'is-collapsed': hideRightPane }"
+                    :title="hideRightPane ? '詳細ペインを表示' : '詳細ペインを隠す'"
+                    @click="hideRightPane = !hideRightPane"
+                  >
+                    <b-icon pack="mdi" :icon="hideRightPane ? 'chevron-left' : 'chevron-right'" size="is-small" />
+                    <span>{{ hideRightPane ? 'Show Detail' : 'Hide Detail' }}</span>
                   </button>
                 </div>
               </div>
@@ -1360,13 +1364,6 @@ export default {
   border-radius: 0;
 }
 
-.top-controls {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 0.5rem;
-}
-
 .left-pane-inner {
   height: 100%;
   display: flex;
@@ -1408,9 +1405,48 @@ export default {
 
 .media-switcher-bar {
   flex-shrink: 0;
-  display: flex;
-  justify-content: center;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
   align-items: center;
+  gap: 0.5rem;
+}
+
+.media-switcher-right {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.detail-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px solid #353945;
+  background: #1b1e25;
+  color: #d1d5db;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.detail-toggle-btn:hover {
+  background: #272b36;
+  border-color: #4b5563;
+  color: #ffffff;
+}
+
+.detail-toggle-btn.is-collapsed {
+  background: rgba(121, 87, 213, 0.2);
+  border-color: #7957d5;
+  color: #e9d5ff;
+}
+
+.detail-toggle-btn.is-collapsed:hover {
+  background: rgba(121, 87, 213, 0.35);
+  color: #ffffff;
 }
 
 .media-switcher-group {
@@ -1678,6 +1714,25 @@ export default {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.player-playing-file-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.player-playing-tag {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: #272a34 !important;
+  color: #d1d5db !important;
+  border: 1px solid #353945;
+  font-size: 0.72rem;
+  height: auto;
+  padding: 0.2rem 0.55rem;
 }
 
 .play-all-btn.is-active {
