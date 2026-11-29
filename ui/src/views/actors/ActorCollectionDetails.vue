@@ -1661,7 +1661,7 @@ export default {
   border-radius: 8px;
   color: #e6e8ef;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-  transition: padding 0.18s ease, box-shadow 0.2s ease;
+  transition: box-shadow 0.2s ease;
 }
 
 .actor-header.is-compact {
@@ -1695,7 +1695,6 @@ export default {
   object-fit: cover;
   border-radius: 6px;
   display: block;
-  transition: width 0.18s ease, height 0.18s ease;
 }
 
 .actor-header.is-compact .actor-avatar {
