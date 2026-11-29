@@ -208,7 +208,7 @@
                   class="actor-header"
                   :class="{
                     'is-compact': isActorHeaderCompact,
-                    'is-overlay': isActorHeaderCollapsed && isActorHeaderHovered
+                    'is-header-overlay': isActorHeaderCollapsed && isActorHeaderHovered
                   }"
                   @mouseenter="onActorHeaderMouseEnter"
                   @mouseleave="onActorHeaderMouseLeave"
@@ -1668,18 +1668,14 @@ export default {
   padding: 0.45rem 0.65rem;
 }
 
-.actor-header.is-overlay {
+.actor-header.is-header-overlay {
   position: absolute;
   top: 0;
   left: 0;
   right: 0;
-  width: 100%;
-  height: auto;
-  min-height: 100%;
+  bottom: auto;
   z-index: 30;
-  background: #262a35;
-  border-color: #4b5266;
-  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.75);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.65);
 }
 
 .actor-header-layout {
