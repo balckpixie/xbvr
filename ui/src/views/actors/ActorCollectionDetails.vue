@@ -1422,9 +1422,9 @@ export default {
   gap: 0.3rem;
   padding: 6px 12px;
   border-radius: 8px;
-  border: 1px solid #353945;
-  background: #1b1e25;
-  color: #d1d5db;
+  border: 1px solid #4b5563;
+  background: #232732;
+  color: #e5e7eb;
   font-size: 0.8rem;
   font-weight: 600;
   cursor: pointer;
@@ -1433,19 +1433,21 @@ export default {
 }
 
 .detail-toggle-btn:hover {
-  background: #272b36;
-  border-color: #4b5563;
+  background: #2f3544;
+  border-color: #6b7280;
   color: #ffffff;
 }
 
 .detail-toggle-btn.is-collapsed {
-  background: rgba(121, 87, 213, 0.2);
-  border-color: #7957d5;
-  color: #e9d5ff;
+  background: #7957d5;
+  border-color: #8b6ce0;
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(121, 87, 213, 0.45);
 }
 
 .detail-toggle-btn.is-collapsed:hover {
-  background: rgba(121, 87, 213, 0.35);
+  background: #8b6ce0;
+  border-color: #a78bfa;
   color: #ffffff;
 }
 
