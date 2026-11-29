@@ -229,8 +229,8 @@
                     <div class="actor-header-main">
                       <div class="actor-title-row">
                         <div class="actor-name-wrap">
-                          <span class="actor-name">{{ actor.name }}</span>
-                          <span v-if="actor.furigana" class="actor-furigana">({{ actor.furigana }})</span>
+                          <span class="actor-name" :title="actor.name">{{ actor.name }}</span>
+                          <span v-if="actor.furigana" class="actor-furigana" :title="actor.furigana">({{ actor.furigana }})</span>
                         </div>
                         <div class="actor-top-right">
                           <div class="overall-rating-pill">
@@ -1765,33 +1765,46 @@ export default {
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 .actor-name-wrap {
   display: flex;
   align-items: baseline;
   gap: 0.45rem;
+  flex: 1;
   min-width: 0;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow: hidden;
 }
 
 .actor-name {
   font-size: 1.25rem;
   font-weight: 700;
   color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex-shrink: 1;
 }
 
 .actor-furigana {
   font-size: 0.9rem;
   color: #9ca3af;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex-shrink: 999;
 }
 
 .actor-top-right {
   display: flex;
   align-items: center;
   gap: 0.45rem;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
 }
 
 .overall-rating-pill {
