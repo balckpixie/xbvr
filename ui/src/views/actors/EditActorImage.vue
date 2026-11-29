@@ -80,6 +80,21 @@
                   <b-icon pack="mdi" icon="delete-outline" size="is-small" />
                   <span>{{ $t('Delete') }}</span>
                 </button>
+                <button
+                  type="button"
+                  class="action-btn is-warning"
+                  :disabled="images.length === 0 || isDeletingBroken"
+                  @click="deleteBrokenImages()"
+                  title="リンクが切れている画像を一括削除"
+                >
+                  <b-icon
+                    pack="mdi"
+                    :icon="(isDeletingBroken || isCheckingBroken) ? 'loading' : 'image-broken-variant'"
+                    size="is-small"
+                    :custom-class="(isDeletingBroken || isCheckingBroken) ? 'mdi-spin' : ''"
+                  />
+                  <span>リンク切れ削除<template v-if="brokenImageUrls.length > 0"> ({{ brokenImageUrls.length }})</template></span>
+                </button>
               </div>
             </div>
 
@@ -120,9 +135,10 @@
                 v-for="(imgUrl, i) in images"
                 :key="`${imgUrl}-${i}`"
                 class="actor-thumb-item"
-                :class="{ 'is-active': carouselSlide === i }"
+                :class="{ 'is-active': carouselSlide === i, 'is-broken': isBrokenImage(imgUrl) }"
                 @click="selectSlide(i)"
               >
+                <span v-if="isBrokenImage(imgUrl)" class="thumb-broken-badge" title="リンク切れ">!</span>
                 <vue-load-image>
                   <img slot="image" :src="getIndicatorURL(i)" alt="Thumb" />
                   <img slot="preloader" src="/ui/images/blank.png" alt="Loading" />
@@ -356,7 +372,10 @@ export default {
       newKeyword: '',
       carouselSlide: 0,
       isSearching: false,
-      viewMode: 'integrated'
+      viewMode: 'integrated',
+      brokenImageUrls: [],
+      isCheckingBroken: false,
+      isDeletingBroken: false
     }
   },
   computed: {
@@ -375,11 +394,17 @@ export default {
     }
   },
   watch: {
-    images (next) {
-      if (next.length === 0) {
-        this.carouselSlide = 0
-      } else if (this.carouselSlide >= next.length) {
-        this.carouselSlide = next.length - 1
+    images: {
+      immediate: true,
+      handler (next) {
+        if (next.length === 0) {
+          this.carouselSlide = 0
+        } else if (this.carouselSlide >= next.length) {
+          this.carouselSlide = next.length - 1
+        }
+        const nextSet = new Set(next)
+        this.brokenImageUrls = this.brokenImageUrls.filter(u => nextSet.has(u))
+        this.detectBrokenImages(next)
       }
     }
   },
@@ -522,6 +547,105 @@ export default {
         }
       }).json().then(data => {
         this.syncUpdatedActor(data)
+      })
+    },
+    isBrokenImage (url) {
+      return this.brokenImageUrls.includes(url)
+    },
+    probeImageUrl (url) {
+      return new Promise(resolve => {
+        const img = new Image()
+        let settled = false
+        const finish = (isOk) => {
+          if (settled) return
+          settled = true
+          clearTimeout(timer)
+          img.onload = null
+          img.onerror = null
+          resolve(isOk)
+        }
+        const timer = setTimeout(() => finish(false), 10000)
+        img.onload = () => finish(true)
+        img.onerror = () => finish(false)
+        img.src = this.getImageURL(url, 'x85')
+      })
+    },
+    async detectBrokenImages (targetList = this.images) {
+      if (!Array.isArray(targetList) || targetList.length === 0) {
+        this.brokenImageUrls = []
+        return []
+      }
+      const seq = (this._brokenCheckSeq || 0) + 1
+      this._brokenCheckSeq = seq
+      this.isCheckingBroken = true
+      const promise = (async () => {
+        const uniqueUrls = Array.from(new Set(targetList))
+        const results = await Promise.all(
+          uniqueUrls.map(async url => ({ url, ok: await this.probeImageUrl(url) }))
+        )
+        const broken = results.filter(r => !r.ok).map(r => r.url)
+        if (!this._isDestroyed && this._brokenCheckSeq === seq) {
+          this.brokenImageUrls = broken
+        }
+        return broken
+      })().finally(() => {
+        if (!this._isDestroyed && this._brokenCheckSeq === seq) {
+          this.isCheckingBroken = false
+        }
+      })
+      this._brokenCheckPromise = promise
+      return promise
+    },
+    async deleteBrokenImages () {
+      if (this.images.length === 0 || this.isDeletingBroken) return
+      const broken = this.isCheckingBroken && this._brokenCheckPromise
+        ? await this._brokenCheckPromise
+        : await this.detectBrokenImages(this.images)
+
+      if (!broken || broken.length === 0) {
+        this.$buefy.toast.open({
+          message: 'リンク切れの画像は見つかりませんでした',
+          type: 'is-info'
+        })
+        return
+      }
+
+      this.$buefy.dialog.confirm({
+        title: 'リンク切れ画像の一括削除',
+        message: `リンクが切れている画像 ${broken.length} 件を削除しますか？`,
+        confirmText: '削除する',
+        cancelText: 'キャンセル',
+        type: 'is-danger',
+        hasIcon: true,
+        onConfirm: async () => {
+          this.isDeletingBroken = true
+          try {
+            let latestActor = null
+            for (const url of broken) {
+              latestActor = await ky.delete('/api/actor/delimage', {
+                json: {
+                  actor_id: this.actor.id,
+                  url
+                }
+              }).json()
+            }
+            if (latestActor) {
+              this.syncUpdatedActor(latestActor)
+            }
+            this.brokenImageUrls = []
+            this.$buefy.toast.open({
+              message: `${broken.length}件のリンク切れ画像を削除しました`,
+              type: 'is-success'
+            })
+          } catch (e) {
+            this.$buefy.toast.open({
+              message: 'リンク切れ画像の削除中にエラーが発生しました',
+              type: 'is-danger'
+            })
+          } finally {
+            this.isDeletingBroken = false
+          }
+        }
       })
     },
     setActorImage () {
@@ -947,6 +1071,18 @@ export default {
   color: #ffffff;
 }
 
+.action-btn.is-warning {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: #f59e0b;
+  color: #fde68a;
+}
+
+.action-btn.is-warning:hover:not(:disabled) {
+  background: #d97706;
+  border-color: #f59e0b;
+  color: #ffffff;
+}
+
 /* 左ペイン: ステージ・サムネイル・Main/Faceプレビュー */
 .actor-stage {
   position: relative;
@@ -1020,6 +1156,7 @@ export default {
 }
 
 .actor-thumb-item {
+  position: relative;
   flex: 0 0 auto;
   width: 62px;
   height: 76px;
@@ -1033,6 +1170,28 @@ export default {
   display: flex;
   align-items: center;
   justify-content: center;
+}
+
+.actor-thumb-item.is-broken {
+  border-color: #ef4444;
+  opacity: 0.85;
+}
+
+.thumb-broken-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  z-index: 2;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: #ef4444;
+  color: #ffffff;
+  font-size: 0.68rem;
+  font-weight: 800;
+  line-height: 16px;
+  text-align: center;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
 }
 
 .actor-thumb-item:hover {
