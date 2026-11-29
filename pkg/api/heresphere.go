@@ -1718,11 +1718,14 @@ func (i HeresphereResource) getHeresphereActor(req *restful.Request, resp *restf
 				resolution = strconv.Itoa(file.VideoHeight / 2)
 			}
 
-			mediaName := fmt.Sprintf("%d. %s", len(media)+1, scene.Title)
-			if len(videoFiles) > 1 {
-				mediaName = fmt.Sprintf("%d. %s (Part %d/%d)", len(media)+1, scene.Title, fileIdx+1, len(videoFiles))
+			sceneCode := strings.TrimSpace(scene.SceneID)
+			if sceneCode == "" {
+				sceneCode = fmt.Sprintf("%d", scene.ID)
 			}
-			mediaName = fmt.Sprintf("%s [%vp - %s]", mediaName, resolution, humanize.Bytes(uint64(file.Size)))
+			mediaName := fmt.Sprintf("%s %s", sceneCode, scene.Title)
+			if len(videoFiles) > 1 {
+				mediaName = fmt.Sprintf("%s (Part%d/%d) %s", sceneCode, fileIdx+1, len(videoFiles), scene.Title)
+			}
 
 			media = append(media, HeresphereMedia{
 				Name: mediaName,
@@ -1738,6 +1741,10 @@ func (i HeresphereResource) getHeresphereActor(req *restful.Request, resp *restf
 			})
 			totalDuration += file.VideoDuration
 		}
+	}
+
+	for idx := range media {
+		media[idx].Name = fmt.Sprintf("File %d/%d %s", idx+1, len(media), media[idx].Name)
 	}
 
 	thumbImg := strings.TrimSpace(actor.ImageUrl)
