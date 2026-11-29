@@ -190,7 +190,7 @@ import VueSelectImage from 'vue-select-image'
 // require('vue-select-image/dist/vue-select-image.css')
 
 const SiteEnum = Object.freeze({
-  GOOGLE: 'Google',
+  DUCKDUCKGO: 'DuckDuckGo',
   BING: 'Bing'
 })
 
@@ -232,7 +232,7 @@ export default {
       // selectOne: false
 
       SiteEnum,
-      selectedSite: SiteEnum.GOOGLE,
+      selectedSite: SiteEnum.DUCKDUCKGO,
       categories: ['AV', 'PORN', 'SEXY', 'ERO', 'NAKED', 'CUTE', 'NIPPLE', 'OPPAI', 'BOOBS', 'BUSTY', 'FACE', 'FANZA', 'GRAVURE', 'FULL BODY', 'CLOSE UP', 'BODY SHOT'],
       selectedKeywords: [],
 
