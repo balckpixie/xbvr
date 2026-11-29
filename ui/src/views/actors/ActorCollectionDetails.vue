@@ -1137,6 +1137,12 @@ export default {
       if (idx >= 0) {
         this.$set(this.detailedScenes, idx, updatedScene)
       }
+      if (this.actor && Array.isArray(this.actor.scenes)) {
+        const aIdx = this.actor.scenes.findIndex(sc => sc.id === updatedScene.id)
+        if (aIdx >= 0) {
+          this.$set(this.actor.scenes, aIdx, Object.assign({}, this.actor.scenes[aIdx], updatedScene))
+        }
+      }
       if (this.selectedScene && this.selectedScene.id === updatedScene.id) {
         this.selectedScene = updatedScene
       }
@@ -1144,6 +1150,21 @@ export default {
         this.currentPlayingScene = updatedScene
       }
       this.$store.commit('sceneList/updateScene', updatedScene)
+    },
+    removeFileFromSceneList (sceneId, fileId) {
+      const stripFile = (sc) => {
+        if (!sc || !Array.isArray(sc.file)) return sc
+        return Object.assign({}, sc, {
+          file: sc.file.filter(f => f && f.id !== fileId)
+        })
+      }
+      const idx = this.detailedScenes.findIndex(sc => sc.id === sceneId)
+      if (idx >= 0) {
+        this.$set(this.detailedScenes, idx, stripFile(this.detailedScenes[idx]))
+      }
+      if (this.selectedScene && this.selectedScene.id === sceneId) {
+        this.selectedScene = stripFile(this.selectedScene)
+      }
     },
     unmatchFile (file) {
       this.$buefy.dialog.confirm({
@@ -1165,10 +1186,23 @@ export default {
         message: `You're about to remove file <strong>${file.filename}</strong> from <strong>disk</strong>.`,
         type: 'is-danger',
         hasIcon: true,
-        onConfirm: () => {
-          ky.delete(`/api/files/file/${file.id}`).json().then(data => {
-            this.replaceSceneInList(data)
-          })
+        onConfirm: async () => {
+          const wasPlaying = this.currentPlayingFile && this.currentPlayingFile.id === file.id
+          if (wasPlaying) {
+            this.stopAndResetPlayer()
+            await new Promise(resolve => setTimeout(resolve, 150))
+          }
+          try {
+            const data = await ky.delete(`/api/files/file/${file.id}`).json()
+            if (data && data.id) {
+              this.replaceSceneInList(data)
+            } else if (file.scene_id) {
+              this.removeFileFromSceneList(file.scene_id, file.id)
+            }
+          } catch (e) {
+            console.error('Failed to delete file:', e)
+            this.$buefy.toast.open({ message: 'ファイルの削除に失敗しました', type: 'is-danger' })
+          }
         }
       })
     },
