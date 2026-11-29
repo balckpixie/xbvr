@@ -450,7 +450,7 @@ export default {
       filteredSites: [],
       filteredAttributes: [],
       enrichingAll: false,
-      actorGenreOptions: ['美少女', 'お姉さん', '癒し', 'グラマー', '爆乳', '人妻', 'ハーフ', '欧米', 'エロ', '肉感'],
+      actorGenreOptions: ['美少女', 'お姉さん', '癒し', 'グラマー', '爆乳', '人妻', 'ハーフ', '欧米', 'エロ', '肉感', '乳首'],
       sections: {
         actorTags: true,
         cupSizes: true,

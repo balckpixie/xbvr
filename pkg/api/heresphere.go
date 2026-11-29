@@ -1701,7 +1701,7 @@ func (i HeresphereResource) writeHeresphereCollection2Library(req *restful.Reque
 	}
 
 	// ジャンルタグ別グループ
-	genreGroups := []string{"美少女", "お姉さん", "癒し", "グラマー", "爆乳", "人妻", "ハーフ", "欧米", "エロ", "肉感"}
+	genreGroups := []string{"美少女", "お姉さん", "癒し", "グラマー", "爆乳", "人妻", "ハーフ", "欧米", "エロ", "肉感", "乳首"}
 	for _, tag := range genreGroups {
 		list := buildActorURLList(models.RequestActorList{
 			Tags:     []optional.String{optional.NewString(tag)},
