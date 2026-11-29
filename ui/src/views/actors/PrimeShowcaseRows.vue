@@ -24,7 +24,31 @@
       </div>
     </section>
 
-    <!-- 2. ランキング：総合 -->
+    <!-- 2. 新着 -->
+    <section v-if="newActors.length > 0" class="prime-row-section">
+      <div class="prime-row-header">
+        <div class="prime-row-title-wrap">
+          <span class="prime-row-badge is-new">NEW</span>
+          <h3 class="prime-row-title">新着</h3>
+          <span class="prime-row-sub">直近で登録されたActor（最大50件）</span>
+        </div>
+        <div class="prime-row-nav-btns">
+          <button type="button" class="prime-row-arrow-sm" @click="scrollRow('new', -1)" title="前へ">&#9664;</button>
+          <button type="button" class="prime-row-arrow-sm" @click="scrollRow('new', 1)" title="次へ">&#9654;</button>
+        </div>
+      </div>
+      <div class="prime-row-viewport">
+        <button type="button" class="prime-edge-btn is-left" @click="scrollRow('new', -1)" aria-label="Previous">&#10094;</button>
+        <div ref="newTrack" class="prime-row-track">
+          <div v-for="actor in newActors" :key="`new-${actor.id}`" class="prime-row-card-item" :style="rowCardStyle">
+            <ActorCard :actor="actor" :showFace="showFace" :actorList="newActors" />
+          </div>
+        </div>
+        <button type="button" class="prime-edge-btn is-right" @click="scrollRow('new', 1)" aria-label="Next">&#10095;</button>
+      </div>
+    </section>
+
+    <!-- 3. ランキング：総合 -->
     <section v-if="overallRankingRow && overallRankingRow.actors.length > 0" class="prime-row-section">
       <div class="prime-row-header">
         <div class="prime-row-title-wrap">
@@ -164,6 +188,7 @@ export default {
   data () {
     return {
       pickupActors: [],
+      newActors: [],
       rankingRows: RANKING_DEFS.map(def => ({ ...def, actors: [] })),
       recentActors: [],
       activeDetailRankKey: 'rank_face',
@@ -269,13 +294,17 @@ export default {
         const pickupPromise = ky.post('/api/actor/list', {
           json: this.baseQuery({ sort: 'random', min_avail: 1, limit: 50 })
         }).json()
+        const newPromise = ky.post('/api/actor/list', {
+          json: this.baseQuery({ sort: 'added_desc', limit: 50 })
+        }).json()
         const rankingPromises = RANKING_DEFS.map(def =>
           ky.post('/api/actor/list', {
             json: this.baseQuery({ sort: def.sort, limit: 50 })
           }).json()
         )
-        const [pickupRes, ...rankingResList] = await Promise.all([pickupPromise, ...rankingPromises])
+        const [pickupRes, newRes, ...rankingResList] = await Promise.all([pickupPromise, newPromise, ...rankingPromises])
         this.pickupActors = (pickupRes && Array.isArray(pickupRes.actors)) ? pickupRes.actors.slice(0, 50) : []
+        this.newActors = (newRes && Array.isArray(newRes.actors)) ? newRes.actors.slice(0, 50) : []
         this.rankingRows = RANKING_DEFS.map((def, idx) => {
           const res = rankingResList[idx]
           const rawActors = (res && Array.isArray(res.actors)) ? res.actors : []
@@ -307,6 +336,7 @@ export default {
       const mergeActor = (a) => (a && a.id === updated.id ? Object.assign({}, a, updated) : a)
 
       this.pickupActors = this.pickupActors.map(mergeActor)
+      this.newActors = this.newActors.map(mergeActor)
       this.rankingRows = this.rankingRows.map(row => ({
         ...row,
         actors: Array.isArray(row.actors) ? row.actors.map(mergeActor) : []
@@ -330,6 +360,8 @@ export default {
       let el = null
       if (key === 'pickup') {
         el = this.$refs.pickupTrack
+      } else if (key === 'new') {
+        el = this.$refs.newTrack
       } else if (key === 'recent') {
         el = this.$refs.recentTrack
       } else {
@@ -384,6 +416,10 @@ export default {
 
 .prime-row-badge.is-pickup {
   background: #00a8e1;
+}
+
+.prime-row-badge.is-new {
+  background: #10b981;
 }
 
 .prime-row-badge.is-ranking {
