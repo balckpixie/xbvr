@@ -1723,15 +1723,11 @@ export default {
   gap: 0.85rem;
 }
 
-.actor-header.is-compact .actor-header-layout {
-  align-items: center;
-  gap: 0.7rem;
-}
-
 .actor-avatar {
   width: 118px;
   height: 142px;
   object-fit: cover;
+  object-position: top center;
   border-radius: 6px;
   display: block;
   transition: width 0.2s ease, height 0.2s ease;
@@ -1740,7 +1736,6 @@ export default {
 .actor-header.is-compact .actor-avatar {
   width: 64px;
   height: 64px;
-  object-position: top center;
 }
 
 .actor-rating-genres-collapse {
