@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/dustin/go-humanize"
 	restfulspec "github.com/emicklei/go-restful-openapi/v2"
@@ -1326,9 +1327,117 @@ func (i HeresphereResource) getHeresphereMenu(req *restful.Request, resp *restfu
 }
 
 var (
-	heresphereModeMu sync.RWMutex
-	heresphereModes  = map[string]string{}
+	heresphereModeMu            sync.RWMutex
+	heresphereModes             = map[string]string{}
+	heresphereLastPlayedMu      sync.RWMutex
+	heresphereLastPlayedFiles   = map[string]uint{}
+	heresphereDeleteRequestsMu  sync.Mutex
 )
+
+const heresphereDeleteRequestsKVKey = "custom_heresphere_delete_requests"
+
+type HeresphereDeleteRequestItem struct {
+	FileID      uint   `json:"file_id"`
+	ActorID     uint   `json:"actor_id"`
+	ActorName   string `json:"actor_name"`
+	SceneDBID   uint   `json:"scene_db_id"`
+	SceneID     string `json:"scene_id"`
+	SceneTitle  string `json:"scene_title"`
+	Filename    string `json:"filename"`
+	Path        string `json:"path"`
+	Size        int64  `json:"size"`
+	RequestedAt string `json:"requested_at"`
+}
+
+func recordHeresphereLastPlayedFile(req *restful.Request, fileID uint) {
+	if fileID == 0 {
+		return
+	}
+	ip := getHeresphereClientIP(req)
+	heresphereLastPlayedMu.Lock()
+	heresphereLastPlayedFiles[ip] = fileID
+	heresphereLastPlayedMu.Unlock()
+}
+
+func getHeresphereLastPlayedFile(req *restful.Request) uint {
+	ip := getHeresphereClientIP(req)
+	heresphereLastPlayedMu.RLock()
+	id := heresphereLastPlayedFiles[ip]
+	heresphereLastPlayedMu.RUnlock()
+	return id
+}
+
+func loadHeresphereDeleteRequestsLocked(db *gorm.DB) []HeresphereDeleteRequestItem {
+	var kv models.KV
+	if err := db.Where(&models.KV{Key: heresphereDeleteRequestsKVKey}).First(&kv).Error; err != nil || kv.Value == "" {
+		return []HeresphereDeleteRequestItem{}
+	}
+	var items []HeresphereDeleteRequestItem
+	if err := json.Unmarshal([]byte(kv.Value), &items); err != nil {
+		return []HeresphereDeleteRequestItem{}
+	}
+	return items
+}
+
+func saveHeresphereDeleteRequestsLocked(db *gorm.DB, items []HeresphereDeleteRequestItem) {
+	raw, err := json.Marshal(items)
+	if err != nil {
+		return
+	}
+	kv := models.KV{Key: heresphereDeleteRequestsKVKey, Value: string(raw)}
+	db.Save(&kv)
+}
+
+func getHeresphereDeleteRequestSet() map[uint]bool {
+	heresphereDeleteRequestsMu.Lock()
+	defer heresphereDeleteRequestsMu.Unlock()
+
+	db, _ := models.GetDB()
+	defer db.Close()
+	items := loadHeresphereDeleteRequestsLocked(db)
+	set := make(map[uint]bool, len(items))
+	for _, it := range items {
+		set[it.FileID] = true
+	}
+	return set
+}
+
+func addHeresphereDeleteRequest(item HeresphereDeleteRequestItem) {
+	if item.FileID == 0 {
+		return
+	}
+	heresphereDeleteRequestsMu.Lock()
+	defer heresphereDeleteRequestsMu.Unlock()
+
+	db, _ := models.GetDB()
+	defer db.Close()
+	items := loadHeresphereDeleteRequestsLocked(db)
+	for idx := range items {
+		if items[idx].FileID == item.FileID {
+			items[idx] = item
+			saveHeresphereDeleteRequestsLocked(db, items)
+			return
+		}
+	}
+	items = append([]HeresphereDeleteRequestItem{item}, items...)
+	saveHeresphereDeleteRequestsLocked(db, items)
+}
+
+func removeHeresphereDeleteRequest(fileID uint) {
+	heresphereDeleteRequestsMu.Lock()
+	defer heresphereDeleteRequestsMu.Unlock()
+
+	db, _ := models.GetDB()
+	defer db.Close()
+	items := loadHeresphereDeleteRequestsLocked(db)
+	next := make([]HeresphereDeleteRequestItem, 0, len(items))
+	for _, it := range items {
+		if it.FileID != fileID {
+			next = append(next, it)
+		}
+	}
+	saveHeresphereDeleteRequestsLocked(db, next)
+}
 
 func getHeresphereClientIP(req *restful.Request) string {
 	if xff := req.HeaderParameter("X-Forwarded-For"); xff != "" {
@@ -1592,7 +1701,7 @@ func (i HeresphereResource) writeHeresphereCollection2Library(req *restful.Reque
 	}
 
 	// ジャンルタグ別グループ
-	genreGroups := []string{"美少女", "お姉さん", "癒し", "グラマー", "爆乳", "人妻", "ハーフ", "欧米", "エロ"}
+	genreGroups := []string{"美少女", "お姉さん", "癒し", "グラマー", "爆乳", "人妻", "ハーフ", "欧米", "エロ", "肉感"}
 	for _, tag := range genreGroups {
 		list := buildActorURLList(models.RequestActorList{
 			Tags:     []optional.String{optional.NewString(tag)},
@@ -1667,6 +1776,13 @@ func (i HeresphereResource) getHeresphereActor(req *restful.Request, resp *restf
 		return
 	}
 
+	var requestData HereSphereAuthRequest
+	if len(RequestBody) > 0 {
+		if err := json.Unmarshal(RequestBody, &requestData); err != nil {
+			log.Warnf("Error decoding heresphere actor POST request: %v %s", err, req.Request.RequestURI)
+		}
+	}
+
 	dnt := ""
 	if !config.Config.Interfaces.DeoVR.TrackWatchTime {
 		dnt = "?dnt=true"
@@ -1687,10 +1803,15 @@ func (i HeresphereResource) getHeresphereActor(req *restful.Request, resp *restf
 	proto := getProto(req)
 	host := req.Request.Host
 
-	var media []HeresphereMedia
-	var totalDuration float64
+	type actorMediaEntry struct {
+		file  models.File
+		scene models.Scene
+		name  string
+	}
+	var entries []actorMediaEntry
+	var firstDuration float64
 	var firstProjection string
-	hasFirstProjection := false
+	hasFirstFile := false
 	latestRelease := ""
 	latestAdded := ""
 
@@ -1708,43 +1829,82 @@ func (i HeresphereResource) getHeresphereActor(req *restful.Request, resp *restf
 		}
 
 		for fileIdx, file := range videoFiles {
-			if !hasFirstProjection {
+			if !hasFirstFile {
 				firstProjection = file.VideoProjection
-				hasFirstProjection = true
-			}
-
-			resolution := strconv.Itoa(file.VideoHeight)
-			if file.VideoProjection == "360_tb" {
-				resolution = strconv.Itoa(file.VideoHeight / 2)
+				firstDuration = file.VideoDuration
+				hasFirstFile = true
 			}
 
 			sceneCode := strings.TrimSpace(scene.SceneID)
 			if sceneCode == "" {
 				sceneCode = fmt.Sprintf("%d", scene.ID)
 			}
-			mediaName := fmt.Sprintf("%s %s", sceneCode, scene.Title)
+			// HereSphere の Multipart Encodings パーサーが半角 '/' を複数含む名前に干渉しないよう、
+			// File X/Y 以降の半角 '/' は全角 '／' に置換する
+			safeCode := strings.ReplaceAll(sceneCode, "/", "／")
+			safeTitle := strings.ReplaceAll(scene.Title, "/", "／")
+			mediaName := fmt.Sprintf("%s %s", safeCode, safeTitle)
 			if len(videoFiles) > 1 {
-				mediaName = fmt.Sprintf("%s (Part%d/%d) %s", sceneCode, fileIdx+1, len(videoFiles), scene.Title)
+				mediaName = fmt.Sprintf("%s (Part%d／%d) %s", safeCode, fileIdx+1, len(videoFiles), safeTitle)
 			}
 
-			media = append(media, HeresphereMedia{
-				Name: mediaName,
-				Sources: []HeresphereSource{
-					{
-						Resolution: StringOrInt(resolution),
-						Height:     file.VideoHeight,
-						Width:      file.VideoWidth,
-						Size:       file.Size,
-						URL:        fmt.Sprintf("%s://%s/api/dms/file/%d%s", proto, host, file.ID, dnt),
-					},
-				},
+			entries = append(entries, actorMediaEntry{
+				file:  file,
+				scene: scene,
+				name:  mediaName,
 			})
-			totalDuration += file.VideoDuration
 		}
 	}
 
-	for idx := range media {
-		media[idx].Name = fmt.Sprintf("File %d/%d %s", idx+1, len(media), media[idx].Name)
+	// Collection2 では実ファイルを削除せず「削除要求フラグ」のみを立てる
+	if requestData.DeleteFiles != nil && *requestData.DeleteFiles {
+		lastFileID := getHeresphereLastPlayedFile(req)
+		if lastFileID > 0 {
+			for _, ent := range entries {
+				if ent.file.ID == lastFileID {
+					addHeresphereDeleteRequest(HeresphereDeleteRequestItem{
+						FileID:      ent.file.ID,
+						ActorID:     actor.ID,
+						ActorName:   actor.Name,
+						SceneDBID:   ent.scene.ID,
+						SceneID:     ent.scene.SceneID,
+						SceneTitle:  ent.scene.Title,
+						Filename:    ent.file.Filename,
+						Path:        ent.file.Path,
+						Size:        ent.file.Size,
+						RequestedAt: time.Now().Format("2006-01-02 15:04:05"),
+					})
+					log.Infof("Recorded HereSphere collection2 delete request: actor=%s file_id=%d filename=%s", actor.Name, ent.file.ID, ent.file.Filename)
+					break
+				}
+			}
+		}
+	}
+
+	deleteReqSet := getHeresphereDeleteRequestSet()
+	media := make([]HeresphereMedia, 0, len(entries))
+	totalCount := len(entries)
+	for idx, ent := range entries {
+		resolution := strconv.Itoa(ent.file.VideoHeight)
+		if ent.file.VideoProjection == "360_tb" {
+			resolution = strconv.Itoa(ent.file.VideoHeight / 2)
+		}
+		displayName := fmt.Sprintf("File %d/%d %s", idx+1, totalCount, ent.name)
+		if deleteReqSet[ent.file.ID] {
+			displayName = fmt.Sprintf("File %d/%d [削除要求済] %s", idx+1, totalCount, ent.name)
+		}
+		media = append(media, HeresphereMedia{
+			Name: displayName,
+			Sources: []HeresphereSource{
+				{
+					Resolution: StringOrInt(resolution),
+					Height:     ent.file.VideoHeight,
+					Width:      ent.file.VideoWidth,
+					Size:       ent.file.Size,
+					URL:        fmt.Sprintf("%s://%s/api/dms/file/%d%s", proto, host, ent.file.ID, dnt),
+				},
+			},
+		})
 	}
 
 	thumbImg := strings.TrimSpace(actor.ImageUrl)
@@ -1773,6 +1933,9 @@ func (i HeresphereResource) getHeresphereActor(req *restful.Request, resp *restf
 	}
 
 	var tags []HeresphereTag
+	if len(media) > 1 {
+		tags = append(tags, HeresphereTag{Name: "Feature:Multiple video files"})
+	}
 	if actor.CupSize != "" {
 		tags = append(tags, HeresphereTag{Name: "Cup:" + actor.CupSize})
 	}
@@ -1814,7 +1977,7 @@ func (i HeresphereResource) getHeresphereActor(req *restful.Request, resp *restf
 		ThumbnailImage:       thumbImg,
 		DateReleased:         latestRelease,
 		DateAdded:            latestAdded,
-		DurationMilliseconds: uint(totalDuration * 1000),
+		DurationMilliseconds: uint(firstDuration * 1000),
 		Rating:               actor.StarRating,
 		IsFavorite:           actor.Favourite,
 		Projection:           projection,

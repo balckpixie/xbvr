@@ -46,7 +46,7 @@
 import ky from 'ky'
 import StarRating from 'vue-star-rating'
 
-const GENRE_OPTIONS = ['美少女', 'お姉さん', '癒し', 'グラマー', '爆乳', '人妻', 'ハーフ', '欧米', 'エロ']
+const GENRE_OPTIONS = ['美少女', 'お姉さん', '癒し', 'グラマー', '爆乳', '人妻', 'ハーフ', '欧米', 'エロ', '肉感']
 
 export default {
   name: 'ActorRatingAndGenres',

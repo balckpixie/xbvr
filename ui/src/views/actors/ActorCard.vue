@@ -132,7 +132,7 @@ import ActorEditImageButton from '../../components/ActorEditImageButton.vue'
 export default {
   name: 'ActorCard',
   // Custom Black(顔表示用のprops追加)
-  props: { actor: Object, colleague: String, showFace: Boolean },
+  props: { actor: Object, colleague: String, showFace: Boolean, actorList: Array },
   // Custom End
 
   // Custom Black(Actor 画像編集ボタン追加)
@@ -228,7 +228,11 @@ export default {
     showDetails (actor) {
       if (this.$route && this.$route.name === 'actorsCollection') {
         this.recordRecentCollectionActor(actor)
-        this.$store.commit('overlay/showActorCollection', { actor: actor })
+        const listSnapshot = Array.isArray(this.actorList) ? [...this.actorList] : null
+        this.$store.commit('overlay/showActorCollection', {
+          actor: actor,
+          actors: listSnapshot
+        })
       } else {
         this.$store.commit('overlay/showActorDetails', { actor: actor })
       }

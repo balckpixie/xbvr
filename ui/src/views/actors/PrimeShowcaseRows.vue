@@ -17,7 +17,7 @@
         <button type="button" class="prime-edge-btn is-left" @click="scrollRow('pickup', -1)" aria-label="Previous">&#10094;</button>
         <div ref="pickupTrack" class="prime-row-track">
           <div v-for="actor in pickupActors" :key="`pickup-${actor.id}`" class="prime-row-card-item" :style="rowCardStyle">
-            <ActorCard :actor="actor" :showFace="showFace" />
+            <ActorCard :actor="actor" :showFace="showFace" :actorList="pickupActors" />
           </div>
         </div>
         <button type="button" class="prime-edge-btn is-right" @click="scrollRow('pickup', 1)" aria-label="Next">&#10095;</button>
@@ -42,7 +42,7 @@
         <div ref="track-rank_overall" class="prime-row-track">
           <div v-for="(actor, idx) in overallRankingRow.actors" :key="`rank_overall-${actor.id}`" class="prime-row-card-item" :style="rowCardStyle">
             <div class="prime-rank-num" :class="{ 'is-top3': idx < 3 }">{{ idx + 1 }}</div>
-            <ActorCard :actor="actor" :showFace="showFace" />
+            <ActorCard :actor="actor" :showFace="showFace" :actorList="overallRankingRow.actors" />
           </div>
         </div>
         <button type="button" class="prime-edge-btn is-right" @click="scrollRow('rank_overall', 1)" aria-label="Next">&#10095;</button>
@@ -79,7 +79,7 @@
         <div ref="track-rank_detail" class="prime-row-track">
           <div v-for="(actor, idx) in activeDetailRankingRow.actors" :key="`${activeDetailRankKey}-${actor.id}`" class="prime-row-card-item" :style="rowCardStyle">
             <div class="prime-rank-num" :class="{ 'is-top3': idx < 3 }">{{ idx + 1 }}</div>
-            <ActorCard :actor="actor" :showFace="showFace" />
+            <ActorCard :actor="actor" :showFace="showFace" :actorList="activeDetailRankingRow.actors" />
           </div>
         </div>
         <button type="button" class="prime-edge-btn is-right" @click="scrollRow('rank_detail', 1)" aria-label="Next">&#10095;</button>
@@ -104,7 +104,7 @@
         <div ref="track-rank_scene" class="prime-row-track">
           <div v-for="(actor, idx) in sceneRankingRow.actors" :key="`rank_scene-${actor.id}`" class="prime-row-card-item" :style="rowCardStyle">
             <div class="prime-rank-num" :class="{ 'is-top3': idx < 3 }">{{ idx + 1 }}</div>
-            <ActorCard :actor="actor" :showFace="showFace" />
+            <ActorCard :actor="actor" :showFace="showFace" :actorList="sceneRankingRow.actors" />
           </div>
         </div>
         <button type="button" class="prime-edge-btn is-right" @click="scrollRow('rank_scene', 1)" aria-label="Next">&#10095;</button>
@@ -128,7 +128,7 @@
         <button type="button" class="prime-edge-btn is-left" @click="scrollRow('recent', -1)" aria-label="Previous">&#10094;</button>
         <div ref="recentTrack" class="prime-row-track">
           <div v-for="actor in visibleRecentActors" :key="`recent-${actor.id}`" class="prime-row-card-item" :style="rowCardStyle">
-            <ActorCard :actor="actor" :showFace="showFace" />
+            <ActorCard :actor="actor" :showFace="showFace" :actorList="visibleRecentActors" />
           </div>
         </div>
         <button type="button" class="prime-edge-btn is-right" @click="scrollRow('recent', 1)" aria-label="Next">&#10095;</button>

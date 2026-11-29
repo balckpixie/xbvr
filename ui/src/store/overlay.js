@@ -28,7 +28,8 @@ const state = {
   },
   actorcollection: {
     show: false,
-    actor: null
+    actor: null,
+    actors: null
   },
   actoredit: {
     show: false,
@@ -101,10 +102,14 @@ const mutations = {
   },
   showActorCollection (state, payload) {
     state.actorcollection.actor = payload.actor
+    if (payload.actors !== undefined) {
+      state.actorcollection.actors = payload.actors
+    }
     state.actorcollection.show = true
   },
   hideActorCollection (state) {
     state.actorcollection.actor = null
+    state.actorcollection.actors = null
     state.actorcollection.show = false
   },
   editActorDetails (state, payload) {

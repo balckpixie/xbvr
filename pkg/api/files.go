@@ -58,6 +58,20 @@ func (i FilesResource) WebService() *restful.WebService {
 	ws.Route(ws.POST("/match").To(i.matchFile).
 		Metadata(restfulspec.KeyOpenAPITags, tags))
 
+	ws.Route(ws.GET("/heresphere_delete_requests").To(i.getHeresphereDeleteRequests).
+		Metadata(restfulspec.KeyOpenAPITags, tags))
+
+	ws.Route(ws.POST("/heresphere_delete_requests/dismiss/{file-id}").To(i.dismissHeresphereDeleteRequest).
+		Consumes("*/*").
+		Metadata(restfulspec.KeyOpenAPITags, tags))
+
+	ws.Route(ws.DELETE("/heresphere_delete_requests/{file-id}").To(i.executeHeresphereDeleteRequest).
+		Metadata(restfulspec.KeyOpenAPITags, tags))
+
+	ws.Route(ws.POST("/heresphere_delete_requests/execute_all").To(i.executeAllHeresphereDeleteRequests).
+		Consumes("*/*").
+		Metadata(restfulspec.KeyOpenAPITags, tags))
+
 	ws.Route(ws.POST("/unmatch").To(i.unmatchFile).
 		Metadata(restfulspec.KeyOpenAPITags, tags))
 
@@ -346,8 +360,76 @@ func (i FilesResource) removeFile(req *restful.Request, resp *restful.Response) 
 	if err != nil {
 		return
 	}
+	removeHeresphereDeleteRequest(uint(fileId))
 	scene := removeFileByFileId(uint(fileId))
 	resp.WriteHeaderAndEntity(http.StatusOK, scene)
+}
+
+func (i FilesResource) getHeresphereDeleteRequests(req *restful.Request, resp *restful.Response) {
+	heresphereDeleteRequestsMu.Lock()
+	defer heresphereDeleteRequestsMu.Unlock()
+
+	db, _ := models.GetDB()
+	defer db.Close()
+
+	items := loadHeresphereDeleteRequestsLocked(db)
+	validItems := make([]HeresphereDeleteRequestItem, 0, len(items))
+	changed := false
+	for _, it := range items {
+		var f models.File
+		if err := db.Where("id = ?", it.FileID).First(&f).Error; err == nil && f.ID > 0 {
+			validItems = append(validItems, it)
+		} else {
+			changed = true
+		}
+	}
+	if changed {
+		saveHeresphereDeleteRequestsLocked(db, validItems)
+	}
+
+	resp.WriteHeaderAndEntity(http.StatusOK, map[string]interface{}{
+		"items": validItems,
+		"total": len(validItems),
+	})
+}
+
+func (i FilesResource) dismissHeresphereDeleteRequest(req *restful.Request, resp *restful.Response) {
+	fileId, err := strconv.Atoi(req.PathParameter("file-id"))
+	if err != nil || fileId <= 0 {
+		resp.WriteErrorString(http.StatusBadRequest, "invalid file id")
+		return
+	}
+	removeHeresphereDeleteRequest(uint(fileId))
+	resp.WriteHeaderAndEntity(http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (i FilesResource) executeHeresphereDeleteRequest(req *restful.Request, resp *restful.Response) {
+	fileId, err := strconv.Atoi(req.PathParameter("file-id"))
+	if err != nil || fileId <= 0 {
+		resp.WriteErrorString(http.StatusBadRequest, "invalid file id")
+		return
+	}
+	scene := removeFileByFileId(uint(fileId))
+	removeHeresphereDeleteRequest(uint(fileId))
+	resp.WriteHeaderAndEntity(http.StatusOK, scene)
+}
+
+func (i FilesResource) executeAllHeresphereDeleteRequests(req *restful.Request, resp *restful.Response) {
+	heresphereDeleteRequestsMu.Lock()
+	db, _ := models.GetDB()
+	items := loadHeresphereDeleteRequestsLocked(db)
+	db.Close()
+	heresphereDeleteRequestsMu.Unlock()
+
+	deleted := 0
+	for _, it := range items {
+		removeFileByFileId(it.FileID)
+		removeHeresphereDeleteRequest(it.FileID)
+		deleted++
+	}
+	resp.WriteHeaderAndEntity(http.StatusOK, map[string]interface{}{
+		"deleted": deleted,
+	})
 }
 func removeFileByFileId(fileId uint) models.Scene {
 

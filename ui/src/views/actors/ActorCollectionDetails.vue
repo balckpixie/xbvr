@@ -662,13 +662,23 @@ export default {
       return this.$store.state.overlay.actorcollection.actor
     },
     pageActors () {
+      const customActors = this.$store.state.overlay.actorcollection.actors
+      if (Array.isArray(customActors)) {
+        return customActors
+      }
       return this.$store.state.actorList.actors || []
     },
     prevActorObj () {
-      return this.actor ? this.$store.getters['actorList/prevActor'](this.actor) : null
+      if (!this.actor || !this.pageActors.length) return null
+      const i = this.pageActors.findIndex(a => a.id === this.actor.id)
+      if (i <= 0) return null
+      return this.pageActors[i - 1]
     },
     nextActorObj () {
-      return this.actor ? this.$store.getters['actorList/nextActor'](this.actor) : null
+      if (!this.actor || !this.pageActors.length) return null
+      const i = this.pageActors.findIndex(a => a.id === this.actor.id)
+      if (i === -1 || i >= this.pageActors.length - 1) return null
+      return this.pageActors[i + 1]
     },
     actorImages () {
       if (!this.actor) return []
@@ -1229,13 +1239,13 @@ export default {
       })
     },
     nextActor () {
-      const data = this.$store.getters['actorList/nextActor'](this.actor)
+      const data = this.nextActorObj
       if (data !== null) {
         this.$store.commit('overlay/showActorCollection', { actor: data })
       }
     },
     prevActor () {
-      const data = this.$store.getters['actorList/prevActor'](this.actor)
+      const data = this.prevActorObj
       if (data !== null) {
         this.$store.commit('overlay/showActorCollection', { actor: data })
       }
