@@ -208,7 +208,7 @@
                   class="actor-header"
                   :class="{
                     'is-compact': isActorHeaderCompact,
-                    'is-header-overlay': isActorHeaderCollapsed && isActorHeaderHovered
+                    'is-header-overlay': isActorHeaderOverlay
                   }"
                   @mouseenter="onActorHeaderMouseEnter"
                   @mouseleave="onActorHeaderMouseLeave"
@@ -278,14 +278,18 @@
                         </span>
                       </div>
 
-                      <ActorRatingAndGenres
-                        v-show="!isActorHeaderCompact"
-                        :actor="actor"
-                        compact
-                        dark
-                        exclude-overall
-                        grid2x2
-                      />
+                      <div
+                        class="actor-rating-genres-collapse"
+                        :class="{ 'is-collapsed': isActorHeaderCompact }"
+                      >
+                        <ActorRatingAndGenres
+                          :actor="actor"
+                          compact
+                          dark
+                          exclude-overall
+                          grid2x2
+                        />
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -659,6 +663,8 @@ export default {
       showActorImageTooltip: false,
       isActorHeaderCollapsed: false,
       isActorHeaderHovered: false,
+      isHeaderTransitioningOut: false,
+      headerTransitionTimer: null,
       compactHeaderHeight: 84,
       lastCollapseTimestamp: 0,
       actorHeaderObserver: null,
@@ -744,11 +750,14 @@ export default {
     favouriteSceneCount () {
       return this.detailedScenes.filter(sc => sc.favourite).length
     },
+    isActorHeaderOverlay () {
+      return this.isActorHeaderCollapsed && (this.isActorHeaderHovered || this.isHeaderTransitioningOut)
+    },
     isActorHeaderCompact () {
       return this.isActorHeaderCollapsed && !this.isActorHeaderHovered
     },
     actorHeaderSlotStyle () {
-      if (this.isActorHeaderCollapsed && this.isActorHeaderHovered) {
+      if (this.isActorHeaderOverlay) {
         return { height: `${this.compactHeaderHeight}px` }
       }
       return {}
@@ -762,8 +771,13 @@ export default {
         this.activeMedia = 0
         this.galleryMode = 'actor'
         this.carouselSlide = 0
+        if (this.headerTransitionTimer) {
+          clearTimeout(this.headerTransitionTimer)
+          this.headerTransitionTimer = null
+        }
         this.isActorHeaderCollapsed = false
         this.isActorHeaderHovered = false
+        this.isHeaderTransitioningOut = false
         this.$nextTick(() => {
           if (this.$refs.scenesScrollRef) {
             this.$refs.scenesScrollRef.scrollTop = 0
@@ -785,6 +799,10 @@ export default {
     }
   },
   beforeDestroy () {
+    if (this.headerTransitionTimer) {
+      clearTimeout(this.headerTransitionTimer)
+      this.headerTransitionTimer = null
+    }
     if (this.actorHeaderObserver) {
       this.actorHeaderObserver.disconnect()
       this.actorHeaderObserver = null
@@ -847,22 +865,43 @@ export default {
       } else {
         // 縮小直後の領域拡大によるブラウザの自動 scrollTop=0 クランプでの無限ループを防ぐ
         if (this.isActorHeaderCollapsed && Date.now() - this.lastCollapseTimestamp > 250) {
+          if (this.headerTransitionTimer) {
+            clearTimeout(this.headerTransitionTimer)
+            this.headerTransitionTimer = null
+          }
           this.isActorHeaderCollapsed = false
           this.isActorHeaderHovered = false
+          this.isHeaderTransitioningOut = false
         }
       }
     },
     onActorHeaderMouseEnter () {
+      if (this.headerTransitionTimer) {
+        clearTimeout(this.headerTransitionTimer)
+        this.headerTransitionTimer = null
+      }
       if (this.isActorHeaderCollapsed) {
-        const el = this.$refs.actorHeader
-        if (el && el.offsetHeight) {
-          this.compactHeaderHeight = el.offsetHeight
+        if (!this.isHeaderTransitioningOut) {
+          const el = this.$refs.actorHeader
+          if (el && el.offsetHeight) {
+            this.compactHeaderHeight = el.offsetHeight
+          }
         }
+        this.isHeaderTransitioningOut = false
         this.isActorHeaderHovered = true
       }
     },
     onActorHeaderMouseLeave () {
+      if (!this.isActorHeaderHovered) return
       this.isActorHeaderHovered = false
+      this.isHeaderTransitioningOut = true
+      if (this.headerTransitionTimer) {
+        clearTimeout(this.headerTransitionTimer)
+      }
+      this.headerTransitionTimer = setTimeout(() => {
+        this.isHeaderTransitioningOut = false
+        this.headerTransitionTimer = null
+      }, 220)
     },
     format,
     parseISO,
@@ -1661,7 +1700,7 @@ export default {
   border-radius: 8px;
   color: #e6e8ef;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-  transition: box-shadow 0.2s ease;
+  transition: padding 0.2s ease, box-shadow 0.2s ease;
 }
 
 .actor-header.is-compact {
@@ -1695,12 +1734,26 @@ export default {
   object-fit: cover;
   border-radius: 6px;
   display: block;
+  transition: width 0.2s ease, height 0.2s ease;
 }
 
 .actor-header.is-compact .actor-avatar {
   width: 64px;
   height: 64px;
   object-position: top center;
+}
+
+.actor-rating-genres-collapse {
+  max-height: 260px;
+  opacity: 1;
+  overflow: hidden;
+  transition: max-height 0.2s ease, opacity 0.18s ease;
+}
+
+.actor-rating-genres-collapse.is-collapsed {
+  max-height: 0;
+  opacity: 0;
+  pointer-events: none;
 }
 
 .actor-header-main {
