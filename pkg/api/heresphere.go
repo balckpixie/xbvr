@@ -1187,11 +1187,39 @@ func (i HeresphereResource) getHeresphereMenu(req *restful.Request, resp *restfu
       max-width: 720px;
       margin: 0 auto;
     }
+    .menu-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 8px;
+    }
     h1 {
-      margin: 0 0 8px;
+      margin: 0;
       font-size: 26px;
       font-weight: 800;
       color: #ffffff;
+    }
+    .back-home-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 14px;
+      border-radius: 8px;
+      background: #1e293b;
+      border: 1px solid #334155;
+      color: #e2e8f0;
+      font-size: 13px;
+      font-weight: 600;
+      text-decoration: none;
+      transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+    .back-home-btn:hover, .back-home-btn:focus {
+      background: #273549;
+      border-color: #00a8e1;
+      color: #ffffff;
+      outline: none;
     }
     .guide {
       margin: 0 0 24px;
@@ -1262,7 +1290,10 @@ func (i HeresphereResource) getHeresphereMenu(req *restful.Request, resp *restfu
 </head>
 <body>
   <div class="wrap">
-    <h1>XBVR HereSphere メニュー</h1>
+    <div class="menu-header">
+      <h1>XBVR HereSphere メニュー</h1>
+      <a class="back-home-btn" href="/">&larr; Homeに戻る</a>
+    </div>
     <p class="guide">
       利用したいリストをタップして開いた状態で、HereSphere の <strong>API 切替ボタン</strong> を押してください。<br />
       別のリストに切り替える場合はブラウザに戻って再度選択してください。
