@@ -198,94 +198,101 @@
           <!-- 右ペイン: Actor 情報 + シーンごとの作品・動画ファイル一覧 -->
           <pane v-if="!hideRightPane" :min-size="25" :max-size="75" :size="40">
             <div class="right-pane-inner">
-              <!-- Actor ヘッダ (添付画像レイアウト + ダークテーマ) -->
+              <!-- Actor ヘッダ (スクロール時は縮小表示、ホバー時はオーバーレイ展開) -->
               <div
-                ref="actorHeader"
-                class="actor-header"
-                :class="{ 'is-scrolling-hidden': isScenesScrolling }"
+                class="actor-header-slot"
+                :style="actorHeaderSlotStyle"
               >
-                <div class="actor-header-layout">
-                  <div class="actor-avatar-wrapper" v-if="actor.face_image_url || actor.image_url">
-                    <img
-                      :src="getImageURL(actor.face_image_url || actor.image_url, '300,fit')"
-                      class="actor-avatar"
-                      alt="Actor"
-                      @mouseover="showActorImageTooltip = true"
-                      @mouseout="showActorImageTooltip = false"
-                    />
-                    <div v-if="showActorImageTooltip && actor.image_url" class="actor-hover-tooltip">
-                      <img :src="getImageURL(actor.image_url, '700,fit')" alt="Actor Image" />
-                    </div>
-                  </div>
-                  <div class="actor-header-main">
-                    <div class="actor-title-row">
-                      <div class="actor-name-wrap">
-                        <span class="actor-name">{{ actor.name }}</span>
-                        <span v-if="actor.furigana" class="actor-furigana">({{ actor.furigana }})</span>
-                      </div>
-                      <div class="actor-top-right">
-                        <div class="overall-rating-pill">
-                          <span class="overall-label">総合</span>
-                          <star-rating
-                            :key="`${actor.id}-overall`"
-                            :rating="actor.star_rating || 0"
-                            read-only
-                            :increment="0.1"
-                            :star-size="16"
-                            :show-rating="true"
-                            active-color="#f43f5e"
-                          />
-                        </div>
-                        <div class="actor-fav-btns">
-                          <actor-favourite-button :actor="actor" />
-                          <actor-watchlist-button :actor="actor" />
-                          <actor-edit-button :actor="actor" />
-                          <actor-edit-image-button :actor="actor" />
-                          <button
-                            type="button"
-                            class="button is-small is-dark actor-enrich-btn"
-                            :class="{ 'is-loading': enrichingActor }"
-                            title="DMM API + JAVDatabase からカップ・3サイズ等を補完"
-                            @click="enrichCurrentActor"
-                          >
-                            <b-icon pack="mdi" icon="auto-fix" size="is-small" />
-                          </button>
-                        </div>
+                <div
+                  ref="actorHeader"
+                  class="actor-header"
+                  :class="{
+                    'is-compact': isActorHeaderCompact,
+                    'is-overlay': isActorHeaderCollapsed && isActorHeaderHovered
+                  }"
+                  @mouseenter="onActorHeaderMouseEnter"
+                  @mouseleave="onActorHeaderMouseLeave"
+                >
+                  <div class="actor-header-layout">
+                    <div class="actor-avatar-wrapper" v-if="actor.face_image_url || actor.image_url">
+                      <img
+                        :src="getImageURL(actor.face_image_url || actor.image_url, '300,fit')"
+                        class="actor-avatar"
+                        alt="Actor"
+                        @mouseover="showActorImageTooltip = true"
+                        @mouseout="showActorImageTooltip = false"
+                      />
+                      <div v-if="showActorImageTooltip && actor.image_url" class="actor-hover-tooltip">
+                        <img :src="getImageURL(actor.image_url, '700,fit')" alt="Actor Image" />
                       </div>
                     </div>
+                    <div class="actor-header-main">
+                      <div class="actor-title-row">
+                        <div class="actor-name-wrap">
+                          <span class="actor-name">{{ actor.name }}</span>
+                          <span v-if="actor.furigana" class="actor-furigana">({{ actor.furigana }})</span>
+                        </div>
+                        <div class="actor-top-right">
+                          <div class="overall-rating-pill">
+                            <span class="overall-label">総合</span>
+                            <star-rating
+                              :key="`${actor.id}-overall`"
+                              :rating="actor.star_rating || 0"
+                              read-only
+                              :increment="0.1"
+                              :star-size="16"
+                              :show-rating="true"
+                              active-color="#f43f5e"
+                            />
+                          </div>
+                          <div class="actor-fav-btns">
+                            <actor-favourite-button :actor="actor" />
+                            <actor-watchlist-button :actor="actor" />
+                            <actor-edit-button :actor="actor" />
+                            <actor-edit-image-button :actor="actor" />
+                            <button
+                              type="button"
+                              class="button is-small is-dark actor-enrich-btn"
+                              :class="{ 'is-loading': enrichingActor }"
+                              title="DMM API + JAVDatabase からカップ・3サイズ等を補完"
+                              @click="enrichCurrentActor"
+                            >
+                              <b-icon pack="mdi" icon="auto-fix" size="is-small" />
+                            </button>
+                          </div>
+                        </div>
+                      </div>
 
-                    <div class="actor-stats-row">
-                      <span class="actor-stat-pill">作品数: {{ detailedScenes.length }}本</span>
-                      <span class="actor-stat-pill">お気に入り: {{ favouriteSceneCount }}本</span>
-                      <span class="actor-stat-pill actor-body-pill">
-                        <span class="actor-cup-letter">{{ actor.cup_size || '-' }}</span>
-                        <span class="actor-cup-suffix">カップ</span>
-                        <span class="actor-body-sizes">
-                          B{{ actor.band_size > 0 ? actor.band_size : '-' }} -
-                          W{{ actor.waist_size > 0 ? actor.waist_size : '-' }} -
-                          H{{ actor.hip_size > 0 ? actor.hip_size : '-' }} -
-                          T{{ actor.height > 0 ? actor.height : '-' }}
+                      <div class="actor-stats-row">
+                        <span class="actor-stat-pill">作品数: {{ detailedScenes.length }}本</span>
+                        <span class="actor-stat-pill">お気に入り: {{ favouriteSceneCount }}本</span>
+                        <span class="actor-stat-pill actor-body-pill">
+                          <span class="actor-cup-letter">{{ actor.cup_size || '-' }}</span>
+                          <span class="actor-cup-suffix">カップ</span>
+                          <span class="actor-body-sizes">
+                            B{{ actor.band_size > 0 ? actor.band_size : '-' }} -
+                            W{{ actor.waist_size > 0 ? actor.waist_size : '-' }} -
+                            H{{ actor.hip_size > 0 ? actor.hip_size : '-' }} -
+                            T{{ actor.height > 0 ? actor.height : '-' }}
+                          </span>
                         </span>
-                      </span>
-                    </div>
+                      </div>
 
-                    <ActorRatingAndGenres
-                      :actor="actor"
-                      compact
-                      dark
-                      exclude-overall
-                      grid2x2
-                    />
+                      <ActorRatingAndGenres
+                        v-show="!isActorHeaderCompact"
+                        :actor="actor"
+                        compact
+                        dark
+                        exclude-overall
+                        grid2x2
+                      />
+                    </div>
                   </div>
                 </div>
               </div>
 
               <!-- シーン・ファイル一覧 -->
-              <div class="scenes-scroll" @scroll.passive="onScenesScroll">
-                <div
-                  class="actor-header-spacer"
-                  :style="{ height: actorHeaderHeight + 'px' }"
-                ></div>
+              <div ref="scenesScrollRef" class="scenes-scroll" @scroll.passive="onScenesScroll">
 
                 <!-- ツールバー -->
                 <div class="scenes-toolbar">
@@ -650,9 +657,10 @@ export default {
       playQueue: [],
       isPlayAllActive: false,
       showActorImageTooltip: false,
-      isScenesScrolling: false,
-      scenesScrollTimer: null,
-      actorHeaderHeight: 190,
+      isActorHeaderCollapsed: false,
+      isActorHeaderHovered: false,
+      compactHeaderHeight: 84,
+      lastCollapseTimestamp: 0,
       actorHeaderObserver: null,
       enrichingActor: false
     }
@@ -735,6 +743,15 @@ export default {
     },
     favouriteSceneCount () {
       return this.detailedScenes.filter(sc => sc.favourite).length
+    },
+    isActorHeaderCompact () {
+      return this.isActorHeaderCollapsed && !this.isActorHeaderHovered
+    },
+    actorHeaderSlotStyle () {
+      if (this.isActorHeaderCollapsed && this.isActorHeaderHovered) {
+        return { height: `${this.compactHeaderHeight}px` }
+      }
+      return {}
     }
   },
   watch: {
@@ -745,6 +762,13 @@ export default {
         this.activeMedia = 0
         this.galleryMode = 'actor'
         this.carouselSlide = 0
+        this.isActorHeaderCollapsed = false
+        this.isActorHeaderHovered = false
+        this.$nextTick(() => {
+          if (this.$refs.scenesScrollRef) {
+            this.$refs.scenesScrollRef.scrollTop = 0
+          }
+        })
         this.loadActorScenes()
         this.scrollActiveActorIntoView()
         this.updateActorHeaderHeight()
@@ -761,10 +785,6 @@ export default {
     }
   },
   beforeDestroy () {
-    if (this.scenesScrollTimer) {
-      clearTimeout(this.scenesScrollTimer)
-      this.scenesScrollTimer = null
-    }
     if (this.actorHeaderObserver) {
       this.actorHeaderObserver.disconnect()
       this.actorHeaderObserver = null
@@ -811,20 +831,38 @@ export default {
     updateActorHeaderHeight () {
       this.$nextTick(() => {
         const el = this.$refs.actorHeader
-        if (el && el.offsetHeight) {
-          this.actorHeaderHeight = el.offsetHeight + 10
+        if (el && el.offsetHeight && this.isActorHeaderCompact) {
+          this.compactHeaderHeight = el.offsetHeight
         }
       })
     },
-    onScenesScroll () {
-      this.isScenesScrolling = true
-      if (this.scenesScrollTimer) {
-        clearTimeout(this.scenesScrollTimer)
+    onScenesScroll (e) {
+      const scrollTop = e && e.target ? e.target.scrollTop : 0
+      if (scrollTop > 0) {
+        if (!this.isActorHeaderCollapsed) {
+          this.isActorHeaderCollapsed = true
+          this.lastCollapseTimestamp = Date.now()
+          this.updateActorHeaderHeight()
+        }
+      } else {
+        // 縮小直後の領域拡大によるブラウザの自動 scrollTop=0 クランプでの無限ループを防ぐ
+        if (this.isActorHeaderCollapsed && Date.now() - this.lastCollapseTimestamp > 250) {
+          this.isActorHeaderCollapsed = false
+          this.isActorHeaderHovered = false
+        }
       }
-      this.scenesScrollTimer = setTimeout(() => {
-        this.isScenesScrolling = false
-        this.scenesScrollTimer = null
-      }, 500)
+    },
+    onActorHeaderMouseEnter () {
+      if (this.isActorHeaderCollapsed) {
+        const el = this.$refs.actorHeader
+        if (el && el.offsetHeight) {
+          this.compactHeaderHeight = el.offsetHeight
+        }
+        this.isActorHeaderHovered = true
+      }
+    },
+    onActorHeaderMouseLeave () {
+      this.isActorHeaderHovered = false
     },
     format,
     parseISO,
@@ -1607,11 +1645,14 @@ export default {
   border-color: #8b6ce0;
 }
 
+.actor-header-slot {
+  position: relative;
+  flex-shrink: 0;
+  margin-bottom: 0.5rem;
+}
+
 .actor-header {
-  position: absolute;
-  top: 0;
-  left: 0.5rem;
-  right: 0.25rem;
+  position: relative;
   z-index: 20;
   padding: 0.75rem;
   background: #22252d;
@@ -1619,21 +1660,20 @@ export default {
   border-radius: 8px;
   color: #e6e8ef;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-  opacity: 1;
-  transform: translateY(0);
-  transition:
-    opacity 0.24s ease,
-    transform 0.28s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: padding 0.18s ease, box-shadow 0.2s ease;
 }
 
-.actor-header.is-scrolling-hidden {
-  opacity: 0;
-  transform: translateY(-16px);
-  pointer-events: none;
+.actor-header.is-compact {
+  padding: 0.45rem 0.65rem;
 }
 
-.actor-header-spacer {
-  flex-shrink: 0;
+.actor-header.is-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 30;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.65);
 }
 
 .actor-header-layout {
@@ -1642,12 +1682,24 @@ export default {
   gap: 0.85rem;
 }
 
+.actor-header.is-compact .actor-header-layout {
+  align-items: center;
+  gap: 0.7rem;
+}
+
 .actor-avatar {
   width: 118px;
   height: 142px;
   object-fit: cover;
   border-radius: 6px;
   display: block;
+  transition: width 0.18s ease, height 0.18s ease;
+}
+
+.actor-header.is-compact .actor-avatar {
+  width: 64px;
+  height: 64px;
+  object-position: top center;
 }
 
 .actor-header-main {
@@ -1804,6 +1856,7 @@ export default {
 
 .scenes-scroll {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
   padding-right: 0.25rem;
 }
