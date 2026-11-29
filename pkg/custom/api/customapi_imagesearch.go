@@ -1,15 +1,10 @@
 package api
 
 import (
-	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
-	"net/http/cookiejar"
 	"net/url"
 	"regexp"
-	"strings"
-	"time"
 
 	restfulspec "github.com/emicklei/go-restful-openapi/v2"
 	"github.com/emicklei/go-restful/v3"
@@ -46,9 +41,7 @@ type ImagesResource struct{}
 type SiteType string
 
 const (
-	SiteGoogle     SiteType = "Google"
-	SiteDuckDuckGo SiteType = "DuckDuckGo"
-	SiteBing       SiteType = "Bing"
+	SiteBing SiteType = "Bing"
 )
 
 type SiteConfig struct {
@@ -58,10 +51,6 @@ type SiteConfig struct {
 
 // 検索サイト設定マップ
 var SiteConfigs = map[SiteType]SiteConfig{
-	SiteDuckDuckGo: { // DuckDuckGo画像検索
-		BaseURL:      "https://duckduckgo.com",
-		QueryPattern: "q=%s",
-	},
 	SiteBing: { // Bing画像検索
 		BaseURL:      "https://www.bing.com/images/search",
 		QueryPattern: "q=%s&qft=+filterui:aspect-tall",
@@ -114,8 +103,6 @@ func (i ImagesResource) searchActorImage(req *restful.Request, resp *restful.Res
 	var imageURLs []string
 	query := "(\"" + actor.Name + "\") " + r.Keyword
 	switch r.Site {
-	case SiteDuckDuckGo, SiteGoogle:
-		imageURLs, err = getImageURLsFromDuckDuckGo(query)
 	case SiteBing:
 		imageURLs, err = getImageURLsFromBing(query)
 	default:
@@ -151,154 +138,6 @@ func (i ImagesResource) searchActorImage(req *restful.Request, resp *restful.Res
 		Results: len(images),
 		Images:  images,
 	})
-}
-
-type duckDuckGoImageResponse struct {
-	Results []struct {
-		Image     string `json:"image"`
-		Thumbnail string `json:"thumbnail"`
-	} `json:"results"`
-	Next string `json:"next"`
-}
-
-var duckDuckGoVQDRe = regexp.MustCompile(`vqd=["']?([0-9-]+)`)
-
-func getImageURLsFromDuckDuckGo(query string) ([]string, error) {
-	baseURL := SiteConfigs[SiteDuckDuckGo].BaseURL
-	if baseURL == "" {
-		baseURL = "https://duckduckgo.com"
-	}
-	return getImageURLsFromDuckDuckGoWithBaseURL(baseURL, query)
-}
-
-func getImageURLsFromDuckDuckGoWithBaseURL(baseURL, query string) ([]string, error) {
-	baseURL = strings.TrimRight(baseURL, "/")
-	jar, _ := cookiejar.New(nil)
-	client := &http.Client{
-		Timeout: 15 * time.Second,
-		Jar:     jar,
-	}
-
-	vqd, err := fetchDuckDuckGoVQD(client, baseURL, query)
-	if err != nil {
-		return nil, err
-	}
-
-	params := url.Values{}
-	params.Set("q", query)
-	params.Set("o", "json")
-	params.Set("p", "-1")
-	params.Set("s", "0")
-	params.Set("u", "bing")
-	params.Set("f", ",,,")
-	params.Set("l", "us-en")
-	params.Set("vqd", vqd)
-
-	apiURL := baseURL + "/i.js?" + params.Encode()
-	req, err := http.NewRequest(http.MethodGet, apiURL, nil)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create DuckDuckGo image search request: %w", err)
-	}
-	req.Header.Set("User-Agent", userAgent)
-	req.Header.Set("Referer", baseURL+"/")
-	req.Header.Set("Accept", "application/json, text/javascript, */*; q=0.01")
-	req.Header.Set("X-Requested-With", "XMLHttpRequest")
-
-	res, err := client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("failed to request DuckDuckGo image search: %w", err)
-	}
-	body, readErr := io.ReadAll(res.Body)
-	res.Body.Close()
-	if readErr != nil {
-		return nil, fmt.Errorf("failed to read DuckDuckGo image search response: %w", readErr)
-	}
-
-	if res.StatusCode == http.StatusAccepted {
-		return nil, fmt.Errorf("duckduckgo image search returned status %d (bot challenge or rate limit)", res.StatusCode)
-	}
-	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("duckduckgo image search returned status %d", res.StatusCode)
-	}
-
-	var ddgResp duckDuckGoImageResponse
-	if err := json.Unmarshal(body, &ddgResp); err != nil {
-		return nil, fmt.Errorf("failed to parse DuckDuckGo image search JSON: %w", err)
-	}
-
-	var imageURLs []string
-	seen := make(map[string]struct{})
-	for _, item := range ddgResp.Results {
-		imgURL := strings.TrimSpace(item.Image)
-		if imgURL == "" {
-			continue
-		}
-		if _, ok := seen[imgURL]; !ok {
-			seen[imgURL] = struct{}{}
-			imageURLs = append(imageURLs, imgURL)
-		}
-	}
-
-	return imageURLs, nil
-}
-
-func fetchDuckDuckGoVQD(client *http.Client, baseURL, query string) (string, error) {
-	form := url.Values{}
-	form.Set("q", query)
-
-	postReq, err := http.NewRequest(http.MethodPost, baseURL+"/", strings.NewReader(form.Encode()))
-	if err != nil {
-		return "", fmt.Errorf("failed to create DuckDuckGo vqd request: %w", err)
-	}
-	postReq.Header.Set("User-Agent", userAgent)
-	postReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	postReq.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-	postReq.Header.Set("Accept-Language", "en-US,en;q=0.9")
-
-	if res, err := client.Do(postReq); err == nil {
-		body, readErr := io.ReadAll(res.Body)
-		res.Body.Close()
-		if readErr == nil && res.StatusCode == http.StatusOK {
-			if vqd, err := extractDuckDuckGoVQD(string(body)); err == nil {
-				return vqd, nil
-			}
-		}
-	}
-
-	getParams := url.Values{}
-	getParams.Set("q", query)
-	getParams.Set("iax", "images")
-	getParams.Set("ia", "images")
-	getReq, err := http.NewRequest(http.MethodGet, baseURL+"/?"+getParams.Encode(), nil)
-	if err != nil {
-		return "", fmt.Errorf("failed to create DuckDuckGo fallback vqd request: %w", err)
-	}
-	getReq.Header.Set("User-Agent", userAgent)
-	getReq.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
-	getReq.Header.Set("Accept-Language", "en-US,en;q=0.9")
-
-	res, err := client.Do(getReq)
-	if err != nil {
-		return "", fmt.Errorf("failed to request DuckDuckGo vqd: %w", err)
-	}
-	body, readErr := io.ReadAll(res.Body)
-	res.Body.Close()
-	if readErr != nil {
-		return "", fmt.Errorf("failed to read DuckDuckGo vqd response: %w", readErr)
-	}
-	if res.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("duckduckgo vqd request returned status %d", res.StatusCode)
-	}
-
-	return extractDuckDuckGoVQD(string(body))
-}
-
-func extractDuckDuckGoVQD(body string) (string, error) {
-	matches := duckDuckGoVQDRe.FindStringSubmatch(body)
-	if len(matches) < 2 || matches[1] == "" {
-		return "", fmt.Errorf("failed to extract DuckDuckGo vqd token")
-	}
-	return matches[1], nil
 }
 
 func getImageURLsFromBing(query string) ([]string, error) {
