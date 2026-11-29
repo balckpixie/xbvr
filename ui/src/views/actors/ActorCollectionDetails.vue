@@ -1647,6 +1647,7 @@ export default {
 
 .actor-header-slot {
   position: relative;
+  z-index: 30;
   flex-shrink: 0;
   margin-bottom: 0.5rem;
 }
@@ -1672,8 +1673,13 @@ export default {
   top: 0;
   left: 0;
   right: 0;
+  width: 100%;
+  height: auto;
+  min-height: 100%;
   z-index: 30;
-  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.65);
+  background: #262a35;
+  border-color: #4b5266;
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.75);
 }
 
 .actor-header-layout {
