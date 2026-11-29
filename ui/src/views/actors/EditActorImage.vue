@@ -1,180 +1,309 @@
 <template>
   <div class="modal is-active">
-    <GlobalEvents :filter="e => !['INPUT', 'TEXTAREA'].includes(e.target.tagName)" @keyup.esc="close" @keyup.s="save" />
+    <GlobalEvents
+      :filter="e => !['INPUT', 'TEXTAREA'].includes(e.target.tagName)"
+      @keyup.esc="close"
+      @keyup.s="save"
+      @keydown.left="prevSlide"
+      @keydown.right="nextSlide"
+    />
 
-    <div class="modal-background"></div>
+    <div class="modal-background" @click="close"></div>
 
-    <div class="modal-card">
+    <div class="modal-card edit-actor-image-modal">
       <header class="modal-card-head">
-        <p class="modal-card-title">{{ $t('Edit actor Image') }} - {{ actor.name }}</p>
+        <div class="modal-head-left">
+          <p class="modal-card-title">{{ $t('Edit actor Image') }} - {{ actor.name }}</p>
+          <div class="view-mode-pills">
+            <button
+              type="button"
+              class="view-mode-btn"
+              :class="{ 'is-active': viewMode === 'integrated' }"
+              @click="viewMode = 'integrated'"
+            >
+              <b-icon pack="mdi" icon="view-split-vertical" size="is-small" />
+              <span>Actor &amp; Search</span>
+            </button>
+            <button
+              type="button"
+              class="view-mode-btn"
+              :class="{ 'is-active': viewMode === 'urls' }"
+              @click="viewMode = 'urls'"
+            >
+              <b-icon pack="mdi" icon="format-list-bulleted" size="is-small" />
+              <span>{{ $t('Images') }} ({{ images.length }})</span>
+            </button>
+          </div>
+        </div>
         <button class="delete" @click="close" aria-label="close"></button>
       </header>
 
       <section class="modal-card-body">
-        <b-tabs position="is-centered" :animated="false">
-
-          <b-tab-item :label="$t('Actor')">
-            <div class="columns is-gapless" style="height: 64vh;overflow: hidden;">
-
-              <!-- カルーセル：スクロール可能 -->
-              <div class="column" style="overflow-y: auto; padding: 1rem;">
-                <b-carousel v-model="carouselSlide" @change="scrollToActiveIndicator" :autoplay="false"
-                  :indicator-inside="false">
-                  <b-carousel-item v-for="(carousel, i) in images" :key="i">
-                    <div class="image is-1by1 is-full"
-                      v-bind:style="{ backgroundImage: `url(${getImageURL(carousel, '700,fit')})`, backgroundSize: 'contain', backgroundPosition: 'center', backgroundRepeat: 'no-repeat' }">
-                    </div>
-                  </b-carousel-item>
-                  <template slot="indicators" slot-scope="props">
-                    <span class="al image" style="width:max-content;">
-                      <vue-load-image>
-                        <img slot="image" :src="getIndicatorURL(props.i)" style="height:85px;" />
-                        <img slot="preloader" :src="getImageURL('https://i.stack.imgur.com/kOnzy.gif')"
-                          style="height:25px;" />
-                        <img slot="error" src="/ui/images/blank_female_profile.png" style="height:85px;" />
-                      </vue-load-image>
-                    </span>
-                  </template>
-                </b-carousel>
+        <!-- 統合ビュー (左: Actor画像 & 操作 / 右: 画像検索) -->
+        <div v-show="viewMode === 'integrated'" class="integrated-layout">
+          <!-- 左ペイン: Actor 画像表示エリア & SetMain / SetFace / Delete -->
+          <div class="left-actor-pane">
+            <div class="pane-section-header">
+              <div class="pane-title-group">
+                <span class="pane-badge is-actor">ACTOR</span>
+                <span class="pane-title">{{ $t('Actor') }}</span>
+                <span v-if="images.length > 0" class="pane-counter">{{ carouselSlide + 1 }} / {{ images.length }}</span>
               </div>
-              
-              <!-- サイドバー（固定） -->
-              <div class="column is-2" style="background-color: rgb(147 134 134 / 14%);">
-                <div class="p-4">
-                  <div class="columns is-mobile is-multiline">
-                    <div class="column is-half card-container">
-                      <b-button @click="changeActorImage()" class="is-primary is-fullwidth"
-                        style="display:flex; justify-content:center; margin-bottom:5px;">{{ $t('Set Main') }}</b-button>
-                    </div>
-                    <div class="column is-half card-container">
-                      <b-button @click="changeActorFaceImage()" class="is-primary is-fullwidth"
-                        style="display:flex; justify-content:center; margin-bottom:5px;">{{ $t('Set Face') }}</b-button>
-                    </div>
-                    <div class="column is-full card-container">
-                      <b-button @click="deleteActorImage()" class="is-danger is-fullwidth"
-                        style="display:flex; justify-content:center; margin-bottom:5px;">{{ $t('Delete') }}</b-button>
-                    </div>
-                  </div>
-                  <span style="display: flex; justify-content: center;">{{ $t('Main Image') }}</span>
-                  <div class="vue-load-image" style="display: flex; justify-content: center;">
-                    <img :src="actor.image_url" style="max-height: 23vh">
-                  </div>
-                  <span style="display: flex; justify-content: center;">{{ $t('Face Image') }}</span>
-                  <div class="vue-load-image" style="display: flex; justify-content: center;">
-                    <img :src="actor.face_image_url" style="max-height: 23vh">
-                  </div>
-                </div>
+              <div class="actor-action-btns">
+                <button
+                  type="button"
+                  class="action-btn is-accent"
+                  :disabled="!currentSlideUrl"
+                  @click="changeActorImage()"
+                  title="現在の画像を Main Image に設定"
+                >
+                  <b-icon pack="mdi" icon="account-box" size="is-small" />
+                  <span>{{ $t('Set Main') }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="action-btn is-accent"
+                  :disabled="!currentSlideUrl"
+                  @click="changeActorFaceImage()"
+                  title="現在の画像を Face Image に設定"
+                >
+                  <b-icon pack="mdi" icon="face-recognition" size="is-small" />
+                  <span>{{ $t('Set Face') }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="action-btn is-danger"
+                  :disabled="!currentSlideUrl"
+                  @click="deleteActorImage()"
+                  title="現在の画像を削除"
+                >
+                  <b-icon pack="mdi" icon="delete-outline" size="is-small" />
+                  <span>{{ $t('Delete') }}</span>
+                </button>
               </div>
-
             </div>
 
-          </b-tab-item>
-
-          <b-tab-item :label="$t('Search')">
-            <div class="columns is-gapless" style="height: 66vh;overflow: hidden;">
-
-
-              <!-- カルーセル：スクロール可能 -->
-              <div class="column" style="overflow-y: auto; padding: 1rem;">
-                <div>
-                  <vue-select-image ref="vueSelectImage" :data-images="getImages" :is-multiple="true"
-                    :selected-images="initialSelected" @onselectmultipleimage="onSelectMultipleImage" />
-                </div>
-              </div>
-              
-              <!-- サイドバー（固定） -->
-              <div class="column is-2" style="background-color: rgb(147 134 134 / 14%);;">
-                <div class="p-4">
-                  <div class="columns is-mobile is-multiline">
-                    <div class="column is-half card-container"><b-button :disabled="SelectMultipleImage.length != 1"
-                        @click="setActorImage()" class="is-primary is-fullwidth"
-                        style="display:flex; justify-content:center; margin-bottom:5px;">{{ $t('Set Main') }}</b-button>
-                    </div>
-                    <div class="column is-half card-container"><b-button :disabled="SelectMultipleImage.length != 1"
-                        @click="setActorFaceImage()" class="is-primary is-fullwidth"
-                        style="display:flex; justify-content:center; margin-bottom:5px;">{{ $t('Set Face') }}</b-button>
-                    </div>
-                    <div class="column is-half card-container"><b-button :disabled="SelectMultipleImage.length === 0"
-                        @click="addActorImages()" class="is-primary is-fullwidth"
-                        style="display:flex; justify-content:center; margin-bottom:5px;">{{ $t('Add Images')
-                        }}</b-button></div>
-                    <div class="column is-half card-container"><b-button @click="resetSelection"
-                        class="button is-fullwidth" style="display:flex; justify-content:center; margin-bottom:5px;">{{
-                          $t('Clear') }}</b-button></div>
-                  </div>
-                  <span style="display: flex; justify-content: center;">Scrape</span>
-
-                  <div class="toggle-container">
-                    <label v-for="(label, key) in SiteEnum" :key="key"
-                      :class="['toggle-button', { active: selectedSite === label }]">
-                      <input type="radio" :value="label" v-model="selectedSite" />
-                      {{ label }}
-                    </label>
-                  </div>
-
-                  <div>
-                    <div class="columns is-multiline is-mobile" style="margin-inline: -2px;">
-                      <div v-for="category in categories" :key="category" class="column card-container" :class="{
-                        'is-half': $t(category).length >= 7,
-                        'is-4': $t(category).length < 7
-                      }">
-                        <div class="card selectable-card"
-                          :class="{ 'is-selected': selectedKeywords.includes(category) }"
-                          @click="toggleKeyword(category)" role="button" tabindex="0"
-                          @keydown.space.prevent="toggleKeyword(category)"
-                          @keydown.enter.prevent="toggleKeyword(category)"
-                          :aria-pressed="selectedKeywords.includes(category).toString()">
-                          <div class="card-content">
-                            {{ $t(category) }}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div class="columns is-mobile is-multiline">
-                      <div class="column is-half card-container"><b-button :disabled="selectedKeywords.length === 1000"
-                          @click="searchWithSelectedKeywords()" class="is-primary is-fullwidth"
-                          style="display:flex; justify-content:center; margin-bottom:5px;">{{ $t('Search') }}</b-button>
-                      </div>
-                      <div class="column is-half card-container"><b-button :disabled="selectedKeywords.length === 0"
-                          @click="clearSelection()" class="is-fullwidth"
-                          style="display:flex; justify-content:center; margin-bottom:5px;">{{ $t('Clear All')
-                          }}</b-button>
-                      </div>
-                    </div>
-
-                    <!-- 追加キーワード入力 -->
-                    <div class="field has-addons" style="margin-bottom: 10px;">
-                      <div class="control is-expanded">
-                        <input v-model.trim="newKeyword" class="input" type="text" placeholder="キーワードを追加"
-                          @keyup.enter="addKeyword" />
-                      </div>
-                      <div class="control">
-                        <button class="button is-primary" @click="addKeyword">
-                          追加
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
+            <!-- メイン画像ステージ -->
+            <div v-if="images.length > 0" class="actor-stage" @wheel.prevent="onStageWheel">
+              <button
+                type="button"
+                class="stage-nav-btn is-left"
+                :disabled="carouselSlide <= 0"
+                @click="prevSlide"
+                aria-label="Previous image"
+              >
+                &#10094;
+              </button>
+              <img
+                :src="getImageURL(currentSlideUrl, '700,fit')"
+                class="stage-main-img"
+                alt="Actor Image"
+              />
+              <button
+                type="button"
+                class="stage-nav-btn is-right"
+                :disabled="carouselSlide >= images.length - 1"
+                @click="nextSlide"
+                aria-label="Next image"
+              >
+                &#10095;
+              </button>
             </div>
-          </b-tab-item>
+            <div v-else class="actor-stage is-empty">
+              <b-icon pack="mdi" icon="image-off-outline" size="is-large" class="mb-2" />
+              <span>登録されている画像はありません。右側の Search から追加できます。</span>
+            </div>
 
+            <!-- サムネイルストリップ -->
+            <div v-if="images.length > 0" class="actor-thumbs" ref="actorThumbsRef">
+              <div
+                v-for="(imgUrl, i) in images"
+                :key="`${imgUrl}-${i}`"
+                class="actor-thumb-item"
+                :class="{ 'is-active': carouselSlide === i }"
+                @click="selectSlide(i)"
+              >
+                <vue-load-image>
+                  <img slot="image" :src="getIndicatorURL(i)" alt="Thumb" />
+                  <img slot="preloader" src="/ui/images/blank.png" alt="Loading" />
+                  <img slot="error" src="/ui/images/blank_female_profile.png" alt="Error" />
+                </vue-load-image>
+              </div>
+            </div>
 
-          <b-tab-item :label="$t('Images')">
-            <ListEditor :list="this.actor.imageArray" type="image_arr" :blurFn="() => blur('image_arr')"
-              :showUrl="true" />
-          </b-tab-item>
-        </b-tabs>
+            <!-- 現在の Main / Face プレビュー -->
+            <div class="current-images-preview">
+              <div class="preview-card">
+                <div class="preview-label">{{ $t('Main Image') }}</div>
+                <div class="preview-img-box">
+                  <img v-if="actor.image_url" :src="actor.image_url" alt="Main Image" />
+                  <span v-else class="preview-empty">未設定</span>
+                </div>
+              </div>
+              <div class="preview-card">
+                <div class="preview-label">{{ $t('Face Image') }}</div>
+                <div class="preview-img-box">
+                  <img v-if="actor.face_image_url" :src="actor.face_image_url" alt="Face Image" />
+                  <span v-else class="preview-empty">未設定</span>
+                </div>
+              </div>
+            </div>
+          </div>
 
+          <!-- 右ペイン: 画像検索エリア -->
+          <div class="right-search-pane">
+            <div class="pane-section-header">
+              <div class="pane-title-group">
+                <span class="pane-badge is-search">SEARCH</span>
+                <span class="pane-title">{{ $t('Search') }}</span>
+                <span v-if="getImages.length > 0" class="pane-counter">{{ getImages.length }} 件</span>
+              </div>
+              <div class="search-action-btns">
+                <button
+                  type="button"
+                  class="action-btn is-accent"
+                  :disabled="SelectMultipleImage.length !== 1"
+                  @click="setActorImage()"
+                >
+                  <b-icon pack="mdi" icon="account-box" size="is-small" />
+                  <span>{{ $t('Set Main') }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="action-btn is-accent"
+                  :disabled="SelectMultipleImage.length !== 1"
+                  @click="setActorFaceImage()"
+                >
+                  <b-icon pack="mdi" icon="face-recognition" size="is-small" />
+                  <span>{{ $t('Set Face') }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="action-btn is-success"
+                  :disabled="SelectMultipleImage.length === 0"
+                  @click="addActorImages()"
+                >
+                  <b-icon pack="mdi" icon="image-plus" size="is-small" />
+                  <span>{{ $t('Add Images') }}<template v-if="SelectMultipleImage.length > 0"> ({{ SelectMultipleImage.length }})</template></span>
+                </button>
+                <button
+                  type="button"
+                  class="action-btn is-neutral"
+                  :disabled="SelectMultipleImage.length === 0"
+                  @click="resetSelection"
+                >
+                  <span>{{ $t('Clear') }}</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- 検索キーワード & 操作パネル -->
+            <div class="search-controls-box">
+              <div class="search-controls-top">
+                <div class="site-pills">
+                  <label
+                    v-for="(label, key) in SiteEnum"
+                    :key="key"
+                    class="site-pill"
+                    :class="{ 'is-active': selectedSite === label }"
+                  >
+                    <input type="radio" :value="label" v-model="selectedSite" />
+                    <span>{{ label }}</span>
+                  </label>
+                </div>
+                <div class="keyword-add-group">
+                  <input
+                    v-model.trim="newKeyword"
+                    class="keyword-input"
+                    type="text"
+                    placeholder="キーワードを追加"
+                    @keyup.enter="addKeyword"
+                  />
+                  <button type="button" class="action-btn is-neutral" @click="addKeyword">
+                    追加
+                  </button>
+                </div>
+                <div class="search-exec-group">
+                  <button
+                    type="button"
+                    class="action-btn is-primary-solid"
+                    :disabled="isSearching"
+                    @click="searchWithSelectedKeywords()"
+                  >
+                    <b-icon pack="mdi" :icon="isSearching ? 'loading' : 'magnify'" size="is-small" :custom-class="isSearching ? 'mdi-spin' : ''" />
+                    <span>{{ $t('Search') }}</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="action-btn is-neutral"
+                    :disabled="selectedKeywords.length === 0"
+                    @click="clearSelection()"
+                  >
+                    <span>{{ $t('Clear All') }}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="keyword-pills-wrap">
+                <button
+                  v-for="category in categories"
+                  :key="category"
+                  type="button"
+                  class="keyword-pill"
+                  :class="{ 'is-selected': selectedKeywords.includes(category) }"
+                  :aria-pressed="selectedKeywords.includes(category).toString()"
+                  @click="toggleKeyword(category)"
+                >
+                  {{ $t(category) }}
+                </button>
+              </div>
+            </div>
+
+            <!-- 検索結果グリッド -->
+            <div class="search-results-area" ref="searchResultsRef">
+              <div v-if="isSearching" class="search-empty-state">
+                <b-icon pack="mdi" icon="loading" size="is-large" custom-class="mdi-spin mb-2" />
+                <span>画像を検索中...</span>
+              </div>
+              <div v-else-if="getImages.length === 0" class="search-empty-state">
+                <b-icon pack="mdi" icon="image-search-outline" size="is-large" class="mb-2" />
+                <span>キーワードを選択して Search を押してください</span>
+              </div>
+              <vue-select-image
+                v-show="!isSearching && getImages.length > 0"
+                ref="vueSelectImage"
+                :data-images="getImages"
+                :is-multiple="true"
+                @onselectmultipleimage="onSelectMultipleImage"
+              />
+            </div>
+          </div>
+        </div>
+
+        <!-- URLリスト編集ビュー -->
+        <div v-show="viewMode === 'urls'" class="urls-editor-pane">
+          <ListEditor
+            :list="actor.imageArray"
+            type="image_arr"
+            :blurFn="() => blur('image_arr')"
+            :showUrl="true"
+          />
+        </div>
       </section>
 
-      <footer class="modal-card-foot">
-        <b-field>
-          <b-button type="is-primary" @click="save">{{ $t('Save Details') }}</b-button>
-        </b-field>
+      <footer class="modal-card-foot edit-actor-image-foot">
+        <div class="foot-hint">
+          <span>左ペイン: 矢印キー / ホイールで画像切替</span>
+        </div>
+        <div class="foot-actions">
+          <button type="button" class="action-btn is-neutral is-lg" @click="close">
+            Close
+          </button>
+          <button type="button" class="action-btn is-primary-solid is-lg" @click="save">
+            <b-icon pack="mdi" icon="content-save" size="is-small" />
+            <span>{{ $t('Save Details') }}</span>
+          </button>
+        </div>
       </footer>
     </div>
   </div>
@@ -185,9 +314,7 @@ import ky from 'ky'
 import GlobalEvents from 'vue-global-events'
 import ListEditor from '../../components/ListEditor'
 import VueLoadImage from 'vue-load-image'
-
 import VueSelectImage from 'vue-select-image'
-// require('vue-select-image/dist/vue-select-image.css')
 
 const SiteEnum = Object.freeze({
   BING: 'Bing'
@@ -196,16 +323,16 @@ const SiteEnum = Object.freeze({
 export default {
   name: 'EditActorImage',
   components: { VueLoadImage, ListEditor, GlobalEvents, VueSelectImage },
-  data() {
+  data () {
     const actor = Object.assign({}, this.$store.state.overlay.actoreditimage.actor)
 
-    let tmp_images;
+    let tmpImages
     try {
-      tmp_images = JSON.parse(actor.image_arr)
+      tmpImages = JSON.parse(actor.image_arr)
     } catch {
-      tmp_images = []
+      tmpImages = []
     }
-    actor.imageArray = tmp_images.map(i => i)
+    actor.imageArray = Array.isArray(tmpImages) ? tmpImages.map(i => i) : []
     try {
       actor.aliasArray = JSON.parse(actor.aliases)
     } catch {
@@ -214,109 +341,147 @@ export default {
 
     return {
       actor,
-      // A shallow copy won't work, need a deep copy
       source: JSON.parse(JSON.stringify(actor)),
       changesMade: false,
       extrefsChangesMade: false,
-      countryList: [],
-      countries: [],
-      selectedCountry: '',
-      filteredCountries: [],
       extrefsArray: [],
       extrefsSource: '',
       getImages: [],
-      // initialSelected:[],
       SelectImage: '',
       SelectMultipleImage: [],
-      // selectOne: false
-
       SiteEnum,
       selectedSite: SiteEnum.BING,
       categories: ['AV', 'PORN', 'SEXY', 'ERO', 'NAKED', 'CUTE', 'NIPPLE', 'OPPAI', 'BOOBS', 'BUSTY', 'FACE', 'FANZA', 'GRAVURE', 'FULL BODY', 'CLOSE UP', 'BODY SHOT'],
       selectedKeywords: [],
-
+      newKeyword: '',
       carouselSlide: 0,
-
+      isSearching: false,
+      viewMode: 'integrated'
     }
   },
   computed: {
-    images() {
-      if (this.actor.image_arr == undefined || this.actor.image_arr == "") {
+    images () {
+      if (this.actor.image_arr === undefined || this.actor.image_arr === '') {
         return []
       }
-      return JSON.parse(this.actor.image_arr).filter(im => im != "")
-    },
-    chunkedCategories() {
-      const chunkSize = 2;
-      const chunks = [];
-      for (let i = 0; i < this.categories.length; i += chunkSize) {
-        chunks.push(this.categories.slice(i, i + chunkSize));
+      try {
+        return JSON.parse(this.actor.image_arr).filter(im => im !== '')
+      } catch {
+        return []
       }
-      return chunks;
     },
-
+    currentSlideUrl () {
+      return this.images[this.carouselSlide] || ''
+    }
   },
-  mounted() {
-    // ky.get(`/api/actor/extrefs/${this.actor.id}`)
-    //   .json()
-    //   .then(list => {
-    //     this.extrefsArray = []
-    //     list.forEach(extref => {
-    //       this.extrefsArray.push(extref.external_reference.external_url)
-    //     }      
-    //     )
-    //     this.extrefsSource = JSON.parse(JSON.stringify(this.extrefsArray))
-    //     this.extrefsChangesMade=false
-    //   })
-
-    //NotFound画像を非表示にする
-    const observer = new MutationObserver(() => {
-      const imgs = this.$el.querySelectorAll('img');
-      imgs.forEach(img => {
-        if (img._errorHandlerAttached) return;
-        img._errorHandlerAttached = true;
-
-        img.addEventListener('error', () => {
-          const li = img.closest('li');
-          if (li) li.style.display = 'none';
-        });
-      });
-    });
-
-    observer.observe(this.$el, {
-      childList: true,
-      subtree: true
-    });
-
+  watch: {
+    images (next) {
+      if (next.length === 0) {
+        this.carouselSlide = 0
+      } else if (this.carouselSlide >= next.length) {
+        this.carouselSlide = next.length - 1
+      }
+    }
   },
+  mounted () {
+    // 検索結果の NotFound 画像のみ非表示にする
+    const target = this.$refs.searchResultsRef
+    if (target) {
+      const observer = new MutationObserver(() => {
+        const imgs = target.querySelectorAll('img')
+        imgs.forEach(img => {
+          if (img._errorHandlerAttached) return
+          img._errorHandlerAttached = true
 
+          img.addEventListener('error', () => {
+            const li = img.closest('li')
+            if (li) li.style.display = 'none'
+          })
+        })
+      })
+
+      observer.observe(target, {
+        childList: true,
+        subtree: true
+      })
+      this._imgObserver = observer
+    }
+  },
+  beforeDestroy () {
+    if (this._imgObserver) {
+      this._imgObserver.disconnect()
+      this._imgObserver = null
+    }
+  },
   methods: {
-    // Custom Black
-    addKeyword() {
+    selectSlide (idx) {
+      this.carouselSlide = idx
+      this.scrollThumbIntoView()
+    },
+    prevSlide () {
+      if (this.carouselSlide > 0) {
+        this.carouselSlide -= 1
+        this.scrollThumbIntoView()
+      }
+    },
+    nextSlide () {
+      if (this.carouselSlide < this.images.length - 1) {
+        this.carouselSlide += 1
+        this.scrollThumbIntoView()
+      }
+    },
+    onStageWheel (e) {
+      if (this.images.length <= 1) return
+      if (e.deltaY > 0 || e.deltaX > 0) {
+        this.nextSlide()
+      } else if (e.deltaY < 0 || e.deltaX < 0) {
+        this.prevSlide()
+      }
+    },
+    scrollThumbIntoView () {
+      this.$nextTick(() => {
+        const container = this.$refs.actorThumbsRef
+        if (!container) return
+        const active = container.querySelector('.actor-thumb-item.is-active')
+        if (active && active.scrollIntoView) {
+          active.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
+        }
+      })
+    },
+    addKeyword () {
       if (this.newKeyword && !this.categories.includes(this.newKeyword)) {
         this.categories.push(this.newKeyword)
+        this.selectedKeywords.push(this.newKeyword)
       }
       this.newKeyword = ''
     },
-    toggleKeyword(category) {
-      const index = this.selectedKeywords.indexOf(category);
+    toggleKeyword (category) {
+      const index = this.selectedKeywords.indexOf(category)
       if (index === -1) {
-        this.selectedKeywords.push(category);
+        this.selectedKeywords.push(category)
       } else {
-        this.selectedKeywords.splice(index, 1);
+        this.selectedKeywords.splice(index, 1)
       }
     },
-    searchWithSelectedKeywords() {
+    searchWithSelectedKeywords () {
       const keywordString = this.selectedKeywords
         .map(kw => (kw.includes(' ') ? `"${kw}"` : kw))
-        .join(' ');
-      this.scrapeActorImage(this.selectedSite, keywordString);
+        .join(' ')
+      this.scrapeActorImage(this.selectedSite, keywordString)
     },
-    clearSelection() {
+    clearSelection () {
       this.selectedKeywords = []
     },
     syncUpdatedActor (data) {
       if (!data) return
+      let parsedImages = []
+      try {
+        parsedImages = JSON.parse(data.image_arr)
+      } catch {
+        parsedImages = []
+      }
+      data.imageArray = Array.isArray(parsedImages) ? parsedImages.map(i => i) : []
+
       this.actor = data
       this.$store.state.overlay.actoreditimage.actor = data
       this.$store.state.overlay.actordetails.actor = data
@@ -325,77 +490,80 @@ export default {
       }
       this.$store.commit('actorList/updateActor', data)
     },
-    changeActorImage(val) {
+    changeActorImage () {
+      if (!this.currentSlideUrl) return
       ky.post('/api/actor/setimage', {
         json: {
           actor_id: this.actor.id,
-          url: this.images[this.carouselSlide]
+          url: this.currentSlideUrl
         }
       }).json().then(data => {
         this.syncUpdatedActor(data)
         this.carouselSlide = 0
       })
     },
-    changeActorFaceImage(val) {
+    changeActorFaceImage () {
+      if (!this.currentSlideUrl) return
       ky.post('/api_custom/actor/setfaceimage', {
         json: {
           actor_id: this.actor.id,
-          url: this.images[this.carouselSlide]
+          url: this.currentSlideUrl
         }
       }).json().then(data => {
         this.syncUpdatedActor(data)
-        // this.carouselSlide = 0
       })
     },
-    deleteActorImage(val) {
+    deleteActorImage () {
+      if (!this.currentSlideUrl) return
       ky.delete('/api/actor/delimage', {
         json: {
           actor_id: this.actor.id,
-          url: this.images[this.carouselSlide]
+          url: this.currentSlideUrl
         }
       }).json().then(data => {
         this.syncUpdatedActor(data)
-        // this.carouselSlide = 0
       })
     },
-
-    setActorImage(val) {
-      const selected = this.SelectMultipleImage[0];
-      const selectedId = selected?.id;
+    setActorImage () {
+      const selected = this.SelectMultipleImage[0]
+      if (!selected) return
+      const selectedId = selected.id
 
       ky.post('/api/actor/setimage', {
         json: {
           actor_id: this.actor.id,
-          url: selected?.url
+          url: selected.url
         }
       }).json().then(data => {
         this.syncUpdatedActor(data)
         this.carouselSlide = 0
         if (selectedId != null && this.getImages[selectedId - 1]) {
-          this.getImages[selectedId - 1].disabled = true;
+          this.getImages[selectedId - 1].disabled = true
         }
-        this.resetSelection();
+        this.resetSelection()
       })
     },
-    setActorFaceImage(val) {
-      const selected = this.SelectMultipleImage[0];
-      const selectedId = selected?.id;
+    setActorFaceImage () {
+      const selected = this.SelectMultipleImage[0]
+      if (!selected) return
+      const selectedId = selected.id
 
       ky.post('/api_custom/actor/setfaceimage', {
         json: {
           actor_id: this.actor.id,
-          url: selected?.url
+          url: selected.url
         }
       }).json().then(data => {
         this.syncUpdatedActor(data)
-        this.carouselSlide = 0
         if (selectedId != null && this.getImages[selectedId - 1]) {
-          this.getImages[selectedId - 1].disabled = true;
+          this.getImages[selectedId - 1].disabled = true
         }
-        this.resetSelection();
+        this.resetSelection()
       })
     },
-    addActorImages(val) {
+    addActorImages () {
+      if (this.SelectMultipleImage.length === 0) return
+      const prevLen = this.images.length
       ky.post('/api_custom/actor/addimages', {
         json: {
           actor_id: this.actor.id,
@@ -403,62 +571,66 @@ export default {
         }
       }).json().then(data => {
         this.syncUpdatedActor(data)
-        this.carouselSlide = 0
+        if (this.images.length > prevLen) {
+          this.carouselSlide = prevLen
+          this.scrollThumbIntoView()
+        }
         this.SelectMultipleImage.forEach(selected => {
-          const target = this.getImages.find(img => img.id === selected.id);
-          if (target) target.disabled = true;
-        });
-        this.resetSelection();
+          const target = this.getImages.find(img => img.id === selected.id)
+          if (target) target.disabled = true
+        })
+        this.resetSelection()
       })
     },
-    resetSelection() {
-      this.$refs.vueSelectImage.resetMultipleSelection();
-      this.SelectMultipleImage = [];
-    },
-    onSelectImage(selected) {
-      this.SelectImage = "id:" + selected.id
-      selectOne = true
-    },
-    onSelectMultipleImage(selected) {
-      let arr = [];
-      for (let i = 0; i < selected.length; i++) {
-        const id = selected[i].id;
-        const url = this.getImages[id - 1].src;
-        arr.push({ id: id, url: url });
+    resetSelection () {
+      if (this.$refs.vueSelectImage) {
+        this.$refs.vueSelectImage.resetMultipleSelection()
       }
-      this.SelectMultipleImage = arr;
+      this.SelectMultipleImage = []
     },
-    getImageURL(u, size) {
+    onSelectMultipleImage (selected) {
+      const arr = []
+      for (let i = 0; i < selected.length; i++) {
+        const id = selected[i].id
+        if (this.getImages[id - 1]) {
+          arr.push({ id: id, url: this.getImages[id - 1].src })
+        }
+      }
+      this.SelectMultipleImage = arr
+    },
+    getImageURL (u, size) {
+      if (!u) return '/ui/images/blank_female_profile.png'
       if (u.startsWith('http') || u.startsWith('https')) {
         return '/img/' + size + '/' + u.replace('://', ':/')
-      } else {
-        return u
       }
+      return u
     },
-    getIndicatorURL(idx) {
+    getIndicatorURL (idx) {
       if (this.images[idx] !== undefined) {
         return this.getImageURL(this.images[idx], 'x85')
-      } else {
-        return '/ui/images/blank_female_profile.png'
       }
+      return '/ui/images/blank_female_profile.png'
     },
-    scrapeActorImage(site, val) {
-      this.resetSelection();
-      this.getImages = [];
+    scrapeActorImage (site, val) {
+      this.resetSelection()
+      this.getImages = []
+      this.isSearching = true
       ky.post('/api_custom/images/searchImage', {
         json: {
           actor_id: this.actor.id,
-          url: "",
+          url: '',
           keyword: val,
           site: site
         }
       }).json().then(data => {
-        this.getImages = data.images
+        this.getImages = (data && Array.isArray(data.images)) ? data.images : []
+      }).catch(() => {
+        this.getImages = []
+      }).finally(() => {
+        this.isSearching = false
       })
     },
-
-    // Custom End
-    close() {
+    close () {
       if (this.changesMade || this.extrefsChangesMade) {
         this.$buefy.dialog.confirm({
           title: 'Close without saving',
@@ -472,14 +644,15 @@ export default {
       }
       this.$store.commit('overlay/hideActorEditImage')
     },
-    async save() {
+    async save () {
       this.$store.state.actorList.isLoading = true
-      // this.actor.image_arr = JSON.stringify(this.actor.imageArray)  
+      if (Array.isArray(this.actor.imageArray)) {
+        this.actor.image_arr = JSON.stringify(this.actor.imageArray)
+      }
 
       await ky.post(`/api/actor/edit/${this.actor.id}`, { json: { ...this.actor } })
-      // await ky.post(`/api/actor/edit_extrefs/${this.actor.id}`, { json: this.extrefsArray  })
       await ky.get('/api/actor/' + this.actor.id).json().then(data => {
-        if (data.id != 0) {
+        if (data.id !== 0) {
           this.syncUpdatedActor(data)
         }
       })
@@ -492,14 +665,12 @@ export default {
       this.$store.state.actorList.isLoading = false
       this.close()
     },
-
-    blur(field) {
-      if (this.changesMade) return // Changes have already been made. No point to check any further   
+    blur (field) {
+      if (this.changesMade) return
       if (['image_arr', 'tattoos', 'piercings', 'aliases', 'urls'].includes(field)) {
         if (this.actor[field].length !== this.source[field].length) {
           this.changesMade = true
         } else {
-          // change to actor and use foreah 
           for (let i = 0; i < this.actor[field].length; i++) {
             if (this.actor[field][i] !== this.source[field][i]) {
               this.changesMade = true
@@ -510,216 +681,630 @@ export default {
       } else if (this.actor[field] !== this.source[field]) {
         this.changesMade = true
       }
-    },
-    extrefBlur() {
-      if (this.extrefsChangesMade) return // Changes have already been made. No point to check any further         
-      if (this.extrefsArray.length !== this.extrefsSource.length) {
-        this.extrefsChangesMade = true
-      } else {
-        // change to actor and use foreah 
-        for (let i = 0; i < this.extrefsArray.length; i++) {
-          if (this.extrefsArray[i] !== this.extrefsSource[i]) {
-            this.extrefsChangesMade = true
-            break
-          }
-        }
-      }
-    },
-
-  },
+    }
+  }
 }
 </script>
 
 <style scoped>
-.modal-card {
-  width: 90%;
-  height: 90%;
-}
-
-.tab-item {
-  height: 40vh;
-}
-
-.carousel-item {
-  max-width: 37%;
-  margin-left: auto;
-  margin-right: auto;
-}
-
-:deep(.carousel .carousel-indicator) {
-  justify-content: flex-start;
-  width: 100%;
-  max-width: min-content;
-  margin-left: auto;
-  margin-right: auto;
-  overflow: auto;
-}
-
-:deep(.carousel .carousel-indicator .indicator-item:not(.is-active)) {
-  opacity: 0.5;
-}
-
-.toggle-container {
+.edit-actor-image-modal {
+  width: 94%;
+  max-width: 1680px;
+  height: 92%;
+  background: #14161c;
+  border: 1px solid #2d313d;
+  border-radius: 10px;
+  overflow: hidden;
   display: flex;
-  width: 100%;
-  max-width: 400px;
-  /* 任意で制限（不要なら削除OK） */
-  margin-bottom: 1rem;
+  flex-direction: column;
 }
 
-.toggle-button {
-  flex: 1 1 50%;
-  padding: 10px 0;
-  text-align: center;
-  cursor: pointer;
-  border: 1px solid #ccc;
-  background-color: #f5f5f5;
-  font-weight: bold;
-  user-select: none;
-  transition: background-color 0.2s;
+.modal-card-head {
+  background: #1b1e25;
+  border-bottom: 1px solid #2d313d;
+  padding: 0.65rem 1rem;
+  justify-content: space-between;
 }
 
-.toggle-button+.toggle-button {
-  border-left: none;
+.modal-head-left {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  min-width: 0;
 }
 
-/* ラジオボタン自体は非表示 */
-.toggle-button input {
-  display: none;
+.modal-card-title {
+  color: #f3f4f6;
+  font-size: 1.05rem;
+  font-weight: 700;
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
-/* アクティブ状態 */
-.toggle-button.active {
-  background-color: #42b983;
-  color: white;
-  border-color: #42b983;
+.view-mode-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  background: #14161c;
+  border: 1px solid #353945;
+  border-radius: 8px;
 }
 
-/* .card-container {
-  padding: 0.25rem;
-}
-
-.selectable-card {
-  cursor: pointer;
-  border: 1px solid #ccc;
-  transition: border-color 0.3s, background-color 0.3s;
+.view-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 4px 12px;
+  border: none;
   border-radius: 6px;
-}
-
-.card-content {
-  background-color: transparent;
-  padding: 0.5rem !important;
-}
-
-.selectable-card:hover {
-  border-color: #999;
-}
-
-.selectable-card.is-selected {
-  border-color: #3273dc;
-  background-color: #f0f8ff;
-} */
-.card-container {
-  padding: 0.25rem;
-}
-
-.selectable-card {
-  border-radius: 999px;
-  /* 角丸 */
-  border: 1px solid #e6e6e6;
-  background: #fff;
+  background: transparent;
+  color: #9ca3af;
+  font-size: 0.78rem;
+  font-weight: 600;
   cursor: pointer;
-  user-select: none;
-  transition: box-shadow 0.16s ease, transform 0.12s ease, background-color 0.12s ease;
+  transition: all 0.15s ease;
+}
+
+.view-mode-btn:hover {
+  color: #ffffff;
+  background: #272b36;
+}
+
+.view-mode-btn.is-active {
+  background: #7957d5;
+  color: #ffffff;
+}
+
+.modal-card-body {
+  flex: 1;
+  min-height: 0;
+  padding: 0.75rem;
+  background: #14161c;
+  color: #e6e8ef;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.integrated-layout {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 0.75rem;
+  overflow: hidden;
+}
+
+.left-actor-pane {
+  flex: 0 0 43%;
+  min-width: 340px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  background: #181a20;
+  border: 1px solid #353945;
+  border-radius: 8px;
+  padding: 0.65rem;
+}
+
+.right-search-pane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  background: #181a20;
+  border: 1px solid #353945;
+  border-radius: 8px;
+  padding: 0.65rem;
+}
+
+.urls-editor-pane {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  background: #181a20;
+  border: 1px solid #353945;
+  border-radius: 8px;
+  padding: 0.75rem;
+}
+
+.pane-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.pane-title-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.pane-badge {
+  font-size: 0.65rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  padding: 2px 7px;
+  border-radius: 4px;
+  color: #ffffff;
+}
+
+.pane-badge.is-actor {
+  background: #00a8e1;
+}
+
+.pane-badge.is-search {
+  background: #7957d5;
+}
+
+.pane-title {
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: #f3f4f6;
+}
+
+.pane-counter {
+  font-size: 0.75rem;
+  color: #9ca3af;
+  background: #232732;
+  border: 1px solid #353945;
+  border-radius: 999px;
+  padding: 1px 8px;
+}
+
+.actor-action-btns,
+.search-action-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+
+.action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 5px 10px;
+  border-radius: 6px;
+  border: 1px solid #4b5563;
+  background: #232732;
+  color: #e5e7eb;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.action-btn:hover:not(:disabled) {
+  background: #2f3544;
+  border-color: #6b7280;
+  color: #ffffff;
+}
+
+.action-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.action-btn.is-lg {
+  padding: 7px 16px;
+  font-size: 0.85rem;
+}
+
+.action-btn.is-accent {
+  background: rgba(121, 87, 213, 0.22);
+  border-color: #7957d5;
+  color: #e9d5ff;
+}
+
+.action-btn.is-accent:hover:not(:disabled) {
+  background: #7957d5;
+  border-color: #8b6ce0;
+  color: #ffffff;
+}
+
+.action-btn.is-primary-solid {
+  background: #7957d5;
+  border-color: #8b6ce0;
+  color: #ffffff;
+}
+
+.action-btn.is-primary-solid:hover:not(:disabled) {
+  background: #8b6ce0;
+  border-color: #a78bfa;
+}
+
+.action-btn.is-success {
+  background: rgba(16, 185, 129, 0.2);
+  border-color: #10b981;
+  color: #a7f3d0;
+}
+
+.action-btn.is-success:hover:not(:disabled) {
+  background: #10b981;
+  border-color: #34d399;
+  color: #ffffff;
+}
+
+.action-btn.is-danger {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: #ef4444;
+  color: #fecaca;
+}
+
+.action-btn.is-danger:hover:not(:disabled) {
+  background: #ef4444;
+  border-color: #f87171;
+  color: #ffffff;
+}
+
+/* 左ペイン: ステージ・サムネイル・Main/Faceプレビュー */
+.actor-stage {
+  position: relative;
+  flex: 1;
+  min-height: 180px;
+  background: #111318;
+  border: 1px solid #2d313d;
+  border-radius: 8px;
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 36px;
+  overflow: hidden;
 }
 
-.selectable-card .card-content {
-  width: 100%;
+.actor-stage.is-empty {
+  flex-direction: column;
+  color: #9ca3af;
+  font-size: 0.85rem;
+  padding: 1rem;
   text-align: center;
-  padding: 0.5rem 0.75rem;
+}
+
+.stage-main-img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  user-select: none;
+}
+
+.stage-nav-btn {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 34px;
+  height: 52px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(17, 19, 24, 0.72);
+  color: #f3f4f6;
+  font-size: 1.15rem;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.15s ease;
+}
+
+.stage-nav-btn:hover:not(:disabled) {
+  background: rgba(121, 87, 213, 0.85);
+}
+
+.stage-nav-btn:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+
+.stage-nav-btn.is-left {
+  left: 8px;
+}
+
+.stage-nav-btn.is-right {
+  right: 8px;
+}
+
+.actor-thumbs {
+  flex-shrink: 0;
+  display: flex;
+  gap: 0.4rem;
+  overflow-x: auto;
+  padding: 0.25rem 0.1rem;
+}
+
+.actor-thumb-item {
+  flex: 0 0 auto;
+  width: 62px;
+  height: 76px;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 2px solid transparent;
+  background: #111318;
+  cursor: pointer;
+  opacity: 0.65;
+  transition: all 0.15s ease;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.actor-thumb-item:hover {
+  opacity: 0.95;
+}
+
+.actor-thumb-item.is-active {
+  opacity: 1;
+  border-color: #7957d5;
+  box-shadow: 0 0 0 2px rgba(121, 87, 213, 0.35);
+}
+
+.actor-thumb-item img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: cover;
+}
+
+.current-images-preview {
+  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+}
+
+.preview-card {
+  background: #1b1e25;
+  border: 1px solid #2d313d;
+  border-radius: 6px;
+  padding: 0.35rem 0.5rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.preview-label {
+  font-size: 0.72rem;
   font-weight: 600;
-  font-size: smaller;
+  color: #9ca3af;
 }
 
-.selectable-card.is-selected {
-  /* background: #3273dc22;
-  border-color: #3273dc; */
-  background: #0044ff29;
-  border-color: #3273dc;
-  box-shadow: 0 2px 6px rgba(50, 115, 220, 0.12);
-  transform: translateY(-1px);
+.preview-img-box {
+  height: 92px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #111318;
+  border-radius: 4px;
+  overflow: hidden;
 }
 
-.selectable-card:focus {
+.preview-img-box img {
+  max-height: 100%;
+  max-width: 100%;
+  object-fit: contain;
+}
+
+.preview-empty {
+  font-size: 0.72rem;
+  color: #6b7280;
+}
+
+/* 右ペイン: 検索コントロール & 結果グリッド */
+.search-controls-box {
+  flex-shrink: 0;
+  background: #1b1e25;
+  border: 1px solid #2d313d;
+  border-radius: 8px;
+  padding: 0.55rem 0.65rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.search-controls-top {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.site-pills {
+  display: inline-flex;
+  align-items: center;
+  background: #14161c;
+  border: 1px solid #353945;
+  border-radius: 6px;
+  padding: 2px;
+}
+
+.site-pill {
+  padding: 4px 10px;
+  border-radius: 4px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #9ca3af;
+  cursor: pointer;
+  user-select: none;
+}
+
+.site-pill input {
+  display: none;
+}
+
+.site-pill.is-active {
+  background: #7957d5;
+  color: #ffffff;
+}
+
+.keyword-add-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex: 1;
+  min-width: 180px;
+}
+
+.keyword-input {
+  flex: 1;
+  min-width: 120px;
+  background: #14161c;
+  border: 1px solid #353945;
+  border-radius: 6px;
+  color: #f3f4f6;
+  padding: 4px 10px;
+  font-size: 0.8rem;
   outline: none;
-  box-shadow: 0 0 0 3px rgba(50, 115, 220, 0.12);
+}
+
+.keyword-input:focus {
+  border-color: #7957d5;
+}
+
+.search-exec-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.keyword-pills-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.keyword-pill {
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid #353945;
+  background: #232732;
+  color: #d1d5db;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.keyword-pill:hover {
+  background: #2f3544;
+  border-color: #4b5563;
+  color: #ffffff;
+}
+
+.keyword-pill.is-selected {
+  background: #7957d5;
+  border-color: #8b6ce0;
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(121, 87, 213, 0.35);
+}
+
+.search-results-area {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  background: #111318;
+  border: 1px solid #2d313d;
+  border-radius: 8px;
+  padding: 0.6rem;
+}
+
+.search-empty-state {
+  height: 100%;
+  min-height: 220px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: #9ca3af;
+  font-size: 0.85rem;
+}
+
+/* フッター */
+.edit-actor-image-foot {
+  background: #1b1e25;
+  border-top: 1px solid #2d313d;
+  padding: 0.6rem 1rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.foot-hint {
+  font-size: 0.75rem;
+  color: #9ca3af;
+}
+
+.foot-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
 }
 </style>
 
 <style>
-.vue-select-image__wrapper {
-  overflow: auto;
-  list-style-image: none;
-  list-style-position: outside;
-  list-style-type: none;
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-  /* 自動で列数調整 */
-  gap: 10px;
-  /* 画像の間隔 */
+.right-search-pane .vue-select-image__wrapper {
+  overflow: visible;
   list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 10px;
   padding: 0;
   margin: 0;
 }
 
-.vue-select-image__item {
-  margin: 0 0 10px 0;
-  float: left;
+.right-search-pane .vue-select-image__item {
+  margin: 0;
+  float: none;
 }
 
-.vue-select-image__thumbnail {
+.right-search-pane .vue-select-image__thumbnail {
   cursor: pointer;
-  display: block;
-  padding: 6px;
-  line-height: 20px;
-  border: 1px solid #ddd;
-  border-radius: 4px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.055);
-  transition: all 0.2s ease-in-out;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 210px;
+  padding: 5px;
+  background: #1b1e25;
+  border: 2px solid #2d313d;
+  border-radius: 8px;
+  box-shadow: none;
+  transition: all 0.15s ease-in-out;
+  overflow: hidden;
 }
 
-.vue-select-image__thumbnail--selected {
-  background: #ab3d99;
+.right-search-pane .vue-select-image__thumbnail:hover {
+  border-color: #6b7280;
 }
 
-.vue-select-image__thumbnail--disabled {
-  background: #9e459a;
+.right-search-pane .vue-select-image__thumbnail--selected {
+  background: rgba(121, 87, 213, 0.25);
+  border-color: #7957d5;
+  box-shadow: 0 0 0 2px rgba(121, 87, 213, 0.4);
+}
+
+.right-search-pane .vue-select-image__thumbnail--disabled {
+  background: rgba(16, 185, 129, 0.15);
+  border-color: #10b981;
   cursor: not-allowed;
 }
 
-.vue-select-image__thumbnail--disabled>.vue-select-image__img {
-  opacity: 0.5;
+.right-search-pane .vue-select-image__thumbnail--disabled > .vue-select-image__img {
+  opacity: 0.45;
 }
 
-.vue-select-image__img {
+.right-search-pane .vue-select-image__img {
   -webkit-user-drag: none;
   display: block;
   max-width: 100%;
-  margin-right: auto;
-  margin-left: auto;
-}
-
-.vue-select-image__lbl {
-  line-height: 3;
-}
-
-@media only screen and (min-width: 1200px) {
-  .vue-select-image__item {
-    margin-left: 0px;
-  }
+  max-height: 100%;
+  object-fit: contain;
+  margin: 0 auto;
 }
 </style>
