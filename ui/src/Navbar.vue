@@ -21,6 +21,9 @@
       <b-navbar-item tag="router-link" :to="{ path: './heresphere-deletes' }">
         削除要求
       </b-navbar-item>
+      <b-navbar-item href="/heresphere/menu">
+        HereSphere
+      </b-navbar-item>
       <b-navbar-item tag="router-link" :to="{ path: './options' }">
         {{$t('Options')}}
       </b-navbar-item>
