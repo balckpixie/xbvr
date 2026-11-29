@@ -818,8 +818,9 @@ export default {
           timeout: 30000
         }).json()
         if (res && res.actor) {
-          this.$store.state.overlay.actorcollection.actor = res.actor
+          this.$store.commit('overlay/updateActorCollectionActor', res.actor)
           this.$store.commit('actorList/updateActor', res.actor)
+          window.dispatchEvent(new CustomEvent('xbvr-actor-updated', { detail: res.actor }))
           this.updateActorHeaderHeight()
         }
         this.$buefy.toast.open({

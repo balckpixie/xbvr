@@ -112,6 +112,17 @@ const mutations = {
     state.actorcollection.actors = null
     state.actorcollection.show = false
   },
+  updateActorCollectionActor (state, payload) {
+    if (!payload || !payload.id) return
+    if (state.actorcollection.actor && state.actorcollection.actor.id === payload.id) {
+      state.actorcollection.actor = Object.assign({}, state.actorcollection.actor, payload)
+    }
+    if (Array.isArray(state.actorcollection.actors)) {
+      state.actorcollection.actors = state.actorcollection.actors.map(a =>
+        a && a.id === payload.id ? Object.assign({}, a, payload) : a
+      )
+    }
+  },
   editActorDetails (state, payload) {
     state.actoredit.actor = payload.actor
     state.actoredit.show = true

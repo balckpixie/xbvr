@@ -222,9 +222,11 @@ export default {
     this.loadShowcaseRows()
     this.loadRecentActors()
     window.addEventListener('xbvr-recent-actors-updated', this.loadRecentActors)
+    window.addEventListener('xbvr-actor-updated', this.onActorUpdated)
   },
   beforeDestroy () {
     window.removeEventListener('xbvr-recent-actors-updated', this.loadRecentActors)
+    window.removeEventListener('xbvr-actor-updated', this.onActorUpdated)
   },
   methods: {
     selectDetailRank (key) {
@@ -297,6 +299,31 @@ export default {
         this.recentActors = Array.isArray(parsed) ? parsed.slice(0, 50) : []
       } catch (e) {
         this.recentActors = []
+      }
+    },
+    onActorUpdated (e) {
+      const updated = e && e.detail
+      if (!updated || !updated.id) return
+      const mergeActor = (a) => (a && a.id === updated.id ? Object.assign({}, a, updated) : a)
+
+      this.pickupActors = this.pickupActors.map(mergeActor)
+      this.rankingRows = this.rankingRows.map(row => ({
+        ...row,
+        actors: Array.isArray(row.actors) ? row.actors.map(mergeActor) : []
+      }))
+      this.recentActors = this.recentActors.map(mergeActor)
+
+      try {
+        const raw = localStorage.getItem(RECENT_STORAGE_KEY)
+        if (raw) {
+          const parsed = JSON.parse(raw)
+          if (Array.isArray(parsed)) {
+            const next = parsed.map(mergeActor)
+            localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(next))
+          }
+        }
+      } catch (err) {
+        // ignore storage quota errors
       }
     },
     scrollRow (key, dir) {

@@ -123,11 +123,29 @@ export default {
       updatedActor[field] = intVal
       updatedActor.star_rating = overall
       this.$store.commit('actorList/updateActor', updatedActor)
+      this.$store.commit('overlay/updateActorCollectionActor', updatedActor)
+      window.dispatchEvent(new CustomEvent('xbvr-actor-updated', { detail: updatedActor }))
 
       try {
-        await ky.post(`/api_custom/actor/ratings/${this.actor.id}`, { json: payload }).json()
+        const saved = await ky.post(`/api_custom/actor/ratings/${this.actor.id}`, { json: payload }).json()
+        if (saved && saved.id) {
+          const synced = Object.assign({}, this.actor, {
+            rating_face: saved.rating_face,
+            rating_style: saved.rating_style,
+            rating_bust: saved.rating_bust,
+            rating_vibe: saved.rating_vibe,
+            star_rating: saved.star_rating
+          })
+          this.$set(this.actor, 'star_rating', saved.star_rating)
+          this.$store.commit('actorList/updateActor', synced)
+          this.$store.commit('overlay/updateActorCollectionActor', synced)
+          window.dispatchEvent(new CustomEvent('xbvr-actor-updated', { detail: synced }))
+        }
       } catch (e) {
         console.error('Failed to save actor rating:', e)
+        if (this.$buefy && this.$buefy.toast) {
+          this.$buefy.toast.open({ message: '評価の保存に失敗しました', type: 'is-danger' })
+        }
       }
     },
     async toggleGenre (tag) {
@@ -145,6 +163,8 @@ export default {
       const updatedActor = Object.assign({}, this.actor)
       updatedActor.genre_tags = jsonStr
       this.$store.commit('actorList/updateActor', updatedActor)
+      this.$store.commit('overlay/updateActorCollectionActor', updatedActor)
+      window.dispatchEvent(new CustomEvent('xbvr-actor-updated', { detail: updatedActor }))
 
       try {
         await ky.post(`/api_custom/actor/genre_tags/${this.actor.id}`, {
@@ -152,6 +172,9 @@ export default {
         }).json()
       } catch (e) {
         console.error('Failed to save actor genre tags:', e)
+        if (this.$buefy && this.$buefy.toast) {
+          this.$buefy.toast.open({ message: 'タグの保存に失敗しました', type: 'is-danger' })
+        }
       }
     }
   }
