@@ -80,7 +80,7 @@ export default {
         { key: 'rating_face', label: '顔' },
         { key: 'rating_style', label: 'スタイル' },
         { key: 'rating_bust', label: '胸' },
-        { key: 'rating_vibe', label: '雰囲気' },
+        { key: 'rating_vibe', label: '色気' },
         { key: 'star_rating', label: '総合' }
       ]
     }

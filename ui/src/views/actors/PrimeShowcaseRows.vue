@@ -49,7 +49,7 @@
       </div>
     </section>
 
-    <!-- 3. ランキング：詳細 (顔 / 胸 / スタイル / 雰囲気 切替) -->
+    <!-- 3. ランキング：詳細 (顔 / 胸 / スタイル / 色気 切替) -->
     <section v-if="activeDetailRankingRow && activeDetailRankingRow.actors.length > 0" class="prime-row-section">
       <div class="prime-row-header">
         <div class="prime-row-title-wrap">
@@ -148,7 +148,7 @@ const RANKING_DEFS = [
   { key: 'rank_face', sort: 'rating_face_desc', field: 'rating_face', title: 'ランキング：顔', sub: '顔評価順' },
   { key: 'rank_bust', sort: 'rating_bust_desc', field: 'rating_bust', title: 'ランキング：胸', sub: '胸評価順' },
   { key: 'rank_style', sort: 'rating_style_desc', field: 'rating_style', title: 'ランキング：スタイル', sub: 'スタイル評価順' },
-  { key: 'rank_vibe', sort: 'rating_vibe_desc', field: 'rating_vibe', title: 'ランキング：雰囲気', sub: '雰囲気評価順' },
+  { key: 'rank_vibe', sort: 'rating_vibe_desc', field: 'rating_vibe', title: 'ランキング：色気', sub: '色気評価順' },
   { key: 'rank_scene', sort: 'scene_rating_desc', field: 'scene_rating_average', title: 'ランキング：シーン総合', sub: 'シーン総合点の平均値順' }
 ]
 
@@ -171,7 +171,7 @@ export default {
         { key: 'rank_face', label: '顔' },
         { key: 'rank_bust', label: '胸' },
         { key: 'rank_style', label: 'スタイル' },
-        { key: 'rank_vibe', label: '雰囲気' }
+        { key: 'rank_vibe', label: '色気' }
       ]
     }
   },
