@@ -1845,6 +1845,17 @@ export default {
   gap: 0.25rem;
 }
 
+.actor-fav-btns ::v-deep .button.is-dark.is-outlined {
+  color: #d1d5db;
+  border-color: #4b5563;
+  background: transparent;
+}
+
+.actor-fav-btns ::v-deep .button.is-dark.is-outlined:hover {
+  color: #fff;
+  background: #374151;
+}
+
 .actor-stats-row {
   display: flex;
   align-items: center;
