@@ -59,17 +59,17 @@ func StartServer(version, commit, branch, date string) {
 	// Remove old locks
 	models.RemoveAllLocks()
 
-	// Run migrations in background
+	// Run migrations, site init, and volume check sequentially in background
+	// to avoid SQLite lock contention and blocking HTTP server startup
 	go func() {
 		config.State.Migration.IsRunning = true
 		migrations.Migrate()
 		config.CompleteMigration()
+		models.InitSites()
+		models.CheckVolumes()
 	}()
 
 	go tasks.CheckDependencies()
-	models.CheckVolumes()
-
-	models.InitSites()
 
 	restful.DefaultContainer.EnableContentEncoding(true)
 
