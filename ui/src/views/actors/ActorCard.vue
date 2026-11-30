@@ -210,6 +210,7 @@ export default {
           rating_style: actor.rating_style || 0,
           rating_bust: actor.rating_bust || 0,
           rating_vibe: actor.rating_vibe || 0,
+          rating_preference: actor.rating_preference || 0,
           cup_size: actor.cup_size || '',
           band_size: actor.band_size || 0,
           waist_size: actor.waist_size || 0,

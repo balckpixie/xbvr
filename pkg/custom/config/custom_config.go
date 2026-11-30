@@ -26,3 +26,11 @@ type ThumbnailParams struct {
 	Resolution    int    `default:"200" json:"resolution"`
 	UseCUDAEncode	bool `default:"true" json:"useCUDAEncode"`
 }
+
+type ActorRatingWeights struct {
+	Face       int `default:"20" json:"face"`
+	Style      int `default:"20" json:"style"`
+	Bust       int `default:"20" json:"bust"`
+	Vibe       int `default:"20" json:"vibe"`
+	Preference int `default:"20" json:"preference"`
+}

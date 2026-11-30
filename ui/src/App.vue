@@ -78,6 +78,9 @@ export default {
       return this.$store.state.overlay.actoreditimage.show
     },
     // Custom End
+  },
+  mounted () {
+    this.$store.dispatch('actorList/loadRatingWeights')
   }
 }
 </script>

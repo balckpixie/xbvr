@@ -222,5 +222,16 @@ func CustomMigrations() []*gormigrate.Migration {
 				return nil
 			},
 		},
+
+		// No.13 Actor テーブルに好み評価カラムを追加
+		{
+			ID: "bp_0013-actor-add-rating-preference",
+			Migrate: func(tx *gorm.DB) error {
+				type Actor struct {
+					RatingPreference float64 `json:"rating_preference"`
+				}
+				return tx.AutoMigrate(Actor{}).Error
+			},
+		},
 	}
 }

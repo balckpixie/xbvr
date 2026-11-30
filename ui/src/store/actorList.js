@@ -50,6 +50,13 @@ const defaultFilterState = {
 
 const state = {
   actors: [],
+  ratingWeights: {
+    face: 20,
+    style: 20,
+    bust: 20,
+    vibe: 20,
+    preference: 20
+  },
   playlists: [],
   showFace: true,
   collectionView: 'home',
@@ -110,6 +117,16 @@ const mutations = {
   setCollectionView (state, payload) {
     state.collectionView = payload === 'results' ? 'results' : 'home'
   },
+  setRatingWeights (state, payload) {
+    if (!payload || typeof payload !== 'object') return
+    state.ratingWeights = {
+      face: Number(payload.face) || 0,
+      style: Number(payload.style) || 0,
+      bust: Number(payload.bust) || 0,
+      vibe: Number(payload.vibe) || 0,
+      preference: Number(payload.preference) || 0
+    }
+  },
   setActors (state, payload) {
     state.actors = payload
   },
@@ -168,6 +185,17 @@ const mutations = {
 }
 
 const actions = {
+  async loadRatingWeights ({ commit }) {
+    try {
+      const data = await ky.get('/api_custom/options/state').json()
+      const w = data && data.config && data.config.custom && data.config.custom.actorRatingWeights
+      if (w) {
+        commit('setRatingWeights', w)
+      }
+    } catch (e) {
+      // ignore
+    }
+  },
   async filters ({ state }) {
     state.playlists = await ky.get('/api/playlist/actor').json()
     state.filterOpts = await ky.get('/api/actor/filters').json()    

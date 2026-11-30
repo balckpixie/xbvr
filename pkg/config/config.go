@@ -26,10 +26,11 @@ type CronSchedule struct {
 type ObjectConfig struct {
 	// Custom Black
 	Custom struct {
-		DmmAPIKey	  		customconfig.DmmAPIKey		  	`json:"dmmapikey"`
-		GoogleAPIKey        customconfig.GoogleAPIKey       `json:"googleapikey"`
-		ThumbnailSchedule	customconfig.ThumbnailSchedule	`json:"thumbnailSchedule"`
-		ThumbnailParams     customconfig.ThumbnailParams 	`json:"thumbnailParams"`
+		DmmAPIKey          customconfig.DmmAPIKey          `json:"dmmapikey"`
+		GoogleAPIKey       customconfig.GoogleAPIKey       `json:"googleapikey"`
+		ThumbnailSchedule  customconfig.ThumbnailSchedule  `json:"thumbnailSchedule"`
+		ThumbnailParams    customconfig.ThumbnailParams    `json:"thumbnailParams"`
+		ActorRatingWeights customconfig.ActorRatingWeights `json:"actorRatingWeights"`
 	} `json:"custom"`
 	// Custom END
 	Server struct {
@@ -222,6 +223,14 @@ func LoadConfig() {
 	if err == nil {
 		if err := json.Unmarshal([]byte(obj.Value), &Config); err != nil {
 			common.Log.Error("Failed to load config from database")
+		}
+		w := &Config.Custom.ActorRatingWeights
+		if w.Face+w.Style+w.Bust+w.Vibe+w.Preference <= 0 {
+			w.Face = 20
+			w.Style = 20
+			w.Bust = 20
+			w.Vibe = 20
+			w.Preference = 20
 		}
 		if common.WebPort != 0 && common.WebPort != Config.Server.Port {
 			Config.Server.Port = common.WebPort

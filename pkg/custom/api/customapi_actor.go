@@ -14,6 +14,8 @@ import (
 	restfulspec "github.com/emicklei/go-restful-openapi/v2"
 	"github.com/emicklei/go-restful/v3"
 	"github.com/jinzhu/gorm"
+	"github.com/xbapps/xbvr/pkg/config"
+	customconfig "github.com/xbapps/xbvr/pkg/custom/config"
 	"github.com/xbapps/xbvr/pkg/models"
 
 	// "github.com/gocolly/colly/v2"
@@ -78,11 +80,12 @@ type RequestSetActorImages struct {
 }
 
 type RequestSetActorDetailedRatings struct {
-	RatingFace  *float64 `json:"rating_face"`
-	RatingStyle *float64 `json:"rating_style"`
-	RatingBust  *float64 `json:"rating_bust"`
-	RatingVibe  *float64 `json:"rating_vibe"`
-	StarRating  *float64 `json:"star_rating"`
+	RatingFace       *float64 `json:"rating_face"`
+	RatingStyle      *float64 `json:"rating_style"`
+	RatingBust       *float64 `json:"rating_bust"`
+	RatingVibe       *float64 `json:"rating_vibe"`
+	RatingPreference *float64 `json:"rating_preference"`
+	StarRating       *float64 `json:"star_rating"`
 }
 
 type RequestSetActorGenreTags struct {
@@ -160,6 +163,64 @@ func (i ActorResource) setActorFaceImage(req *restful.Request, resp *restful.Res
 	resp.WriteHeaderAndEntity(http.StatusOK, actor)
 }
 
+func CalcActorStarRating(actor *models.Actor, weights customconfig.ActorRatingWeights) float64 {
+	items := []struct {
+		val    float64
+		weight int
+	}{
+		{actor.RatingFace, weights.Face},
+		{actor.RatingStyle, weights.Style},
+		{actor.RatingBust, weights.Bust},
+		{actor.RatingVibe, weights.Vibe},
+		{actor.RatingPreference, weights.Preference},
+	}
+
+	weightedSum := 0.0
+	weightSum := 0.0
+	rawSum := 0.0
+	rawCount := 0
+	for _, it := range items {
+		if it.val > 0 {
+			rawSum += it.val
+			rawCount++
+			if it.weight > 0 {
+				weightedSum += it.val * float64(it.weight)
+				weightSum += float64(it.weight)
+			}
+		}
+	}
+
+	if weightSum > 0 {
+		return math.Round((weightedSum/weightSum)*10) / 10
+	}
+	if rawCount > 0 {
+		return math.Round((rawSum/float64(rawCount))*10) / 10
+	}
+	return 0
+}
+
+func RecalculateAllActorStarRatings(weights customconfig.ActorRatingWeights) (int, error) {
+	db, _ := models.GetDB()
+	defer db.Close()
+
+	var actors []models.Actor
+	if err := db.Where("rating_face > 0 OR rating_style > 0 OR rating_bust > 0 OR rating_vibe > 0 OR rating_preference > 0 OR star_rating > 0").Find(&actors).Error; err != nil {
+		return 0, err
+	}
+
+	updated := 0
+	for i := range actors {
+		next := CalcActorStarRating(&actors[i], weights)
+		if actors[i].StarRating != next {
+			if err := db.Model(&models.Actor{}).Where("id = ?", actors[i].ID).Update("star_rating", next).Error; err != nil {
+				return updated, err
+			}
+			updated++
+		}
+	}
+	return updated, nil
+}
+
 func (i ActorResource) setActorDetailedRatings(req *restful.Request, resp *restful.Response) {
 	actorID := req.PathParameter("actor-id")
 	var r RequestSetActorDetailedRatings
@@ -190,21 +251,12 @@ func (i ActorResource) setActorDetailedRatings(req *restful.Request, resp *restf
 	if r.RatingVibe != nil {
 		actor.RatingVibe = math.Round(*r.RatingVibe)
 	}
+	if r.RatingPreference != nil {
+		actor.RatingPreference = math.Round(*r.RatingPreference)
+	}
 
-	// 総合評価(StarRating)は顔・スタイル・胸・雰囲気の評価済み項目の平均から自動算出
-	sum := 0.0
-	count := 0
-	for _, v := range []float64{actor.RatingFace, actor.RatingStyle, actor.RatingBust, actor.RatingVibe} {
-		if v > 0 {
-			sum += v
-			count++
-		}
-	}
-	if count > 0 {
-		actor.StarRating = math.Round((sum/float64(count))*10) / 10
-	} else {
-		actor.StarRating = 0
-	}
+	// 総合評価(StarRating)は設定された係数による加重平均（評価済み項目のみで重みを再配分）で自動算出
+	actor.StarRating = CalcActorStarRating(&actor, config.Config.Custom.ActorRatingWeights)
 
 	if err := actor.Save(); err != nil {
 		log.Error(err)

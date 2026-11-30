@@ -81,6 +81,7 @@ export default {
         { key: 'rating_style', label: 'スタイル' },
         { key: 'rating_bust', label: '胸' },
         { key: 'rating_vibe', label: '色気' },
+        { key: 'rating_preference', label: '好み' },
         { key: 'star_rating', label: '総合' }
       ]
     }
@@ -111,12 +112,36 @@ export default {
       payload[field] = intVal
       this.$set(this.actor, field, intVal)
 
-      // 4項目の平均から総合(star_rating)を自動算出（小数第一位まで）
-      const subKeys = ['rating_face', 'rating_style', 'rating_bust', 'rating_vibe']
-      const vals = subKeys.map(k => Number(this.actor[k]) || 0).filter(v => v > 0)
-      const overall = vals.length > 0
-        ? Math.round((vals.reduce((a, b) => a + b, 0) / vals.length) * 10) / 10
-        : 0
+      // 5項目の係数による加重平均から総合(star_rating)を自動算出（評価済み項目のみで重み再配分、小数第一位まで）
+      const weights = (this.$store.state.actorList && this.$store.state.actorList.ratingWeights) || {}
+      const subItems = [
+        { key: 'rating_face', weight: Number(weights.face) || 0 },
+        { key: 'rating_style', weight: Number(weights.style) || 0 },
+        { key: 'rating_bust', weight: Number(weights.bust) || 0 },
+        { key: 'rating_vibe', weight: Number(weights.vibe) || 0 },
+        { key: 'rating_preference', weight: Number(weights.preference) || 0 }
+      ]
+      let weightedSum = 0
+      let weightSum = 0
+      let rawSum = 0
+      let rawCount = 0
+      subItems.forEach(item => {
+        const v = Number(this.actor[item.key]) || 0
+        if (v > 0) {
+          rawSum += v
+          rawCount++
+          if (item.weight > 0) {
+            weightedSum += v * item.weight
+            weightSum += item.weight
+          }
+        }
+      })
+      let overall = 0
+      if (weightSum > 0) {
+        overall = Math.round((weightedSum / weightSum) * 10) / 10
+      } else if (rawCount > 0) {
+        overall = Math.round((rawSum / rawCount) * 10) / 10
+      }
       this.$set(this.actor, 'star_rating', overall)
 
       const updatedActor = Object.assign({}, this.actor)
@@ -134,6 +159,7 @@ export default {
             rating_style: saved.rating_style,
             rating_bust: saved.rating_bust,
             rating_vibe: saved.rating_vibe,
+            rating_preference: saved.rating_preference,
             star_rating: saved.star_rating
           })
           this.$set(this.actor, 'star_rating', saved.star_rating)

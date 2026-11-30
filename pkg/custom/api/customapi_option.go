@@ -7,6 +7,7 @@ import (
 	"github.com/emicklei/go-restful/v3"
 
 	"github.com/xbapps/xbvr/pkg/config"
+	customconfig "github.com/xbapps/xbvr/pkg/custom/config"
 	"github.com/xbapps/xbvr/pkg/models"
 	"github.com/xbapps/xbvr/pkg/tasks"
 )
@@ -18,24 +19,26 @@ type GetStateResponse struct {
 }
 
 type RequestSaveOptions struct {
-	SaveDMMSettings	  		bool   `json:"saveDMMSettings"`
-	SaveGoogleSettings      bool   `json:"saveGoogleSettings"`
-	SaveThumbnailSettings 	bool   `json:"saveThumbnailSettings"`
-	DmmApiId               string `json:"dmmApiId"`
-	DmmAffiliateId         string `json:"dmmAffiliateId"`
-	GoogleApiKey           string `json:"googleApiKey"`
-	GoogleSearchEngineId   string `json:"googleSearchEngineId"`
-	ThumbnailEnabled       bool   `json:"thumbnailEnabled"`
-	ThumbnailHourInterval  int    `json:"thumbnailHourInterval"`
-	ThumbnailUseRange      bool   `json:"thumbnailUseRange"`
-	ThumbnailMinuteStart   int    `json:"thumbnailMinuteStart"`
-	ThumbnailHourStart     int    `json:"thumbnailHourStart"`
-	ThumbnailHourEnd       int    `json:"thumbnailHourEnd"`
-	ThumbnailStartDelay    int    `json:"thumbnailStartDelay"`
-	ThumnailStartTime      int    `json:"thumbnailStartTime"`
-	ThumbnailInterval      int    `json:"thumbnailInterval"`
-	ThumbnailResolution    int    `json:"thumbnailResolution"`
-	ThumbnailUseCUDAEncode bool   `json:"thumbnailUseCUDAEncode"`
+	SaveDMMSettings          bool                            `json:"saveDMMSettings"`
+	SaveGoogleSettings       bool                            `json:"saveGoogleSettings"`
+	SaveThumbnailSettings    bool                            `json:"saveThumbnailSettings"`
+	SaveActorRatingSettings  bool                            `json:"saveActorRatingSettings"`
+	DmmApiId                 string                          `json:"dmmApiId"`
+	DmmAffiliateId           string                          `json:"dmmAffiliateId"`
+	GoogleApiKey             string                          `json:"googleApiKey"`
+	GoogleSearchEngineId     string                          `json:"googleSearchEngineId"`
+	ThumbnailEnabled         bool                            `json:"thumbnailEnabled"`
+	ThumbnailHourInterval    int                             `json:"thumbnailHourInterval"`
+	ThumbnailUseRange        bool                            `json:"thumbnailUseRange"`
+	ThumbnailMinuteStart     int                             `json:"thumbnailMinuteStart"`
+	ThumbnailHourStart       int                             `json:"thumbnailHourStart"`
+	ThumbnailHourEnd         int                             `json:"thumbnailHourEnd"`
+	ThumbnailStartDelay      int                             `json:"thumbnailStartDelay"`
+	ThumnailStartTime        int                             `json:"thumbnailStartTime"`
+	ThumbnailInterval        int                             `json:"thumbnailInterval"`
+	ThumbnailResolution      int                             `json:"thumbnailResolution"`
+	ThumbnailUseCUDAEncode   bool                            `json:"thumbnailUseCUDAEncode"`
+	ActorRatingWeights       customconfig.ActorRatingWeights `json:"actorRatingWeights"`
 }
 
 type ConfigResource struct{}
@@ -111,7 +114,31 @@ func (i ConfigResource) saveOptionsTaskSchedule(req *restful.Request, resp *rest
 		config.Config.Custom.ThumbnailParams.UseCUDAEncode = r.ThumbnailUseCUDAEncode
 	}
 
-	config.SaveConfig()
+	recalculatedActors := 0
+	if r.SaveActorRatingSettings {
+		w := r.ActorRatingWeights
+		if w.Face < 0 || w.Style < 0 || w.Bust < 0 || w.Vibe < 0 || w.Preference < 0 || (w.Face+w.Style+w.Bust+w.Vibe+w.Preference) != 100 {
+			resp.WriteHeaderAndEntity(http.StatusBadRequest, map[string]string{
+				"error": "Actor評価係数の合計は100%である必要があります",
+			})
+			return
+		}
+		config.Config.Custom.ActorRatingWeights = w
+		config.SaveConfig()
+		count, err := RecalculateAllActorStarRatings(w)
+		if err != nil {
+			log.Errorf("Failed to recalculate actor star ratings: %v", err)
+			resp.WriteError(http.StatusInternalServerError, err)
+			return
+		}
+		recalculatedActors = count
+	} else {
+		config.SaveConfig()
+	}
 
-	resp.WriteHeaderAndEntity(http.StatusOK, r)
+	resp.WriteHeaderAndEntity(http.StatusOK, map[string]interface{}{
+		"ok":                 true,
+		"recalculatedActors": recalculatedActors,
+		"actorRatingWeights": config.Config.Custom.ActorRatingWeights,
+	})
 }

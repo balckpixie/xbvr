@@ -1831,7 +1831,7 @@ export default {
 }
 
 .actor-rating-genres-collapse {
-  max-height: 260px;
+  max-height: 320px;
   opacity: 1;
   overflow: hidden;
   transition: max-height 0.2s ease, opacity 0.18s ease;

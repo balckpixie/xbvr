@@ -62,11 +62,12 @@ type Actor struct {
 	// Custom black（データ項目追加）
 	FaceImageUrl string  `json:"face_image_url" xbvrbackup:"face_image_url"`
 	Furigana     string  `json:"furigana" xbvrbackup:"furigana"`
-	RatingFace   float64 `json:"rating_face" xbvrbackup:"rating_face"`
-	RatingStyle  float64 `json:"rating_style" xbvrbackup:"rating_style"`
-	RatingBust   float64 `json:"rating_bust" xbvrbackup:"rating_bust"`
-	RatingVibe   float64 `json:"rating_vibe" xbvrbackup:"rating_vibe"`
-	GenreTags    string  `json:"genre_tags" sql:"type:text;" xbvrbackup:"genre_tags"`
+	RatingFace       float64 `json:"rating_face" xbvrbackup:"rating_face"`
+	RatingStyle      float64 `json:"rating_style" xbvrbackup:"rating_style"`
+	RatingBust       float64 `json:"rating_bust" xbvrbackup:"rating_bust"`
+	RatingVibe       float64 `json:"rating_vibe" xbvrbackup:"rating_vibe"`
+	RatingPreference float64 `json:"rating_preference" xbvrbackup:"rating_preference"`
+	GenreTags        string  `json:"genre_tags" sql:"type:text;" xbvrbackup:"genre_tags"`
 	// Custom END
 }
 
@@ -566,6 +567,9 @@ func QueryActors(r RequestActorList, enablePreload bool) ResponseActorList {
 	case "rating_vibe_desc":
 		tx = tx.
 			Order("CAST(IFNULL(actors.rating_vibe, 0) AS " + castType + ") desc, CAST(IFNULL(actors.star_rating, 0) AS " + castType + ") desc, actors.avail_count desc, actors.`count` desc")
+	case "rating_preference_desc":
+		tx = tx.
+			Order("CAST(IFNULL(actors.rating_preference, 0) AS " + castType + ") desc, CAST(IFNULL(actors.star_rating, 0) AS " + castType + ") desc, actors.avail_count desc, actors.`count` desc")
 	case "scene_rating_desc":
 		tx = tx.
 			Order("(select AVG(s.star_rating) from scene_cast sc join scenes s on s.id=sc.scene_id where sc.actor_id =actors.id and s.star_rating > 0  and is_hidden=0) desc, (select count(*) from scene_cast sc join scenes s on s.id=sc.scene_id where sc.actor_id =actors.id and s.star_rating > 0 and is_hidden=0) desc, (select count(*) from scene_cast sc join scenes s on s.id=sc.scene_id where sc.actor_id =actors.id) desc")
