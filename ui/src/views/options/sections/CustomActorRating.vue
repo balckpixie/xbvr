@@ -5,7 +5,7 @@
       <h3>Custom &gt; Actor 総合評価係数設定</h3>
       <hr />
       <p class="is-size-7 has-text-grey">
-        6つの評価項目（顔・スタイル・胸・色気・推し度・エロさ）に対する総合得点の重み付け係数（%）を設定します。<br />
+        6つの評価項目（顔・胸・スタイル・色気・エロさ・推し度）に対する総合得点の重み付け係数（%）を設定します。<br />
         未評価（0）の項目がある場合は、評価済み項目の係数比率で重みを再配分して加重平均（5点満点）を算出します。<br />
         設定を保存すると、既存すべての Actor の総合得点が新しい係数で自動再計算されます。
       </p>
@@ -92,11 +92,11 @@ export default {
       },
       weightFields: [
         { key: 'face', label: '顔' },
-        { key: 'style', label: 'スタイル' },
         { key: 'bust', label: '胸' },
+        { key: 'style', label: 'スタイル' },
         { key: 'vibe', label: '色気' },
-        { key: 'preference', label: '推し度' },
-        { key: 'erotic', label: 'エロさ' }
+        { key: 'erotic', label: 'エロさ' },
+        { key: 'preference', label: '推し度' }
       ]
     }
   },

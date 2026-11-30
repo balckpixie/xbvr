@@ -78,11 +78,11 @@ export default {
       genreOptions: GENRE_OPTIONS,
       ratingItems: [
         { key: 'rating_face', label: '顔' },
-        { key: 'rating_style', label: 'スタイル' },
         { key: 'rating_bust', label: '胸' },
+        { key: 'rating_style', label: 'スタイル' },
         { key: 'rating_vibe', label: '色気' },
-        { key: 'rating_preference', label: '推し度' },
         { key: 'rating_erotic', label: 'エロさ' },
+        { key: 'rating_preference', label: '推し度' },
         { key: 'star_rating', label: '総合' }
       ]
     }
