@@ -1,27 +1,85 @@
 <template>
   <div class="actor-rating-genres" :class="{ 'is-compact': compact, 'is-dark': dark, 'is-grid-2x2': grid2x2 }">
-    <div class="ratings-grid">
-      <div v-for="item in visibleRatingItems" :key="item.key" class="rating-row">
-        <span class="rating-label">{{ item.label }}</span>
-        <star-rating
-          :key="`${actor.id}-${item.key}`"
-          :rating="actor[item.key] || 0"
-          :read-only="item.key === 'star_rating'"
-          @rating-selected="val => setRating(item.key, val)"
-          :increment="item.key === 'star_rating' ? 0.1 : 1"
-          :star-size="compact ? 15 : 18"
-          :show-rating="true"
-          :active-color="item.key === 'star_rating' ? '#ffd055' : '#48c774'"
-        />
-        <b-tooltip v-if="item.key !== 'star_rating'" :label="$t('Reset Rating')" position="is-right" :delay="250">
-          <b-icon
-            pack="mdi"
-            icon="autorenew"
-            size="is-small"
-            class="reset-icon"
-            @click.native="setRating(item.key, 0)"
+    <div class="ratings-box" :class="{ 'has-radar': grid2x2 }">
+      <div class="ratings-grid">
+        <div v-for="item in visibleRatingItems" :key="item.key" class="rating-row">
+          <span class="rating-label">{{ item.label }}</span>
+          <star-rating
+            :key="`${actor.id}-${item.key}`"
+            :rating="actor[item.key] || 0"
+            :read-only="item.key === 'star_rating'"
+            @rating-selected="val => setRating(item.key, val)"
+            :increment="item.key === 'star_rating' ? 0.1 : 1"
+            :star-size="compact ? 15 : 18"
+            :show-rating="true"
+            :active-color="item.key === 'star_rating' ? '#ffd055' : '#48c774'"
           />
-        </b-tooltip>
+          <b-tooltip v-if="item.key !== 'star_rating'" :label="$t('Reset Rating')" position="is-right" :delay="250">
+            <b-icon
+              pack="mdi"
+              icon="autorenew"
+              size="is-small"
+              class="reset-icon"
+              @click.native="setRating(item.key, 0)"
+            />
+          </b-tooltip>
+        </div>
+      </div>
+
+      <div v-if="grid2x2" class="radar-chart-wrap" aria-label="評価レーダーチャート">
+        <svg viewBox="0 0 176 124" class="radar-chart-svg">
+          <defs>
+            <linearGradient id="actorRadarFill" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#34d399" stop-opacity="0.52" />
+              <stop offset="100%" stop-color="#10b981" stop-opacity="0.24" />
+            </linearGradient>
+          </defs>
+          <!-- 5段階グリッド六角形 -->
+          <polygon
+            v-for="ring in radarGridRings"
+            :key="`ring-${ring.level}`"
+            :points="ring.points"
+            class="radar-grid-ring"
+          />
+          <!-- 放射軸 -->
+          <line
+            v-for="axis in radarAxes"
+            :key="`axis-${axis.key}`"
+            :x1="radarCenter.x"
+            :y1="radarCenter.y"
+            :x2="axis.x2"
+            :y2="axis.y2"
+            class="radar-grid-axis"
+          />
+          <!-- データポリゴン -->
+          <polygon
+            v-if="radarHasData"
+            :points="radarPolygonPoints"
+            class="radar-data-polygon"
+          />
+          <!-- データ頂点ドット -->
+          <circle
+            v-for="pt in radarDataDots"
+            :key="`dot-${pt.key}`"
+            :cx="pt.x"
+            :cy="pt.y"
+            r="2.2"
+            class="radar-data-dot"
+          />
+          <!-- ラベル -->
+          <text
+            v-for="lbl in radarLabels"
+            :key="`lbl-${lbl.key}`"
+            :x="lbl.x"
+            :y="lbl.y"
+            :text-anchor="lbl.anchor"
+            :dx="lbl.dx"
+            :dy="lbl.dy"
+            class="radar-axis-label"
+          >
+            {{ lbl.label }}
+          </text>
+        </svg>
       </div>
     </div>
 
@@ -102,6 +160,86 @@ export default {
       } catch (e) {
         return []
       }
+    },
+    radarCenter () {
+      return { x: 88, y: 62 }
+    },
+    radarRadius () {
+      return 38
+    },
+    radarItems () {
+      return [
+        { key: 'rating_face', label: '顔', anchor: 'middle', dx: '0', dy: '-3' },
+        { key: 'rating_bust', label: '胸', anchor: 'start', dx: '3', dy: '3' },
+        { key: 'rating_style', label: 'スタイル', anchor: 'start', dx: '3', dy: '4' },
+        { key: 'rating_vibe', label: '色気', anchor: 'middle', dx: '0', dy: '10' },
+        { key: 'rating_erotic', label: 'エロさ', anchor: 'end', dx: '-3', dy: '4' },
+        { key: 'rating_preference', label: '推し度', anchor: 'end', dx: '-3', dy: '3' }
+      ]
+    },
+    radarGridRings () {
+      const { x: cx, y: cy } = this.radarCenter
+      const R = this.radarRadius
+      return [1, 2, 3, 4, 5].map(level => {
+        const r = R * (level / 5)
+        const points = this.radarItems.map((_, idx) => {
+          const rad = ((-90 + idx * 60) * Math.PI) / 180
+          return `${(cx + r * Math.cos(rad)).toFixed(1)},${(cy + r * Math.sin(rad)).toFixed(1)}`
+        }).join(' ')
+        return { level, points }
+      })
+    },
+    radarAxes () {
+      const { x: cx, y: cy } = this.radarCenter
+      const R = this.radarRadius
+      return this.radarItems.map((item, idx) => {
+        const rad = ((-90 + idx * 60) * Math.PI) / 180
+        return {
+          key: item.key,
+          x2: (cx + R * Math.cos(rad)).toFixed(1),
+          y2: (cy + R * Math.sin(rad)).toFixed(1)
+        }
+      })
+    },
+    radarDataPoints () {
+      const { x: cx, y: cy } = this.radarCenter
+      const R = this.radarRadius
+      return this.radarItems.map((item, idx) => {
+        const val = Math.max(0, Math.min(5, Number(this.actor && this.actor[item.key]) || 0))
+        const r = R * (val / 5)
+        const rad = ((-90 + idx * 60) * Math.PI) / 180
+        return {
+          key: item.key,
+          val,
+          x: (cx + r * Math.cos(rad)).toFixed(1),
+          y: (cy + r * Math.sin(rad)).toFixed(1)
+        }
+      })
+    },
+    radarHasData () {
+      return this.radarDataPoints.some(pt => pt.val > 0)
+    },
+    radarDataDots () {
+      return this.radarDataPoints.filter(pt => pt.val > 0)
+    },
+    radarPolygonPoints () {
+      return this.radarDataPoints.map(pt => `${pt.x},${pt.y}`).join(' ')
+    },
+    radarLabels () {
+      const { x: cx, y: cy } = this.radarCenter
+      const labelR = this.radarRadius + 8
+      return this.radarItems.map((item, idx) => {
+        const rad = ((-90 + idx * 60) * Math.PI) / 180
+        return {
+          key: item.key,
+          label: item.label,
+          anchor: item.anchor,
+          dx: item.dx,
+          dy: item.dy,
+          x: (cx + labelR * Math.cos(rad)).toFixed(1),
+          y: (cy + labelR * Math.sin(rad)).toFixed(1)
+        }
+      })
     }
   },
   methods: {
@@ -227,14 +365,74 @@ export default {
   gap: 0.25rem 0.75rem;
 }
 
-.is-grid-2x2 .ratings-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.35rem 0.75rem;
+.is-grid-2x2 .ratings-box.has-radar {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
   padding: 0.45rem 0.65rem;
   border-radius: 6px;
   background: #272a34;
   border: 1px solid #353945;
+}
+
+.is-grid-2x2 .ratings-grid {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.35rem 0.75rem;
+}
+
+.radar-chart-wrap {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.radar-chart-svg {
+  width: 158px;
+  height: 112px;
+  display: block;
+  overflow: visible;
+}
+
+.radar-grid-ring {
+  fill: none;
+  stroke: rgba(148, 163, 184, 0.22);
+  stroke-width: 0.8;
+}
+
+.radar-grid-axis {
+  stroke: rgba(148, 163, 184, 0.22);
+  stroke-width: 0.8;
+}
+
+.radar-data-polygon {
+  fill: url(#actorRadarFill);
+  stroke: #34d399;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+}
+
+.radar-data-dot {
+  fill: #6ee7b7;
+}
+
+.radar-axis-label {
+  fill: #cbd5e1;
+  font-size: 9px;
+  font-weight: 600;
+  user-select: none;
+}
+
+.is-grid-2x2 .reset-icon {
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.is-grid-2x2 .rating-row:hover .reset-icon {
+  opacity: 0.75;
 }
 
 .rating-row {
