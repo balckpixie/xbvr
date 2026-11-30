@@ -225,12 +225,13 @@ func LoadConfig() {
 			common.Log.Error("Failed to load config from database")
 		}
 		w := &Config.Custom.ActorRatingWeights
-		if w.Face+w.Style+w.Bust+w.Vibe+w.Preference <= 0 {
+		if w.Face+w.Style+w.Bust+w.Vibe+w.Preference+w.Erotic <= 0 {
 			w.Face = 20
 			w.Style = 20
-			w.Bust = 20
-			w.Vibe = 20
-			w.Preference = 20
+			w.Bust = 15
+			w.Vibe = 15
+			w.Preference = 15
+			w.Erotic = 15
 		}
 		if common.WebPort != 0 && common.WebPort != Config.Server.Port {
 			Config.Server.Port = common.WebPort

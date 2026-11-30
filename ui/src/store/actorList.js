@@ -53,9 +53,10 @@ const state = {
   ratingWeights: {
     face: 20,
     style: 20,
-    bust: 20,
-    vibe: 20,
-    preference: 20
+    bust: 15,
+    vibe: 15,
+    preference: 15,
+    erotic: 15
   },
   playlists: [],
   showFace: true,
@@ -124,7 +125,8 @@ const mutations = {
       style: Number(payload.style) || 0,
       bust: Number(payload.bust) || 0,
       vibe: Number(payload.vibe) || 0,
-      preference: Number(payload.preference) || 0
+      preference: Number(payload.preference) || 0,
+      erotic: Number(payload.erotic) || 0
     }
   },
   setActors (state, payload) {

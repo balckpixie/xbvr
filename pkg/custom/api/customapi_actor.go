@@ -85,6 +85,7 @@ type RequestSetActorDetailedRatings struct {
 	RatingBust       *float64 `json:"rating_bust"`
 	RatingVibe       *float64 `json:"rating_vibe"`
 	RatingPreference *float64 `json:"rating_preference"`
+	RatingErotic     *float64 `json:"rating_erotic"`
 	StarRating       *float64 `json:"star_rating"`
 }
 
@@ -173,6 +174,7 @@ func CalcActorStarRating(actor *models.Actor, weights customconfig.ActorRatingWe
 		{actor.RatingBust, weights.Bust},
 		{actor.RatingVibe, weights.Vibe},
 		{actor.RatingPreference, weights.Preference},
+		{actor.RatingErotic, weights.Erotic},
 	}
 
 	weightedSum := 0.0
@@ -204,7 +206,7 @@ func RecalculateAllActorStarRatings(weights customconfig.ActorRatingWeights) (in
 	defer db.Close()
 
 	var actors []models.Actor
-	if err := db.Where("rating_face > 0 OR rating_style > 0 OR rating_bust > 0 OR rating_vibe > 0 OR rating_preference > 0 OR star_rating > 0").Find(&actors).Error; err != nil {
+	if err := db.Where("rating_face > 0 OR rating_style > 0 OR rating_bust > 0 OR rating_vibe > 0 OR rating_preference > 0 OR rating_erotic > 0 OR star_rating > 0").Find(&actors).Error; err != nil {
 		return 0, err
 	}
 
@@ -253,6 +255,9 @@ func (i ActorResource) setActorDetailedRatings(req *restful.Request, resp *restf
 	}
 	if r.RatingPreference != nil {
 		actor.RatingPreference = math.Round(*r.RatingPreference)
+	}
+	if r.RatingErotic != nil {
+		actor.RatingErotic = math.Round(*r.RatingErotic)
 	}
 
 	// 総合評価(StarRating)は設定された係数による加重平均（評価済み項目のみで重みを再配分）で自動算出

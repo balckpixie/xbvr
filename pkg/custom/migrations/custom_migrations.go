@@ -233,5 +233,16 @@ func CustomMigrations() []*gormigrate.Migration {
 				return tx.AutoMigrate(Actor{}).Error
 			},
 		},
+
+		// No.14 Actor テーブルにエロさ評価カラムを追加
+		{
+			ID: "bp_0014-actor-add-rating-erotic",
+			Migrate: func(tx *gorm.DB) error {
+				type Actor struct {
+					RatingErotic float64 `json:"rating_erotic"`
+				}
+				return tx.AutoMigrate(Actor{}).Error
+			},
+		},
 	}
 }

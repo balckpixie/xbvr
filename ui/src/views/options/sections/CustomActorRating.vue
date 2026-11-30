@@ -5,7 +5,7 @@
       <h3>Custom &gt; Actor 総合評価係数設定</h3>
       <hr />
       <p class="is-size-7 has-text-grey">
-        5つの評価項目（顔・スタイル・胸・色気・好み）に対する総合得点の重み付け係数（%）を設定します。<br />
+        6つの評価項目（顔・スタイル・胸・色気・推し度・エロさ）に対する総合得点の重み付け係数（%）を設定します。<br />
         未評価（0）の項目がある場合は、評価済み項目の係数比率で重みを再配分して加重平均（5点満点）を算出します。<br />
         設定を保存すると、既存すべての Actor の総合得点が新しい係数で自動再計算されます。
       </p>
@@ -63,7 +63,7 @@
                 Save settings
               </b-button>
               <b-button type="is-light" @click="resetEqual">
-                均等配分 (各20%)
+                標準配分に戻す
               </b-button>
             </b-field>
           </section>
@@ -85,16 +85,18 @@ export default {
       weights: {
         face: 20,
         style: 20,
-        bust: 20,
-        vibe: 20,
-        preference: 20
+        bust: 15,
+        vibe: 15,
+        preference: 15,
+        erotic: 15
       },
       weightFields: [
         { key: 'face', label: '顔' },
         { key: 'style', label: 'スタイル' },
         { key: 'bust', label: '胸' },
         { key: 'vibe', label: '色気' },
-        { key: 'preference', label: '好み' }
+        { key: 'preference', label: '推し度' },
+        { key: 'erotic', label: 'エロさ' }
       ]
     }
   },
@@ -105,13 +107,14 @@ export default {
         (Number(this.weights.style) || 0) +
         (Number(this.weights.bust) || 0) +
         (Number(this.weights.vibe) || 0) +
-        (Number(this.weights.preference) || 0)
+        (Number(this.weights.preference) || 0) +
+        (Number(this.weights.erotic) || 0)
       )
     },
     isTotalValid () {
       return (
         this.totalWeight === 100 &&
-        ['face', 'style', 'bust', 'vibe', 'preference'].every(k => {
+        ['face', 'style', 'bust', 'vibe', 'preference', 'erotic'].every(k => {
           const v = Number(this.weights[k])
           return Number.isInteger(v) && v >= 0 && v <= 100
         })
@@ -133,7 +136,8 @@ export default {
             style: Number(w.style) || 0,
             bust: Number(w.bust) || 0,
             vibe: Number(w.vibe) || 0,
-            preference: Number(w.preference) || 0
+            preference: Number(w.preference) || 0,
+            erotic: Number(w.erotic) || 0
           }
         }
       } finally {
@@ -144,9 +148,10 @@ export default {
       this.weights = {
         face: 20,
         style: 20,
-        bust: 20,
-        vibe: 20,
-        preference: 20
+        bust: 15,
+        vibe: 15,
+        preference: 15,
+        erotic: 15
       }
     },
     async saveSettings () {
@@ -158,7 +163,8 @@ export default {
           style: Number(this.weights.style) || 0,
           bust: Number(this.weights.bust) || 0,
           vibe: Number(this.weights.vibe) || 0,
-          preference: Number(this.weights.preference) || 0
+          preference: Number(this.weights.preference) || 0,
+          erotic: Number(this.weights.erotic) || 0
         }
         const res = await ky.post('/api_custom/options/save', {
           json: {

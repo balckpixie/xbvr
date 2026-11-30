@@ -117,7 +117,7 @@ func (i ConfigResource) saveOptionsTaskSchedule(req *restful.Request, resp *rest
 	recalculatedActors := 0
 	if r.SaveActorRatingSettings {
 		w := r.ActorRatingWeights
-		if w.Face < 0 || w.Style < 0 || w.Bust < 0 || w.Vibe < 0 || w.Preference < 0 || (w.Face+w.Style+w.Bust+w.Vibe+w.Preference) != 100 {
+		if w.Face < 0 || w.Style < 0 || w.Bust < 0 || w.Vibe < 0 || w.Preference < 0 || w.Erotic < 0 || (w.Face+w.Style+w.Bust+w.Vibe+w.Preference+w.Erotic) != 100 {
 			resp.WriteHeaderAndEntity(http.StatusBadRequest, map[string]string{
 				"error": "Actor評価係数の合計は100%である必要があります",
 			})

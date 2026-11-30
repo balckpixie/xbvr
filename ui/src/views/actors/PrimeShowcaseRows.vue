@@ -173,7 +173,8 @@ const RANKING_DEFS = [
   { key: 'rank_bust', sort: 'rating_bust_desc', field: 'rating_bust', title: 'ランキング：胸', sub: '胸評価順' },
   { key: 'rank_style', sort: 'rating_style_desc', field: 'rating_style', title: 'ランキング：スタイル', sub: 'スタイル評価順' },
   { key: 'rank_vibe', sort: 'rating_vibe_desc', field: 'rating_vibe', title: 'ランキング：色気', sub: '色気評価順' },
-  { key: 'rank_preference', sort: 'rating_preference_desc', field: 'rating_preference', title: 'ランキング：好み', sub: '好み評価順' },
+  { key: 'rank_preference', sort: 'rating_preference_desc', field: 'rating_preference', title: 'ランキング：推し度', sub: '推し度評価順' },
+  { key: 'rank_erotic', sort: 'rating_erotic_desc', field: 'rating_erotic', title: 'ランキング：エロさ', sub: 'エロさ評価順' },
   { key: 'rank_scene', sort: 'scene_rating_desc', field: 'scene_rating_average', title: 'ランキング：シーン総合', sub: 'シーン総合点の平均値順' }
 ]
 
@@ -198,7 +199,8 @@ export default {
         { key: 'rank_bust', label: '胸' },
         { key: 'rank_style', label: 'スタイル' },
         { key: 'rank_vibe', label: '色気' },
-        { key: 'rank_preference', label: '好み' }
+        { key: 'rank_preference', label: '推し度' },
+        { key: 'rank_erotic', label: 'エロさ' }
       ]
     }
   },

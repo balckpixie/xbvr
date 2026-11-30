@@ -81,7 +81,8 @@ export default {
         { key: 'rating_style', label: 'スタイル' },
         { key: 'rating_bust', label: '胸' },
         { key: 'rating_vibe', label: '色気' },
-        { key: 'rating_preference', label: '好み' },
+        { key: 'rating_preference', label: '推し度' },
+        { key: 'rating_erotic', label: 'エロさ' },
         { key: 'star_rating', label: '総合' }
       ]
     }
@@ -112,14 +113,15 @@ export default {
       payload[field] = intVal
       this.$set(this.actor, field, intVal)
 
-      // 5項目の係数による加重平均から総合(star_rating)を自動算出（評価済み項目のみで重み再配分、小数第一位まで）
+      // 6項目の係数による加重平均から総合(star_rating)を自動算出（評価済み項目のみで重み再配分、小数第一位まで）
       const weights = (this.$store.state.actorList && this.$store.state.actorList.ratingWeights) || {}
       const subItems = [
         { key: 'rating_face', weight: Number(weights.face) || 0 },
         { key: 'rating_style', weight: Number(weights.style) || 0 },
         { key: 'rating_bust', weight: Number(weights.bust) || 0 },
         { key: 'rating_vibe', weight: Number(weights.vibe) || 0 },
-        { key: 'rating_preference', weight: Number(weights.preference) || 0 }
+        { key: 'rating_preference', weight: Number(weights.preference) || 0 },
+        { key: 'rating_erotic', weight: Number(weights.erotic) || 0 }
       ]
       let weightedSum = 0
       let weightSum = 0
@@ -160,6 +162,7 @@ export default {
             rating_bust: saved.rating_bust,
             rating_vibe: saved.rating_vibe,
             rating_preference: saved.rating_preference,
+            rating_erotic: saved.rating_erotic,
             star_rating: saved.star_rating
           })
           this.$set(this.actor, 'star_rating', saved.star_rating)

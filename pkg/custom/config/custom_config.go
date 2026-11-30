@@ -30,7 +30,8 @@ type ThumbnailParams struct {
 type ActorRatingWeights struct {
 	Face       int `default:"20" json:"face"`
 	Style      int `default:"20" json:"style"`
-	Bust       int `default:"20" json:"bust"`
-	Vibe       int `default:"20" json:"vibe"`
-	Preference int `default:"20" json:"preference"`
+	Bust       int `default:"15" json:"bust"`
+	Vibe       int `default:"15" json:"vibe"`
+	Preference int `default:"15" json:"preference"`
+	Erotic     int `default:"15" json:"erotic"`
 }
