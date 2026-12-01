@@ -172,7 +172,9 @@ export default {
       isReady: false,
       isPaused: true,
       isSyncingFromPeer: false,
+      isSyncingSeek: false,
       syncTimer: null,
+      syncSeekTimer: null,
       isMuted: true,
       currentVolume: 1.0,   // 現在の音量（0.0 〜 1.0）
       lastVolume: 1.0,       // ミュート解除時に戻すための音量保存用
@@ -254,6 +256,10 @@ export default {
     if (this.syncTimer) {
       clearTimeout(this.syncTimer);
       this.syncTimer = null;
+    }
+    if (this.syncSeekTimer) {
+      clearTimeout(this.syncSeekTimer);
+      this.syncSeekTimer = null;
     }
     this.dispose();
   },
@@ -752,6 +758,14 @@ export default {
     onVideoSeeked() {
       this.isBuffering = false;
       const video = this.$refs.vrVideo;
+      if (this.isSyncingSeek) {
+        this.isSyncingSeek = false;
+        if (this.syncSeekTimer) {
+          clearTimeout(this.syncSeekTimer);
+          this.syncSeekTimer = null;
+        }
+        return;
+      }
       if (!this.isSyncingFromPeer && video) {
         this.$emit('sync-seek', video.currentTime);
       }
@@ -767,7 +781,16 @@ export default {
       }
 
       if (typeof time === 'number' && Number.isFinite(time)) {
-        if (Math.abs(video.currentTime - time) > 0.15) {
+        if (Math.abs(video.currentTime - time) > 0.25) {
+          this.isSyncingSeek = true;
+          if (this.syncSeekTimer) {
+            clearTimeout(this.syncSeekTimer);
+          }
+          this.syncSeekTimer = setTimeout(() => {
+            this.isSyncingSeek = false;
+            this.syncSeekTimer = null;
+          }, 1500);
+
           video.currentTime = time;
           this.currentTime = time;
           this.needsUpdate = true;
@@ -787,7 +810,7 @@ export default {
       this.syncTimer = setTimeout(() => {
         this.isSyncingFromPeer = false;
         this.syncTimer = null;
-      }, 150);
+      }, 300);
     },
 
     animate() {

@@ -689,6 +689,9 @@ export default {
       hideRightPane: false,
       isDoubleAngle: false,
       prevHideRightPaneBeforeDouble: null,
+      lastPeerSyncAt: 0,
+      lastPeerSyncSource: null,
+      lastDriftSyncAt: 0,
       onlyWithVideos: false,
       loadingScenes: false,
       detailedScenes: [],
@@ -914,20 +917,40 @@ export default {
     },
     syncPeerPlayer (targetSide, payload) {
       if (!this.isDoubleAngle) return
-      const target = targetSide === 'right' ? this.$refs.vrPlayerRight : this.$refs.vrPlayer
-      if (target && typeof target.syncPlayback === 'function') {
-        target.syncPlayback(payload)
+      const now = Date.now()
+      const sourceSide = targetSide === 'right' ? 'left' : 'right'
+      // 直前に相手側から同期されたばかりの跳ね返りイベントを無視する
+      if (this.lastPeerSyncSource === targetSide && now - this.lastPeerSyncAt < 400) {
+        return
       }
+      const target = targetSide === 'right' ? this.$refs.vrPlayerRight : this.$refs.vrPlayer
+      if (!target || typeof target.syncPlayback !== 'function') return
+
+      const tv = target.$refs && target.$refs.vrVideo
+      if (payload && payload.action === 'seek' && tv && typeof payload.time === 'number') {
+        if (Math.abs(tv.currentTime - payload.time) <= 0.25) {
+          return
+        }
+      }
+
+      this.lastPeerSyncSource = sourceSide
+      this.lastPeerSyncAt = now
+      target.syncPlayback(payload)
     },
     onLeftPlayerTimeUpdate () {
       if (!this.isDoubleAngle) return
+      const now = Date.now()
+      if (now - this.lastDriftSyncAt < 1500 || now - this.lastPeerSyncAt < 800) return
       const left = this.$refs.vrPlayer
       const right = this.$refs.vrPlayerRight
       if (!left || !right || !left.$refs || !right.$refs) return
       const lv = left.$refs.vrVideo
       const rv = right.$refs.vrVideo
-      if (!lv || !rv || lv.seeking || rv.seeking) return
-      if (Math.abs(lv.currentTime - rv.currentTime) > 0.35) {
+      if (!lv || !rv || lv.paused || lv.seeking || rv.seeking || lv.readyState < 3 || rv.readyState < 3) return
+      if (Math.abs(lv.currentTime - rv.currentTime) > 0.5) {
+        this.lastDriftSyncAt = now
+        this.lastPeerSyncSource = 'left'
+        this.lastPeerSyncAt = now
         right.syncPlayback({ time: lv.currentTime })
       }
     },
