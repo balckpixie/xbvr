@@ -111,18 +111,7 @@
               </span>
             </button>
 
-            <!-- 1. 標準表示ボタン（広角）：広い範囲を表現 -->
-            <button
-              v-if="viewMode === 'vr'"
-              class="ctrl-btn" 
-              :class="{ 'is-active': !isDistortionCorrected }"
-              @click.stop="setDistortion(false)" 
-              title="標準表示 (広角)"
-            >
-              <span class="material-icons">view_in_ar</span>
-            </button>
-
-            <!-- 2. ゆがみ補正ボタン (ズーム)：焦点を絞る表現 -->
+            <!-- 1. ゆがみ補正ボタン (ズーム)：焦点を絞る表現 -->
             <button
               v-if="viewMode === 'vr'"
               class="ctrl-btn" 
@@ -131,6 +120,17 @@
               title="ゆがみ補正 (ズーム)"
             >
               <span class="material-icons">center_focus_strong</span>
+            </button>
+
+            <!-- 2. 標準表示ボタン（広角）：広い範囲を表現 -->
+            <button
+              v-if="viewMode === 'vr'"
+              class="ctrl-btn" 
+              :class="{ 'is-active': !isDistortionCorrected }"
+              @click.stop="setDistortion(false)" 
+              title="標準表示 (広角)"
+            >
+              <span class="material-icons">view_in_ar</span>
             </button>
 
             <!-- FOVズームモード切替ボタン (ON時はCtrlなしでホイール拡大/縮小) -->
@@ -217,13 +217,13 @@ export default {
       uiTimer: null,    // 非表示用タイマー
       currentTime: 0,
       duration: 0,
-      isDistortionCorrected: false,
+      isDistortionCorrected: true,
       isFovZoomMode: false,
       defaultFov: 75,   // 標準の視野角（少しゆがむが広い）
       correctedFov: 50, // 補正後の視野角（ゆがみが少なく自然）
       minFov: 15,
       maxFov: 100,
-      currentFov: 75,
+      currentFov: 50,
       vr: { 
         renderer: null, 
         scene: null, 
@@ -341,7 +341,7 @@ export default {
       this.vr.renderer.setPixelRatio(1.0);
       this.vr.renderer.outputColorSpace = THREE.SRGBColorSpace;
       this.vr.scene = new THREE.Scene();
-      this.vr.camera = new THREE.PerspectiveCamera(60, 1, 1, 20000);
+      this.vr.camera = new THREE.PerspectiveCamera(this.correctedFov, 1, 1, 20000);
       this.vr.camera.position.set(100, 0, 0);
       this.vr.camera.lookAt(0, 0, 0);
     },
@@ -359,7 +359,7 @@ export default {
 
       // 標準のズーム（前後移動）の設定
       this.vr.controls.enableZoom = true;
-      this.vr.controls.minDistance = 0.1;
+      this.vr.controls.minDistance = 200;
       this.vr.controls.maxDistance = 1000;
       this.vr.controls.zoomSpeed = 2.0;// ズームの速さも調整可能（必要に応じて）
     },
@@ -624,10 +624,7 @@ export default {
     onRecenter() {
       if (this.vr.controls && this.vr.camera) {
         this.vr.controls.reset();
-        this.setDistortion(false); // 標準表示に戻す
-        this.vr.camera.fov = this.defaultFov;
-        this.vr.camera.updateProjectionMatrix();
-        this.currentFov = this.defaultFov;
+        this.setDistortion(true); // デフォルトのゆがみ補正表示に戻す
         this.vr.camera.position.set(100, 0, 0);
         this.vr.camera.lookAt(0, 0, 0);
       }
