@@ -17,12 +17,12 @@
         crossorigin="anonymous"
         playsinline
         muted
-        @play="isPaused = false"
-        @pause="isPaused = true"
+        @play="onVideoPlay"
+        @pause="onVideoPause"
         @waiting="isBuffering = true"
         @seeking="isBuffering = true"
         @playing="isBuffering = false"
-        @seeked="isBuffering = false"
+        @seeked="onVideoSeeked"
         @canplay="isBuffering = false"
         @loadedmetadata="onLoadedMetadata"
         @timeupdate="onTimeUpdate"
@@ -164,12 +164,15 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
 export default {
   props: {
     // fileId: { type: Number, default: null } // 廃止
-    file: { type: Object, default: null }      // 新設: Details.vue 等から渡されるオブジェクト
+    file: { type: Object, default: null },      // 新設: Details.vue 等から渡されるオブジェクト
+    disableAutoplay: { type: Boolean, default: false }
   },
   data() {
     return {
       isReady: false,
       isPaused: true,
+      isSyncingFromPeer: false,
+      syncTimer: null,
       isMuted: true,
       currentVolume: 1.0,   // 現在の音量（0.0 〜 1.0）
       lastVolume: 1.0,       // ミュート解除時に戻すための音量保存用
@@ -248,6 +251,10 @@ export default {
       container.removeEventListener('wheel', this.onDocumentMouseWheel, { capture: true });
     }
 
+    if (this.syncTimer) {
+      clearTimeout(this.syncTimer);
+      this.syncTimer = null;
+    }
     this.dispose();
   },
 
@@ -397,9 +404,11 @@ export default {
       // 2. 動画ソースの設定と再生
       video.src = `/api/dms/file/${file.id}?dnt=true`;
       video.load(); // ソース変更時は念のため明示的にロード
-      video.play().catch(() => {
-        console.log("Autoplay blocked or video not ready.");
-      });
+      if (!this.disableAutoplay) {
+        video.play().catch(() => {
+          console.log("Autoplay blocked or video not ready.");
+        });
+      }
 
       if (this.viewMode === 'vr') {
         this.$nextTick(() => this.handleResize());
@@ -711,6 +720,7 @@ export default {
       const video = this.$refs.vrVideo;
       if (video) {
         this.duration = video.duration;
+        this.$emit('metadata-loaded', video);
       }
     },
 
@@ -719,7 +729,65 @@ export default {
       if (video && !this.isSeeking) {
         // シーク操作中でなければ、現在の再生位置を更新
         this.currentTime = video.currentTime;
+        this.$emit('time-update', video.currentTime);
       }
+    },
+
+    onVideoPlay() {
+      this.isPaused = false;
+      const video = this.$refs.vrVideo;
+      if (!this.isSyncingFromPeer && video) {
+        this.$emit('sync-play', video.currentTime);
+      }
+    },
+
+    onVideoPause() {
+      this.isPaused = true;
+      const video = this.$refs.vrVideo;
+      if (!this.isSyncingFromPeer && video) {
+        this.$emit('sync-pause', video.currentTime);
+      }
+    },
+
+    onVideoSeeked() {
+      this.isBuffering = false;
+      const video = this.$refs.vrVideo;
+      if (!this.isSyncingFromPeer && video) {
+        this.$emit('sync-seek', video.currentTime);
+      }
+    },
+
+    syncPlayback({ action, time, paused } = {}) {
+      const video = this.$refs.vrVideo;
+      if (!video) return;
+
+      this.isSyncingFromPeer = true;
+      if (this.syncTimer) {
+        clearTimeout(this.syncTimer);
+      }
+
+      if (typeof time === 'number' && Number.isFinite(time)) {
+        if (Math.abs(video.currentTime - time) > 0.15) {
+          video.currentTime = time;
+          this.currentTime = time;
+          this.needsUpdate = true;
+        }
+      }
+
+      if (action === 'play' || paused === false) {
+        if (video.paused) {
+          video.play().catch(() => {});
+        }
+      } else if (action === 'pause' || paused === true) {
+        if (!video.paused) {
+          video.pause();
+        }
+      }
+
+      this.syncTimer = setTimeout(() => {
+        this.isSyncingFromPeer = false;
+        this.syncTimer = null;
+      }, 150);
     },
 
     animate() {

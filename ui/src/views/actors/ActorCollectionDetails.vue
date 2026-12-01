@@ -110,16 +110,38 @@
 
                 <!-- Player ビュー -->
                 <div v-show="activeMedia === 1" class="player-tab-panel">
-                  <div class="player-container">
-                    <Vr180Player
-                      v-if="activeMedia === 1 && currentPlayingFile"
-                      ref="vrPlayer"
-                      :file="currentPlayingFile"
-                      @ended="onPlayerEnded"
-                    />
-                    <div v-else class="player-empty-state">
-                      <b-icon pack="mdi" icon="play-circle-outline" size="is-large" class="mb-2" />
-                      <span>Select a video file from the right list to play.</span>
+                  <div class="player-container" :class="{ 'is-double-angle': isDoubleAngle }">
+                    <div class="player-slot">
+                      <Vr180Player
+                        v-if="activeMedia === 1 && currentPlayingFile"
+                        ref="vrPlayer"
+                        :file="currentPlayingFile"
+                        @ended="onPlayerEnded"
+                        @sync-play="t => syncPeerPlayer('right', { action: 'play', time: t })"
+                        @sync-pause="t => syncPeerPlayer('right', { action: 'pause', time: t })"
+                        @sync-seek="t => syncPeerPlayer('right', { action: 'seek', time: t })"
+                        @time-update="onLeftPlayerTimeUpdate"
+                      />
+                      <div v-else class="player-empty-state">
+                        <b-icon pack="mdi" icon="play-circle-outline" size="is-large" class="mb-2" />
+                        <span>Select a video file from the right list to play.</span>
+                      </div>
+                    </div>
+                    <div v-if="isDoubleAngle" class="player-slot">
+                      <Vr180Player
+                        v-if="activeMedia === 1 && currentPlayingFile"
+                        ref="vrPlayerRight"
+                        :file="currentPlayingFile"
+                        disable-autoplay
+                        @metadata-loaded="syncRightPlayerInitial"
+                        @sync-play="t => syncPeerPlayer('left', { action: 'play', time: t })"
+                        @sync-pause="t => syncPeerPlayer('left', { action: 'pause', time: t })"
+                        @sync-seek="t => syncPeerPlayer('left', { action: 'seek', time: t })"
+                      />
+                      <div v-else class="player-empty-state">
+                        <b-icon pack="mdi" icon="play-circle-outline" size="is-large" class="mb-2" />
+                        <span>Select a video file from the right list to play.</span>
+                      </div>
                     </div>
                   </div>
                   <div v-if="currentPlayingScene" class="player-footer-bar">
@@ -184,6 +206,16 @@
                   </button>
                 </div>
                 <div class="media-switcher-right">
+                  <button
+                    type="button"
+                    class="detail-toggle-btn double-angle-btn"
+                    :class="{ 'is-active': isDoubleAngle }"
+                    :title="isDoubleAngle ? 'シングル表示に戻す' : '左右2画面で別アングルを同時再生'"
+                    @click="toggleDoubleAngle"
+                  >
+                    <b-icon pack="mdi" icon="view-split-vertical" size="is-small" />
+                    <span>ダブルアングル</span>
+                  </button>
                   <button
                     type="button"
                     class="detail-toggle-btn"
@@ -655,6 +687,8 @@ export default {
       galleryMode: 'all',
       carouselSlide: 0,
       hideRightPane: false,
+      isDoubleAngle: false,
+      prevHideRightPaneBeforeDouble: null,
       onlyWithVideos: false,
       loadingScenes: false,
       detailedScenes: [],
@@ -773,6 +807,8 @@ export default {
       handler () {
         this.stopAndResetPlayer()
         this.activeMedia = 0
+        this.isDoubleAngle = false
+        this.prevHideRightPaneBeforeDouble = null
         this.galleryMode = 'actor'
         this.carouselSlide = 0
         if (this.headerTransitionTimer) {
@@ -838,18 +874,62 @@ export default {
       }
     },
     stopAndResetPlayer () {
-      const player = this.$refs.vrPlayer
-      if (player && player.$refs && player.$refs.vrVideo) {
-        try {
-          player.$refs.vrVideo.pause()
-        } catch (e) {
-          // ignore
+      ;[this.$refs.vrPlayer, this.$refs.vrPlayerRight].forEach(player => {
+        if (player && player.$refs && player.$refs.vrVideo) {
+          try {
+            player.$refs.vrVideo.pause()
+          } catch (e) {
+            // ignore
+          }
         }
-      }
+      })
       this.currentPlayingFile = null
       this.currentPlayingScene = null
       this.playQueue = []
       this.isPlayAllActive = false
+    },
+    toggleDoubleAngle () {
+      if (!this.isDoubleAngle) {
+        this.prevHideRightPaneBeforeDouble = this.hideRightPane
+        this.hideRightPane = true
+        this.isDoubleAngle = true
+        this.activeMedia = 1
+      } else {
+        this.isDoubleAngle = false
+        if (this.prevHideRightPaneBeforeDouble !== null) {
+          this.hideRightPane = this.prevHideRightPaneBeforeDouble
+          this.prevHideRightPaneBeforeDouble = null
+        }
+      }
+    },
+    syncRightPlayerInitial () {
+      const left = this.$refs.vrPlayer
+      const right = this.$refs.vrPlayerRight
+      if (!left || !right || !left.$refs || !left.$refs.vrVideo) return
+      const leftVideo = left.$refs.vrVideo
+      right.syncPlayback({
+        time: leftVideo.currentTime,
+        paused: leftVideo.paused
+      })
+    },
+    syncPeerPlayer (targetSide, payload) {
+      if (!this.isDoubleAngle) return
+      const target = targetSide === 'right' ? this.$refs.vrPlayerRight : this.$refs.vrPlayer
+      if (target && typeof target.syncPlayback === 'function') {
+        target.syncPlayback(payload)
+      }
+    },
+    onLeftPlayerTimeUpdate () {
+      if (!this.isDoubleAngle) return
+      const left = this.$refs.vrPlayer
+      const right = this.$refs.vrPlayerRight
+      if (!left || !right || !left.$refs || !right.$refs) return
+      const lv = left.$refs.vrVideo
+      const rv = right.$refs.vrVideo
+      if (!lv || !rv || lv.seeking || rv.seeking) return
+      if (Math.abs(lv.currentTime - rv.currentTime) > 0.35) {
+        right.syncPlayback({ time: lv.currentTime })
+      }
     },
     updateActorHeaderHeight () {
       this.$nextTick(() => {
@@ -1115,19 +1195,20 @@ export default {
 
       if (startSeconds !== null && startSeconds !== undefined) {
         this.$nextTick(() => {
-          const vrPlayer = this.$refs.vrPlayer
-          if (!vrPlayer) return
-          if (isSameFile && wasPlayerActive) {
-            vrPlayer.seekTo(startSeconds)
-          } else {
-            const videoEl = vrPlayer.$refs && vrPlayer.$refs.vrVideo
-            if (videoEl) {
-              const onLoaded = () => {
-                vrPlayer.seekTo(startSeconds)
+          const players = [this.$refs.vrPlayer, this.$refs.vrPlayerRight].filter(Boolean)
+          players.forEach(player => {
+            if (isSameFile && wasPlayerActive) {
+              player.seekTo(startSeconds)
+            } else {
+              const videoEl = player.$refs && player.$refs.vrVideo
+              if (videoEl) {
+                const onLoaded = () => {
+                  player.seekTo(startSeconds)
+                }
+                videoEl.addEventListener('loadedmetadata', onLoaded, { once: true })
               }
-              videoEl.addEventListener('loadedmetadata', onLoaded, { once: true })
             }
-          }
+          })
         })
       }
     },
@@ -1448,6 +1529,8 @@ export default {
 .media-switcher-right {
   display: flex;
   justify-content: flex-end;
+  align-items: center;
+  gap: 0.45rem;
 }
 
 .detail-toggle-btn {
@@ -1472,14 +1555,16 @@ export default {
   color: #ffffff;
 }
 
-.detail-toggle-btn.is-collapsed {
+.detail-toggle-btn.is-collapsed,
+.detail-toggle-btn.double-angle-btn.is-active {
   background: #7957d5;
   border-color: #8b6ce0;
   color: #ffffff;
   box-shadow: 0 2px 8px rgba(121, 87, 213, 0.45);
 }
 
-.detail-toggle-btn.is-collapsed:hover {
+.detail-toggle-btn.is-collapsed:hover,
+.detail-toggle-btn.double-angle-btn.is-active:hover {
   background: #8b6ce0;
   border-color: #a78bfa;
   color: #ffffff;
@@ -1712,6 +1797,21 @@ export default {
   flex: 1;
   min-height: 0;
   width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.player-container.is-double-angle {
+  flex-direction: row;
+  gap: 0.5rem;
+}
+
+.player-slot {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
   height: 100%;
   display: flex;
   flex-direction: column;
