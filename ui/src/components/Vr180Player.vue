@@ -458,6 +458,18 @@ export default {
 
     toggleFovZoomMode() {
       this.isFovZoomMode = !this.isFovZoomMode;
+      if (!this.isFovZoomMode && this.vr.camera) {
+        const targetFov = this.isDistortionCorrected ? this.correctedFov : this.defaultFov;
+        this.vr.camera.fov = targetFov;
+        this.vr.camera.updateProjectionMatrix();
+        this.currentFov = targetFov;
+        if (this.vr.controls) {
+          this.vr.controls.minDistance = this.isDistortionCorrected ? 200 : 100;
+          this.vr.controls.maxDistance = 1000;
+          this.vr.controls.enableZoom = true;
+          this.vr.controls.update();
+        }
+      }
       this.handleMouseMove();
     },
 
