@@ -827,6 +827,7 @@ export default {
         this.loadActorScenes()
         this.scrollActiveActorIntoView()
         this.updateActorHeaderHeight()
+        this.recordRecentCollectionActor(this.actor)
       }
     }
   },
@@ -850,6 +851,51 @@ export default {
     }
   },
   methods: {
+    recordRecentCollectionActor (actor) {
+      if (!actor || !actor.id) return
+      const key = 'xbvr_recent_collection_actors'
+      try {
+        const raw = localStorage.getItem(key)
+        const list = raw ? JSON.parse(raw) : []
+        const filtered = Array.isArray(list) ? list.filter(a => a && a.id !== actor.id) : []
+        const snapshot = {
+          id: actor.id,
+          actor_id: actor.actor_id,
+          name: actor.name,
+          furigana: actor.furigana,
+          image_url: actor.image_url,
+          face_image_url: actor.face_image_url,
+          star_rating: actor.star_rating,
+          rating_face: actor.rating_face || 0,
+          rating_style: actor.rating_style || 0,
+          rating_bust: actor.rating_bust || 0,
+          rating_vibe: actor.rating_vibe || 0,
+          rating_preference: actor.rating_preference || 0,
+          rating_erotic: actor.rating_erotic || 0,
+          cup_size: actor.cup_size || '',
+          band_size: actor.band_size || 0,
+          waist_size: actor.waist_size || 0,
+          hip_size: actor.hip_size || 0,
+          height: actor.height || 0,
+          scene_rating_average: actor.scene_rating_average,
+          avail_count: actor.avail_count,
+          nationality: actor.nationality,
+          birth_date: actor.birth_date,
+          watchlist: actor.watchlist,
+          favourite: actor.favourite,
+          genre_tags: actor.genre_tags || '',
+          scenes: Array.isArray(actor.scenes)
+            ? actor.scenes.map(s => ({ id: s.id, is_available: s.is_available }))
+            : []
+        }
+        filtered.unshift(snapshot)
+        localStorage.setItem(key, JSON.stringify(filtered.slice(0, 50)))
+        window.dispatchEvent(new CustomEvent('xbvr-recent-actors-updated'))
+        ky.post(`/api_custom/actor/recent/${actor.id}`, { json: {} }).catch(() => {})
+      } catch (e) {
+        // ignore storage quota errors
+      }
+    },
     async enrichCurrentActor () {
       if (!this.actor || !this.actor.id || this.enrichingActor) return
       this.enrichingActor = true
