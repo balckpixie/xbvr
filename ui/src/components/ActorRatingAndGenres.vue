@@ -1,7 +1,7 @@
 <template>
   <div class="actor-rating-genres" :class="{ 'is-compact': compact, 'is-dark': dark, 'is-grid-2x2': grid2x2 }">
     <div class="ratings-box" :class="{ 'has-radar': grid2x2 }">
-      <div class="ratings-grid">
+      <div class="ratings-grid" :style="ratingsGridStyle">
         <div v-for="item in visibleRatingItems" :key="item.key" class="rating-row">
           <span class="rating-label">{{ item.label }}</span>
           <star-rating
@@ -26,7 +26,7 @@
         </div>
       </div>
 
-      <div v-if="grid2x2" class="radar-chart-wrap" aria-label="評価レーダーチャート">
+      <div v-if="grid2x2 && radarItems.length >= 3" class="radar-chart-wrap" aria-label="評価レーダーチャート">
         <svg viewBox="0 0 176 124" class="radar-chart-svg">
           <defs>
             <linearGradient id="actorRadarFill" x1="0" y1="0" x2="0" y2="1">
@@ -135,22 +135,37 @@ export default {
     return {
       genreOptions: GENRE_OPTIONS,
       ratingItems: [
-        { key: 'rating_face', label: '顔' },
-        { key: 'rating_bust', label: '胸' },
-        { key: 'rating_style', label: 'スタイル' },
-        { key: 'rating_vibe', label: '色気' },
-        { key: 'rating_erotic', label: 'エロさ' },
-        { key: 'rating_preference', label: '推し度' },
-        { key: 'star_rating', label: '総合' }
+        { key: 'rating_face', shortKey: 'face', label: '顔' },
+        { key: 'rating_bust', shortKey: 'bust', label: '胸' },
+        { key: 'rating_style', shortKey: 'style', label: 'スタイル' },
+        { key: 'rating_vibe', shortKey: 'vibe', label: '色気' },
+        { key: 'rating_erotic', shortKey: 'erotic', label: 'エロさ' },
+        { key: 'rating_preference', shortKey: 'preference', label: '推し度' },
+        { key: 'star_rating', shortKey: null, label: '総合' }
       ]
     }
   },
   computed: {
-    visibleRatingItems () {
-      if (this.excludeOverall) {
-        return this.ratingItems.filter(item => item.key !== 'star_rating')
+    ratingEnabled () {
+      return (this.$store.state.actorList && this.$store.state.actorList.ratingEnabled) || {
+        face: true,
+        bust: true,
+        style: true,
+        vibe: true,
+        erotic: true,
+        preference: true
       }
-      return this.ratingItems
+    },
+    visibleRatingItems () {
+      return this.ratingItems.filter(item => {
+        if (item.key === 'star_rating') return !this.excludeOverall
+        return this.ratingEnabled[item.shortKey] !== false
+      })
+    },
+    ratingsGridStyle () {
+      if (!this.grid2x2) return {}
+      const rows = Math.max(1, Math.ceil(this.visibleRatingItems.length / 2))
+      return { gridTemplateRows: `repeat(${rows}, auto)` }
     },
     selectedGenres () {
       if (!this.actor || !this.actor.genre_tags) return []
@@ -168,22 +183,17 @@ export default {
       return 38
     },
     radarItems () {
-      return [
-        { key: 'rating_face', label: '顔', anchor: 'middle', dx: '0', dy: '-3' },
-        { key: 'rating_bust', label: '胸', anchor: 'start', dx: '3', dy: '3' },
-        { key: 'rating_style', label: 'スタイル', anchor: 'start', dx: '3', dy: '4' },
-        { key: 'rating_vibe', label: '色気', anchor: 'middle', dx: '0', dy: '10' },
-        { key: 'rating_erotic', label: 'エロさ', anchor: 'end', dx: '-3', dy: '4' },
-        { key: 'rating_preference', label: '推し度', anchor: 'end', dx: '-3', dy: '3' }
-      ]
+      return this.ratingItems.filter(item => item.shortKey && this.ratingEnabled[item.shortKey] !== false)
     },
     radarGridRings () {
       const { x: cx, y: cy } = this.radarCenter
       const R = this.radarRadius
+      const n = this.radarItems.length
+      if (n < 3) return []
       return [1, 2, 3, 4, 5].map(level => {
         const r = R * (level / 5)
         const points = this.radarItems.map((_, idx) => {
-          const rad = ((-90 + idx * 60) * Math.PI) / 180
+          const rad = ((-90 + (360 / n) * idx) * Math.PI) / 180
           return `${(cx + r * Math.cos(rad)).toFixed(1)},${(cy + r * Math.sin(rad)).toFixed(1)}`
         }).join(' ')
         return { level, points }
@@ -192,8 +202,10 @@ export default {
     radarAxes () {
       const { x: cx, y: cy } = this.radarCenter
       const R = this.radarRadius
+      const n = this.radarItems.length
+      if (n < 3) return []
       return this.radarItems.map((item, idx) => {
-        const rad = ((-90 + idx * 60) * Math.PI) / 180
+        const rad = ((-90 + (360 / n) * idx) * Math.PI) / 180
         return {
           key: item.key,
           x2: (cx + R * Math.cos(rad)).toFixed(1),
@@ -204,10 +216,12 @@ export default {
     radarDataPoints () {
       const { x: cx, y: cy } = this.radarCenter
       const R = this.radarRadius
+      const n = this.radarItems.length
+      if (n < 3) return []
       return this.radarItems.map((item, idx) => {
         const val = Math.max(0, Math.min(5, Number(this.actor && this.actor[item.key]) || 0))
         const r = R * (val / 5)
-        const rad = ((-90 + idx * 60) * Math.PI) / 180
+        const rad = ((-90 + (360 / n) * idx) * Math.PI) / 180
         return {
           key: item.key,
           val,
@@ -228,16 +242,32 @@ export default {
     radarLabels () {
       const { x: cx, y: cy } = this.radarCenter
       const labelR = this.radarRadius + 8
+      const n = this.radarItems.length
+      if (n < 3) return []
       return this.radarItems.map((item, idx) => {
-        const rad = ((-90 + idx * 60) * Math.PI) / 180
+        const rad = ((-90 + (360 / n) * idx) * Math.PI) / 180
+        const cos = Math.cos(rad)
+        const sin = Math.sin(rad)
+        let anchor = 'middle'
+        let dx = '0'
+        let dy = sin < 0 ? '-3' : '10'
+        if (cos >= 0.25) {
+          anchor = 'start'
+          dx = '3'
+          dy = sin < -0.2 ? '2' : (sin > 0.2 ? '5' : '3')
+        } else if (cos <= -0.25) {
+          anchor = 'end'
+          dx = '-3'
+          dy = sin < -0.2 ? '2' : (sin > 0.2 ? '5' : '3')
+        }
         return {
           key: item.key,
           label: item.label,
-          anchor: item.anchor,
-          dx: item.dx,
-          dy: item.dy,
-          x: (cx + labelR * Math.cos(rad)).toFixed(1),
-          y: (cy + labelR * Math.sin(rad)).toFixed(1)
+          anchor,
+          dx,
+          dy,
+          x: (cx + labelR * cos).toFixed(1),
+          y: (cy + labelR * sin).toFixed(1)
         }
       })
     }
@@ -251,21 +281,23 @@ export default {
       payload[field] = intVal
       this.$set(this.actor, field, intVal)
 
-      // 6項目の係数による加重平均から総合(star_rating)を自動算出（評価済み項目のみで重み再配分、小数第一位まで）
+      // 有効項目の係数による加重平均から総合(star_rating)を自動算出（評価済み項目のみで重み再配分、小数第一位まで）
       const weights = (this.$store.state.actorList && this.$store.state.actorList.ratingWeights) || {}
+      const enabled = this.ratingEnabled
       const subItems = [
-        { key: 'rating_face', weight: Number(weights.face) || 0 },
-        { key: 'rating_style', weight: Number(weights.style) || 0 },
-        { key: 'rating_bust', weight: Number(weights.bust) || 0 },
-        { key: 'rating_vibe', weight: Number(weights.vibe) || 0 },
-        { key: 'rating_preference', weight: Number(weights.preference) || 0 },
-        { key: 'rating_erotic', weight: Number(weights.erotic) || 0 }
+        { key: 'rating_face', weight: Number(weights.face) || 0, enabled: enabled.face !== false },
+        { key: 'rating_style', weight: Number(weights.style) || 0, enabled: enabled.style !== false },
+        { key: 'rating_bust', weight: Number(weights.bust) || 0, enabled: enabled.bust !== false },
+        { key: 'rating_vibe', weight: Number(weights.vibe) || 0, enabled: enabled.vibe !== false },
+        { key: 'rating_preference', weight: Number(weights.preference) || 0, enabled: enabled.preference !== false },
+        { key: 'rating_erotic', weight: Number(weights.erotic) || 0, enabled: enabled.erotic !== false }
       ]
       let weightedSum = 0
       let weightSum = 0
       let rawSum = 0
       let rawCount = 0
       subItems.forEach(item => {
+        if (!item.enabled) return
         const v = Number(this.actor[item.key]) || 0
         if (v > 0) {
           rawSum += v

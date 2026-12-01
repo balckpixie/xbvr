@@ -79,9 +79,9 @@
         <div class="prime-row-title-wrap">
           <span class="prime-row-badge is-ranking">RANKING</span>
           <h3 class="prime-row-title">ランキング：詳細</h3>
-          <div class="prime-detail-tabs">
+          <div v-if="visibleDetailRankTabs.length > 0" class="prime-detail-tabs">
             <button
-              v-for="tab in detailRankTabs"
+              v-for="tab in visibleDetailRankTabs"
               :key="tab.key"
               type="button"
               class="prime-detail-tab-btn"
@@ -195,16 +195,20 @@ export default {
       recentActors: [],
       activeDetailRankKey: 'rank_face',
       detailRankTabs: [
-        { key: 'rank_face', label: '顔' },
-        { key: 'rank_bust', label: '胸' },
-        { key: 'rank_style', label: 'スタイル' },
-        { key: 'rank_vibe', label: '色気' },
-        { key: 'rank_erotic', label: 'エロさ' },
-        { key: 'rank_preference', label: '推し度' }
+        { key: 'rank_face', shortKey: 'face', label: '顔' },
+        { key: 'rank_bust', shortKey: 'bust', label: '胸' },
+        { key: 'rank_style', shortKey: 'style', label: 'スタイル' },
+        { key: 'rank_vibe', shortKey: 'vibe', label: '色気' },
+        { key: 'rank_erotic', shortKey: 'erotic', label: 'エロさ' },
+        { key: 'rank_preference', shortKey: 'preference', label: '推し度' }
       ]
     }
   },
   computed: {
+    visibleDetailRankTabs () {
+      const enabled = (this.$store.state.actorList && this.$store.state.actorList.ratingEnabled) || {}
+      return this.detailRankTabs.filter(tab => enabled[tab.shortKey] !== false)
+    },
     cardSize () {
       return this.$store.state.actorList.filters.cardSize || '3'
     },
@@ -240,6 +244,14 @@ export default {
     }
   },
   watch: {
+    visibleDetailRankTabs: {
+      immediate: true,
+      handler (tabs) {
+        if (tabs && tabs.length > 0 && !tabs.some(t => t.key === this.activeDetailRankKey)) {
+          this.activeDetailRankKey = tabs[0].key
+        }
+      }
+    },
     selectedTags: {
       deep: true,
       handler () {

@@ -31,6 +31,7 @@ type ObjectConfig struct {
 		ThumbnailSchedule  customconfig.ThumbnailSchedule  `json:"thumbnailSchedule"`
 		ThumbnailParams    customconfig.ThumbnailParams    `json:"thumbnailParams"`
 		ActorRatingWeights customconfig.ActorRatingWeights `json:"actorRatingWeights"`
+		ActorRatingEnabled customconfig.ActorRatingEnabled `json:"actorRatingEnabled"`
 	} `json:"custom"`
 	// Custom END
 	Server struct {
@@ -232,6 +233,15 @@ func LoadConfig() {
 			w.Vibe = 15
 			w.Preference = 15
 			w.Erotic = 15
+		}
+		e := &Config.Custom.ActorRatingEnabled
+		if !e.Face && !e.Style && !e.Bust && !e.Vibe && !e.Preference && !e.Erotic {
+			e.Face = true
+			e.Style = true
+			e.Bust = true
+			e.Vibe = true
+			e.Preference = true
+			e.Erotic = true
 		}
 		if common.WebPort != 0 && common.WebPort != Config.Server.Port {
 			Config.Server.Port = common.WebPort

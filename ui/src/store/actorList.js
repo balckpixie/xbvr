@@ -58,6 +58,14 @@ const state = {
     preference: 15,
     erotic: 15
   },
+  ratingEnabled: {
+    face: true,
+    style: true,
+    bust: true,
+    vibe: true,
+    preference: true,
+    erotic: true
+  },
   playlists: [],
   showFace: true,
   collectionView: 'home',
@@ -129,6 +137,17 @@ const mutations = {
       erotic: Number(payload.erotic) || 0
     }
   },
+  setRatingEnabled (state, payload) {
+    if (!payload || typeof payload !== 'object') return
+    state.ratingEnabled = {
+      face: payload.face !== false,
+      style: payload.style !== false,
+      bust: payload.bust !== false,
+      vibe: payload.vibe !== false,
+      preference: payload.preference !== false,
+      erotic: payload.erotic !== false
+    }
+  },
   setActors (state, payload) {
     state.actors = payload
   },
@@ -193,6 +212,10 @@ const actions = {
       const w = data && data.config && data.config.custom && data.config.custom.actorRatingWeights
       if (w) {
         commit('setRatingWeights', w)
+      }
+      const e = data && data.config && data.config.custom && data.config.custom.actorRatingEnabled
+      if (e) {
+        commit('setRatingEnabled', e)
       }
     } catch (e) {
       // ignore

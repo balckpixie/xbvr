@@ -35,3 +35,12 @@ type ActorRatingWeights struct {
 	Preference int `default:"15" json:"preference"`
 	Erotic     int `default:"15" json:"erotic"`
 }
+
+type ActorRatingEnabled struct {
+	Face       bool `default:"true" json:"face"`
+	Style      bool `default:"true" json:"style"`
+	Bust       bool `default:"true" json:"bust"`
+	Vibe       bool `default:"true" json:"vibe"`
+	Preference bool `default:"true" json:"preference"`
+	Erotic     bool `default:"true" json:"erotic"`
+}

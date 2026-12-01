@@ -39,6 +39,7 @@ type RequestSaveOptions struct {
 	ThumbnailResolution      int                             `json:"thumbnailResolution"`
 	ThumbnailUseCUDAEncode   bool                            `json:"thumbnailUseCUDAEncode"`
 	ActorRatingWeights       customconfig.ActorRatingWeights `json:"actorRatingWeights"`
+	ActorRatingEnabled       customconfig.ActorRatingEnabled `json:"actorRatingEnabled"`
 }
 
 type ConfigResource struct{}
@@ -116,16 +117,42 @@ func (i ConfigResource) saveOptionsTaskSchedule(req *restful.Request, resp *rest
 
 	recalculatedActors := 0
 	if r.SaveActorRatingSettings {
+		e := r.ActorRatingEnabled
 		w := r.ActorRatingWeights
-		if w.Face < 0 || w.Style < 0 || w.Bust < 0 || w.Vibe < 0 || w.Preference < 0 || w.Erotic < 0 || (w.Face+w.Style+w.Bust+w.Vibe+w.Preference+w.Erotic) != 100 {
+		if !e.Face && !e.Style && !e.Bust && !e.Vibe && !e.Preference && !e.Erotic {
 			resp.WriteHeaderAndEntity(http.StatusBadRequest, map[string]string{
-				"error": "Actor評価係数の合計は100%である必要があります",
+				"error": "少なくとも1つの評価項目を有効にする必要があります",
 			})
 			return
 		}
+		if !e.Face {
+			w.Face = 0
+		}
+		if !e.Style {
+			w.Style = 0
+		}
+		if !e.Bust {
+			w.Bust = 0
+		}
+		if !e.Vibe {
+			w.Vibe = 0
+		}
+		if !e.Preference {
+			w.Preference = 0
+		}
+		if !e.Erotic {
+			w.Erotic = 0
+		}
+		if w.Face < 0 || w.Style < 0 || w.Bust < 0 || w.Vibe < 0 || w.Preference < 0 || w.Erotic < 0 || (w.Face+w.Style+w.Bust+w.Vibe+w.Preference+w.Erotic) != 100 {
+			resp.WriteHeaderAndEntity(http.StatusBadRequest, map[string]string{
+				"error": "有効なActor評価係数の合計は100%である必要があります",
+			})
+			return
+		}
+		config.Config.Custom.ActorRatingEnabled = e
 		config.Config.Custom.ActorRatingWeights = w
 		config.SaveConfig()
-		count, err := RecalculateAllActorStarRatings(w)
+		count, err := RecalculateAllActorStarRatings(w, e)
 		if err != nil {
 			log.Errorf("Failed to recalculate actor star ratings: %v", err)
 			resp.WriteError(http.StatusInternalServerError, err)
@@ -140,5 +167,6 @@ func (i ConfigResource) saveOptionsTaskSchedule(req *restful.Request, resp *rest
 		"ok":                 true,
 		"recalculatedActors": recalculatedActors,
 		"actorRatingWeights": config.Config.Custom.ActorRatingWeights,
+		"actorRatingEnabled": config.Config.Custom.ActorRatingEnabled,
 	})
 }

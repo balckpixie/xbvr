@@ -164,17 +164,18 @@ func (i ActorResource) setActorFaceImage(req *restful.Request, resp *restful.Res
 	resp.WriteHeaderAndEntity(http.StatusOK, actor)
 }
 
-func CalcActorStarRating(actor *models.Actor, weights customconfig.ActorRatingWeights) float64 {
+func CalcActorStarRating(actor *models.Actor, weights customconfig.ActorRatingWeights, enabled customconfig.ActorRatingEnabled) float64 {
 	items := []struct {
-		val    float64
-		weight int
+		val     float64
+		weight  int
+		enabled bool
 	}{
-		{actor.RatingFace, weights.Face},
-		{actor.RatingStyle, weights.Style},
-		{actor.RatingBust, weights.Bust},
-		{actor.RatingVibe, weights.Vibe},
-		{actor.RatingPreference, weights.Preference},
-		{actor.RatingErotic, weights.Erotic},
+		{actor.RatingFace, weights.Face, enabled.Face},
+		{actor.RatingStyle, weights.Style, enabled.Style},
+		{actor.RatingBust, weights.Bust, enabled.Bust},
+		{actor.RatingVibe, weights.Vibe, enabled.Vibe},
+		{actor.RatingPreference, weights.Preference, enabled.Preference},
+		{actor.RatingErotic, weights.Erotic, enabled.Erotic},
 	}
 
 	weightedSum := 0.0
@@ -182,6 +183,9 @@ func CalcActorStarRating(actor *models.Actor, weights customconfig.ActorRatingWe
 	rawSum := 0.0
 	rawCount := 0
 	for _, it := range items {
+		if !it.enabled {
+			continue
+		}
 		if it.val > 0 {
 			rawSum += it.val
 			rawCount++
@@ -201,7 +205,7 @@ func CalcActorStarRating(actor *models.Actor, weights customconfig.ActorRatingWe
 	return 0
 }
 
-func RecalculateAllActorStarRatings(weights customconfig.ActorRatingWeights) (int, error) {
+func RecalculateAllActorStarRatings(weights customconfig.ActorRatingWeights, enabled customconfig.ActorRatingEnabled) (int, error) {
 	db, _ := models.GetDB()
 	defer db.Close()
 
@@ -212,7 +216,7 @@ func RecalculateAllActorStarRatings(weights customconfig.ActorRatingWeights) (in
 
 	updated := 0
 	for i := range actors {
-		next := CalcActorStarRating(&actors[i], weights)
+		next := CalcActorStarRating(&actors[i], weights, enabled)
 		if actors[i].StarRating != next {
 			if err := db.Model(&models.Actor{}).Where("id = ?", actors[i].ID).Update("star_rating", next).Error; err != nil {
 				return updated, err
@@ -261,7 +265,7 @@ func (i ActorResource) setActorDetailedRatings(req *restful.Request, resp *restf
 	}
 
 	// 総合評価(StarRating)は設定された係数による加重平均（評価済み項目のみで重みを再配分）で自動算出
-	actor.StarRating = CalcActorStarRating(&actor, config.Config.Custom.ActorRatingWeights)
+	actor.StarRating = CalcActorStarRating(&actor, config.Config.Custom.ActorRatingWeights, config.Config.Custom.ActorRatingEnabled)
 
 	if err := actor.Save(); err != nil {
 		log.Error(err)
