@@ -143,6 +143,28 @@
             >
               <span class="material-icons">zoom_in</span>
             </button>
+
+            <!-- 最大ズームボタン (最小FOV 4.0°) -->
+            <button
+              v-if="viewMode === 'vr'"
+              class="ctrl-btn mode-toggle-btn"
+              :class="{ 'is-active': currentFov <= minFov }"
+              @click.stop="setFov(minFov)"
+              title="最大ズーム (FOV 4.0°)"
+            >
+              <span class="mode-badge">MAX</span>
+            </button>
+
+            <!-- 最小ズームボタン (最大FOV 120°) -->
+            <button
+              v-if="viewMode === 'vr'"
+              class="ctrl-btn mode-toggle-btn"
+              :class="{ 'is-active': currentFov >= maxFov }"
+              @click.stop="setFov(maxFov)"
+              title="最小ズーム (FOV 120°)"
+            >
+              <span class="mode-badge">MIN</span>
+            </button>
             
             <button v-if="viewMode === 'vr'" class="ctrl-btn" @click.stop="onRecenter" title="正面に戻す">
               <span class="material-icons">home</span>
@@ -199,6 +221,9 @@ export default {
       isFovZoomMode: false,
       defaultFov: 75,   // 標準の視野角（少しゆがむが広い）
       correctedFov: 50, // 補正後の視野角（ゆがみが少なく自然）
+      minFov: 4.0,
+      maxFov: 120,
+      currentFov: 75,
       vr: { 
         renderer: null, 
         scene: null, 
@@ -436,6 +461,15 @@ export default {
       this.handleMouseMove();
     },
 
+    setFov(fov) {
+      if (!this.vr.camera) return;
+      const clamped = Math.max(this.minFov, Math.min(this.maxFov, Number(fov) || this.defaultFov));
+      this.vr.camera.fov = clamped;
+      this.vr.camera.updateProjectionMatrix();
+      this.currentFov = clamped;
+      this.handleMouseMove();
+    },
+
     /**
      * ゆがみ補正モードを直接設定する
      * @param {boolean} corrected - true: 補正(ズーム), false: 標準(広角)
@@ -451,6 +485,7 @@ export default {
       // カメラのFOVを更新
       this.vr.camera.fov = targetFov;
       this.vr.camera.updateProjectionMatrix();
+      this.currentFov = targetFov;
       
       // ズーム時の最小距離制限を調整
       if (this.isDistortionCorrected) {
@@ -579,6 +614,7 @@ export default {
         this.setDistortion(false); // 標準表示に戻す
         this.vr.camera.fov = this.defaultFov;
         this.vr.camera.updateProjectionMatrix();
+        this.currentFov = this.defaultFov;
         this.vr.camera.position.set(100, 0, 0);
         this.vr.camera.lookAt(0, 0, 0);
       }
@@ -692,17 +728,18 @@ export default {
         // OrbitControls のズームを一時的に無効化
         this.vr.controls.enableZoom = false;
 
-        // 初期FOV付近では大きく、ズーム終盤(低FOV)では0.25°に近づく段階的ステップ（最小FOV 3.0°）
-        const zoomStep = Math.max(0.25, this.vr.camera.fov * 0.08);
+        // 初期FOV付近では大きく、ズーム終盤(低FOV)では0.35°に近づく段階的ステップ（最小FOV 4.0°）
+        const zoomStep = Math.max(0.35, this.vr.camera.fov * 0.08);
         if (event.deltaY < 0) {
           // ホイール上：FOVを小さく（ゆがみ補正/ズーム）
-          this.vr.camera.fov = Math.max(3.0, this.vr.camera.fov - zoomStep);
+          this.vr.camera.fov = Math.max(this.minFov, this.vr.camera.fov - zoomStep);
         } else {
           // ホイール下：FOVを大きく（広角）
-          this.vr.camera.fov = Math.min(120, this.vr.camera.fov + zoomStep);
+          this.vr.camera.fov = Math.min(this.maxFov, this.vr.camera.fov + zoomStep);
         }
 
         this.vr.camera.updateProjectionMatrix();
+        this.currentFov = this.vr.camera.fov;
       } else {
         // Ctrlが押されていない場合は OrbitControls のズーム（距離移動）を有効にする
         // 初期距離(dist=100)付近では zoomSpeed を大きくし、終盤(dist>=700)で 2.0 に近づける
