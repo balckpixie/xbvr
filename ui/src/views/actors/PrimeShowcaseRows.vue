@@ -73,7 +73,7 @@
       </div>
     </section>
 
-    <!-- 3. ランキング：詳細 (顔 / 胸 / スタイル / 色気 切替) -->
+    <!-- 3. ランキング：詳細 (顔 / バスト / スタイル / 色気 / エロさ / 推し度 切替) -->
     <section v-if="activeDetailRankingRow && activeDetailRankingRow.actors.length > 0" class="prime-row-section">
       <div class="prime-row-header">
         <div class="prime-row-title-wrap">
@@ -170,7 +170,7 @@ const RECENT_STORAGE_KEY = 'xbvr_recent_collection_actors'
 const RANKING_DEFS = [
   { key: 'rank_overall', sort: 'rating_desc', field: 'star_rating', title: 'ランキング：総合', sub: '総合評価順' },
   { key: 'rank_face', sort: 'rating_face_desc', field: 'rating_face', title: 'ランキング：顔', sub: '顔評価順' },
-  { key: 'rank_bust', sort: 'rating_bust_desc', field: 'rating_bust', title: 'ランキング：胸', sub: '胸評価順' },
+  { key: 'rank_bust', sort: 'rating_bust_desc', field: 'rating_bust', title: 'ランキング：バスト', sub: 'バスト評価順' },
   { key: 'rank_style', sort: 'rating_style_desc', field: 'rating_style', title: 'ランキング：スタイル', sub: 'スタイル評価順' },
   { key: 'rank_vibe', sort: 'rating_vibe_desc', field: 'rating_vibe', title: 'ランキング：色気', sub: '色気評価順' },
   { key: 'rank_erotic', sort: 'rating_erotic_desc', field: 'rating_erotic', title: 'ランキング：エロさ', sub: 'エロさ評価順' },
@@ -196,7 +196,7 @@ export default {
       activeDetailRankKey: 'rank_face',
       detailRankTabs: [
         { key: 'rank_face', shortKey: 'face', label: '顔' },
-        { key: 'rank_bust', shortKey: 'bust', label: '胸' },
+        { key: 'rank_bust', shortKey: 'bust', label: 'バスト' },
         { key: 'rank_style', shortKey: 'style', label: 'スタイル' },
         { key: 'rank_vibe', shortKey: 'vibe', label: '色気' },
         { key: 'rank_erotic', shortKey: 'erotic', label: 'エロさ' },

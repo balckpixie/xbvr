@@ -136,7 +136,7 @@ export default {
       genreOptions: GENRE_OPTIONS,
       ratingItems: [
         { key: 'rating_face', shortKey: 'face', label: '顔' },
-        { key: 'rating_bust', shortKey: 'bust', label: '胸' },
+        { key: 'rating_bust', shortKey: 'bust', label: 'バスト' },
         { key: 'rating_style', shortKey: 'style', label: 'スタイル' },
         { key: 'rating_vibe', shortKey: 'vibe', label: '色気' },
         { key: 'rating_erotic', shortKey: 'erotic', label: 'エロさ' },
