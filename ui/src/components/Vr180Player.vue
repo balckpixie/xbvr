@@ -132,6 +132,17 @@
             >
               <span class="material-icons">center_focus_strong</span>
             </button>
+
+            <!-- FOVズームモード切替ボタン (ON時はCtrlなしでホイール拡大/縮小) -->
+            <button
+              v-if="viewMode === 'vr'"
+              class="ctrl-btn"
+              :class="{ 'is-active': isFovZoomMode }"
+              @click.stop="toggleFovZoomMode"
+              :title="isFovZoomMode ? 'ズームモード ON (ホイールで拡大/縮小)' : 'ズームモード OFF (Ctrl+ホイールで拡大/縮小)'"
+            >
+              <span class="material-icons">zoom_in</span>
+            </button>
             
             <button v-if="viewMode === 'vr'" class="ctrl-btn" @click.stop="onRecenter" title="正面に戻す">
               <span class="material-icons">home</span>
@@ -185,6 +196,7 @@ export default {
       currentTime: 0,
       duration: 0,
       isDistortionCorrected: false,
+      isFovZoomMode: false,
       defaultFov: 75,   // 標準の視野角（少しゆがむが広い）
       correctedFov: 50, // 補正後の視野角（ゆがみが少なく自然）
       vr: { 
@@ -416,6 +428,11 @@ export default {
           this.handleResize();
         });
       }
+      this.handleMouseMove();
+    },
+
+    toggleFovZoomMode() {
+      this.isFovZoomMode = !this.isFovZoomMode;
       this.handleMouseMove();
     },
 
@@ -668,8 +685,8 @@ export default {
         return;
       }
 
-      // Ctrlキーが押されている場合のみ FOV を変更
-      if (event.ctrlKey) {
+      // Ctrlキーが押されている場合、またはズームモードONの場合のみ FOV を変更
+      if (event.ctrlKey || this.isFovZoomMode) {
         event.preventDefault(); // ブラウザ全体のズームを防止
         
         // OrbitControls のズームを一時的に無効化
