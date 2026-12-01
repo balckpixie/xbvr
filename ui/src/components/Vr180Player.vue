@@ -17,12 +17,12 @@
         crossorigin="anonymous"
         playsinline
         muted
-        @play="onVideoPlay"
-        @pause="onVideoPause"
+        @play="isPaused = false"
+        @pause="isPaused = true"
         @waiting="isBuffering = true"
         @seeking="isBuffering = true"
         @playing="isBuffering = false"
-        @seeked="onVideoSeeked"
+        @seeked="isBuffering = false"
         @canplay="isBuffering = false"
         @loadedmetadata="onLoadedMetadata"
         @timeupdate="onTimeUpdate"
@@ -171,10 +171,6 @@ export default {
     return {
       isReady: false,
       isPaused: true,
-      isSyncingFromPeer: false,
-      isSyncingSeek: false,
-      syncTimer: null,
-      syncSeekTimer: null,
       isMuted: true,
       currentVolume: 1.0,   // 現在の音量（0.0 〜 1.0）
       lastVolume: 1.0,       // ミュート解除時に戻すための音量保存用
@@ -253,14 +249,6 @@ export default {
       container.removeEventListener('wheel', this.onDocumentMouseWheel, { capture: true });
     }
 
-    if (this.syncTimer) {
-      clearTimeout(this.syncTimer);
-      this.syncTimer = null;
-    }
-    if (this.syncSeekTimer) {
-      clearTimeout(this.syncSeekTimer);
-      this.syncSeekTimer = null;
-    }
     this.dispose();
   },
 
@@ -454,14 +442,6 @@ export default {
         this.vr.controls.minDistance = 100;
       }
     },
-    togglePlay() {
-      const video = this.$refs.vrVideo;
-      if (video.paused) {
-        video.play();
-      } else {
-        video.pause();
-      }
-    },
     onCanvasMouseDown(event) {
       if (event && event.button !== 0) {
         return;
@@ -501,7 +481,14 @@ export default {
 
     togglePlay() {
       const video = this.$refs.vrVideo;
-      if (video.paused) video.play(); else video.pause();
+      if (!video) return;
+      if (video.paused) {
+        video.play().catch(() => {});
+        this.$emit('sync-play', video.currentTime);
+      } else {
+        video.pause();
+        this.$emit('sync-pause', video.currentTime);
+      }
       this.handleMouseMove();
     },
 
@@ -510,6 +497,10 @@ export default {
       if (video) {
         video.pause();
         video.currentTime = 0;
+        this.currentTime = 0;
+        this.needsUpdate = true;
+        this.$emit('sync-pause', 0);
+        this.$emit('sync-seek', 0);
       }
       this.handleMouseMove(); // UI表示タイマーをリセット
     },
@@ -517,7 +508,11 @@ export default {
     onRewind() {
       const video = this.$refs.vrVideo;
       if (video) {
-        video.currentTime = Math.max(0, video.currentTime - 10);
+        const t = Math.max(0, video.currentTime - 10);
+        video.currentTime = t;
+        this.currentTime = t;
+        this.needsUpdate = true;
+        this.$emit('sync-seek', t);
       }
       this.handleMouseMove();
     },
@@ -525,7 +520,12 @@ export default {
     onFastForward() {
       const video = this.$refs.vrVideo;
       if (video) {
-        video.currentTime = Math.min(video.duration, video.currentTime + 10);
+        const maxDur = Number.isFinite(video.duration) ? video.duration : video.currentTime + 10;
+        const t = Math.min(maxDur, video.currentTime + 10);
+        video.currentTime = t;
+        this.currentTime = t;
+        this.needsUpdate = true;
+        this.$emit('sync-seek', t);
       }
       this.handleMouseMove();
     },
@@ -643,7 +643,8 @@ export default {
       if (Number.isFinite(seekValue)) {
         video.currentTime = seekValue;
         this.currentTime = seekValue;
-        console.log(`Seeked (Sync) to: ${this.formatTime(seekValue)}`);
+        this.needsUpdate = true;
+        this.$emit('sync-seek', seekValue);
       }
 
       this.isSeeking = false;
@@ -739,58 +740,16 @@ export default {
       }
     },
 
-    onVideoPlay() {
-      this.isPaused = false;
-      const video = this.$refs.vrVideo;
-      if (!this.isSyncingFromPeer && video) {
-        this.$emit('sync-play', video.currentTime);
-      }
-    },
-
-    onVideoPause() {
-      this.isPaused = true;
-      const video = this.$refs.vrVideo;
-      if (!this.isSyncingFromPeer && video) {
-        this.$emit('sync-pause', video.currentTime);
-      }
-    },
-
-    onVideoSeeked() {
-      this.isBuffering = false;
-      const video = this.$refs.vrVideo;
-      if (this.isSyncingSeek) {
-        this.isSyncingSeek = false;
-        if (this.syncSeekTimer) {
-          clearTimeout(this.syncSeekTimer);
-          this.syncSeekTimer = null;
-        }
-        return;
-      }
-      if (!this.isSyncingFromPeer && video) {
-        this.$emit('sync-seek', video.currentTime);
-      }
-    },
-
     syncPlayback({ action, time, paused } = {}) {
       const video = this.$refs.vrVideo;
       if (!video) return;
 
-      this.isSyncingFromPeer = true;
-      if (this.syncTimer) {
-        clearTimeout(this.syncTimer);
+      if (video.playbackRate !== 1.0) {
+        video.playbackRate = 1.0;
       }
 
       if (typeof time === 'number' && Number.isFinite(time)) {
-        if (Math.abs(video.currentTime - time) > 0.25) {
-          this.isSyncingSeek = true;
-          if (this.syncSeekTimer) {
-            clearTimeout(this.syncSeekTimer);
-          }
-          this.syncSeekTimer = setTimeout(() => {
-            this.isSyncingSeek = false;
-            this.syncSeekTimer = null;
-          }, 1500);
-
+        if (Math.abs(video.currentTime - time) > 0.1) {
           video.currentTime = time;
           this.currentTime = time;
           this.needsUpdate = true;
@@ -806,11 +765,6 @@ export default {
           video.pause();
         }
       }
-
-      this.syncTimer = setTimeout(() => {
-        this.isSyncingFromPeer = false;
-        this.syncTimer = null;
-      }, 300);
     },
 
     animate() {

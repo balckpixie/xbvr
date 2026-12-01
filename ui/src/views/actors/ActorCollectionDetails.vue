@@ -689,8 +689,6 @@ export default {
       hideRightPane: false,
       isDoubleAngle: false,
       prevHideRightPaneBeforeDouble: null,
-      lastPeerSyncAt: 0,
-      lastPeerSyncSource: null,
       lastDriftSyncAt: 0,
       onlyWithVideos: false,
       loadingScenes: false,
@@ -917,41 +915,38 @@ export default {
     },
     syncPeerPlayer (targetSide, payload) {
       if (!this.isDoubleAngle) return
-      const now = Date.now()
-      const sourceSide = targetSide === 'right' ? 'left' : 'right'
-      // 直前に相手側から同期されたばかりの跳ね返りイベントを無視する
-      if (this.lastPeerSyncSource === targetSide && now - this.lastPeerSyncAt < 400) {
-        return
-      }
       const target = targetSide === 'right' ? this.$refs.vrPlayerRight : this.$refs.vrPlayer
-      if (!target || typeof target.syncPlayback !== 'function') return
-
-      const tv = target.$refs && target.$refs.vrVideo
-      if (payload && payload.action === 'seek' && tv && typeof payload.time === 'number') {
-        if (Math.abs(tv.currentTime - payload.time) <= 0.25) {
-          return
-        }
+      if (target && typeof target.syncPlayback === 'function') {
+        target.syncPlayback(payload)
       }
-
-      this.lastPeerSyncSource = sourceSide
-      this.lastPeerSyncAt = now
-      target.syncPlayback(payload)
     },
     onLeftPlayerTimeUpdate () {
       if (!this.isDoubleAngle) return
-      const now = Date.now()
-      if (now - this.lastDriftSyncAt < 1500 || now - this.lastPeerSyncAt < 800) return
       const left = this.$refs.vrPlayer
       const right = this.$refs.vrPlayerRight
       if (!left || !right || !left.$refs || !right.$refs) return
       const lv = left.$refs.vrVideo
       const rv = right.$refs.vrVideo
-      if (!lv || !rv || lv.paused || lv.seeking || rv.seeking || lv.readyState < 3 || rv.readyState < 3) return
-      if (Math.abs(lv.currentTime - rv.currentTime) > 0.5) {
-        this.lastDriftSyncAt = now
-        this.lastPeerSyncSource = 'left'
-        this.lastPeerSyncAt = now
-        right.syncPlayback({ time: lv.currentTime })
+      if (!lv || !rv || lv.paused || rv.paused || lv.seeking || rv.seeking || lv.readyState < 3 || rv.readyState < 3) {
+        if (rv && rv.playbackRate !== 1.0) {
+          rv.playbackRate = 1.0
+        }
+        return
+      }
+      const diff = lv.currentTime - rv.currentTime
+      if (Math.abs(diff) > 2.5) {
+        // 極端に大きくズレた場合のみシークで復帰（クールダウン付き）
+        const now = Date.now()
+        if (now - this.lastDriftSyncAt >= 2000) {
+          this.lastDriftSyncAt = now
+          right.syncPlayback({ time: lv.currentTime })
+        }
+      } else if (diff > 0.15) {
+        if (rv.playbackRate !== 1.08) rv.playbackRate = 1.08
+      } else if (diff < -0.15) {
+        if (rv.playbackRate !== 0.92) rv.playbackRate = 0.92
+      } else {
+        if (rv.playbackRate !== 1.0) rv.playbackRate = 1.0
       }
     },
     updateActorHeaderHeight () {
