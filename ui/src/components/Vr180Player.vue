@@ -668,11 +668,11 @@ export default {
         // OrbitControls のズームを一時的に無効化
         this.vr.controls.enableZoom = false;
 
-        // 初期FOV付近では大きく、ズーム終盤(低FOV)では2°に近づく段階的ステップ
-        const zoomStep = Math.max(2, this.vr.camera.fov * 0.08);
+        // 初期FOV付近では大きく、ズーム終盤(低FOV)では0.5°に近づく段階的ステップ（最小FOV 6.5°＝従来比約1.5倍拡大）
+        const zoomStep = Math.max(0.5, this.vr.camera.fov * 0.08);
         if (event.deltaY < 0) {
           // ホイール上：FOVを小さく（ゆがみ補正/ズーム）
-          this.vr.camera.fov = Math.max(10, this.vr.camera.fov - zoomStep);
+          this.vr.camera.fov = Math.max(6.5, this.vr.camera.fov - zoomStep);
         } else {
           // ホイール下：FOVを大きく（広角）
           this.vr.camera.fov = Math.min(120, this.vr.camera.fov + zoomStep);
