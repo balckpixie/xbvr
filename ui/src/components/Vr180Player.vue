@@ -467,6 +467,7 @@ export default {
       this.vr.camera.fov = clamped;
       this.vr.camera.updateProjectionMatrix();
       this.currentFov = clamped;
+      this.isFovZoomMode = true;
       this.handleMouseMove();
     },
 
