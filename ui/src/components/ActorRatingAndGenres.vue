@@ -2,27 +2,41 @@
   <div class="actor-rating-genres" :class="{ 'is-compact': compact, 'is-dark': dark, 'is-grid-2x2': grid2x2 }">
     <div class="ratings-box" :class="{ 'has-radar': grid2x2 }">
       <div class="ratings-grid" :style="ratingsGridStyle">
-        <div v-for="item in visibleRatingItems" :key="item.key" class="rating-row">
-          <span class="rating-label">{{ item.label }}</span>
-          <star-rating
-            :key="`${actor.id}-${item.key}`"
-            :rating="actor[item.key] || 0"
-            :read-only="item.key === 'star_rating'"
-            @rating-selected="val => setRating(item.key, val)"
-            :increment="item.key === 'star_rating' ? 0.1 : 1"
-            :star-size="compact ? 15 : 18"
-            :show-rating="true"
-            :active-color="item.key === 'star_rating' ? '#ffd055' : '#48c774'"
-          />
-          <b-tooltip v-if="item.key !== 'star_rating'" :label="$t('Reset Rating')" position="is-right" :delay="250">
-            <b-icon
-              pack="mdi"
-              icon="autorenew"
-              size="is-small"
-              class="reset-icon"
-              @click.native="setRating(item.key, 0)"
+        <div v-for="item in visibleRatingItems" :key="item.key" class="rating-row-item">
+          <div class="rating-row">
+            <span class="rating-label">{{ item.label }}</span>
+            <star-rating
+              :key="`${actor.id}-${item.key}`"
+              :rating="actor[item.key] || 0"
+              :read-only="item.key === 'star_rating'"
+              @rating-selected="val => setRating(item.key, val)"
+              :increment="item.key === 'star_rating' ? 0.1 : 1"
+              :star-size="compact ? 15 : 18"
+              :show-rating="true"
+              :active-color="item.key === 'star_rating' ? '#ffd055' : '#48c774'"
             />
-          </b-tooltip>
+            <b-tooltip v-if="item.key !== 'star_rating'" :label="$t('Reset Rating')" position="is-right" :delay="250">
+              <b-icon
+                pack="mdi"
+                icon="autorenew"
+                size="is-small"
+                class="reset-icon"
+                @click.native="setRating(item.key, 0)"
+              />
+            </b-tooltip>
+          </div>
+          <div v-if="item.key === 'rating_bust'" class="bust-genre-pills">
+            <button
+              v-for="tag in bustGenreOptions"
+              :key="tag"
+              type="button"
+              class="genre-pill-btn is-bust-sub"
+              :class="{ 'is-selected': selectedGenres.includes(tag) }"
+              @click="toggleGenre(tag)"
+            >
+              {{ tag }}
+            </button>
+          </div>
         </div>
       </div>
 
@@ -86,7 +100,7 @@
     <div class="genre-tags-section">
       <div class="genre-buttons">
         <button
-          v-for="tag in genreOptions"
+          v-for="tag in generalGenreOptions"
           :key="tag"
           type="button"
           class="genre-pill-btn"
@@ -104,7 +118,8 @@
 import ky from 'ky'
 import StarRating from 'vue-star-rating'
 
-const GENRE_OPTIONS = ['美少女', 'お姉さん', '人妻', '癒し', 'エロ', '爆乳', '美乳', '乳首', 'グラマー', '肉感', 'ハーフ', '欧米']
+const BUST_GENRE_OPTIONS = ['爆乳', '美乳', 'やわ乳', '乳首']
+const GENRE_OPTIONS = ['美少女', 'お姉さん', '人妻', '癒し', 'エロ', '爆乳', '美乳', 'やわ乳', '乳首', 'グラマー', '肉感', 'ハーフ', '欧米']
 
 export default {
   name: 'ActorRatingAndGenres',
@@ -134,6 +149,7 @@ export default {
   data () {
     return {
       genreOptions: GENRE_OPTIONS,
+      bustGenreOptions: BUST_GENRE_OPTIONS,
       ratingItems: [
         { key: 'rating_face', shortKey: 'face', label: '顔' },
         { key: 'rating_bust', shortKey: 'bust', label: 'バスト' },
@@ -161,6 +177,11 @@ export default {
         if (item.key === 'star_rating') return !this.excludeOverall
         return this.ratingEnabled[item.shortKey] !== false
       })
+    },
+    generalGenreOptions () {
+      const hasBustRow = this.visibleRatingItems.some(item => item.key === 'rating_bust')
+      if (!hasBustRow) return this.genreOptions
+      return this.genreOptions.filter(tag => !this.bustGenreOptions.includes(tag))
     },
     ratingsGridStyle () {
       if (!this.grid2x2) return {}
@@ -467,6 +488,24 @@ export default {
 
 .is-grid-2x2 .rating-row:hover .reset-icon {
   opacity: 0.75;
+}
+
+.rating-row-item {
+  display: flex;
+  flex-direction: column;
+}
+
+.bust-genre-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-top: 0.2rem;
+  padding-left: 3.1rem;
+}
+
+.genre-pill-btn.is-bust-sub {
+  font-size: 0.7rem;
+  padding: 1px 7px;
 }
 
 .rating-row {
