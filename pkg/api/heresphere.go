@@ -1677,6 +1677,14 @@ func (i HeresphereResource) writeHeresphereCollection2Library(req *restful.Reque
 			},
 		},
 		{
+			name: "新着",
+			query: models.RequestActorList{
+				Sort:     optional.NewString("added_desc"),
+				MinAvail: optional.NewInt(1),
+				Limit:    optional.NewInt(50),
+			},
+		},
+		{
 			name: "ランキング：総合",
 			query: models.RequestActorList{
 				Sort:     optional.NewString("rating_desc"),
@@ -1829,6 +1837,22 @@ func (i HeresphereResource) getHeresphereActor(req *restful.Request, resp *restf
 		}).Where("id = ?", actorID).First(&actor).Error; err != nil {
 		log.Error(err)
 		return
+	}
+
+	if requestData.Rating != nil {
+		nextPref := math.Round(*requestData.Rating)
+		if nextPref < 0 {
+			nextPref = 0
+		} else if nextPref > 5 {
+			nextPref = 5
+		}
+		if nextPref != actor.RatingPreference {
+			actor.RatingPreference = nextPref
+			actor.StarRating = customapi.CalcActorStarRating(&actor, config.Config.Custom.ActorRatingWeights, config.Config.Custom.ActorRatingEnabled)
+			if err := actor.Save(); err != nil {
+				log.Errorf("getHeresphereActor save rating error: %v", err)
+			}
+		}
 	}
 
 	proto := getProto(req)
@@ -2009,7 +2033,7 @@ func (i HeresphereResource) getHeresphereActor(req *restful.Request, resp *restf
 		DateReleased:         latestRelease,
 		DateAdded:            latestAdded,
 		DurationMilliseconds: uint(firstDuration * 1000),
-		Rating:               actor.StarRating,
+		Rating:               actor.RatingPreference,
 		IsFavorite:           actor.Favourite,
 		Projection:           projection,
 		Stereo:               stereo,
@@ -2018,7 +2042,7 @@ func (i HeresphereResource) getHeresphereActor(req *restful.Request, resp *restf
 		Tags:                 tags,
 		Media:                media,
 		WriteFavorite:        false,
-		WriteRating:          false,
+		WriteRating:          true,
 		WriteTags:            false,
 		WriteHSP:             false,
 	}
