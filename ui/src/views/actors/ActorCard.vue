@@ -26,6 +26,19 @@
         </span>
       </div>
 
+      <!-- バストタグアイコン -->
+      <div v-if="actorBustTags.length > 0" class="prime-bust-badges">
+        <span
+          v-for="bt in actorBustTags"
+          :key="bt.tag"
+          class="prime-bust-badge"
+          :class="bt.cls"
+          :title="bt.tag"
+        >
+          <b-icon pack="mdi" :icon="bt.icon" size="is-small" class="prime-bust-icon" />
+        </span>
+      </div>
+
       <!-- ホバー時のクイック操作バー (高さ変化なしでオーバーレイ表示) -->
       <div class="prime-hover-actions" @click.stop>
         <button type="button" class="prime-play-btn" @click="showDetails(actor)" title="Open Collection">
@@ -172,6 +185,26 @@ export default {
       } else {
         return "cover"
       }
+    },
+    actorBustTags () {
+      if (!this.actor || !this.actor.genre_tags) return []
+      let tags = []
+      try {
+        const parsed = typeof this.actor.genre_tags === 'string'
+          ? JSON.parse(this.actor.genre_tags)
+          : this.actor.genre_tags
+        if (Array.isArray(parsed)) tags = parsed
+      } catch (e) {
+        return []
+      }
+      const defs = [
+        { tag: '爆乳', icon: 'fire', cls: 'is-bust-bakunyu' },
+        { tag: '美乳', icon: 'creation', cls: 'is-bust-binyu' },
+        { tag: 'やわ乳', icon: 'leaf', cls: 'is-bust-yawanyu' },
+        { tag: '乳首', icon: 'circle-outline', cls: 'is-bust-chikubi' },
+        { tag: '美乳輪', icon: 'circle-double', cls: 'is-bust-binyurin' }
+      ]
+      return defs.filter(d => tags.includes(d.tag))
     },
   },
   methods: {
@@ -466,5 +499,54 @@ export default {
 
   .prime-play-btn:hover {
     background: #008ec2;
+  }
+
+  .prime-bust-badges {
+    position: absolute;
+    left: 6px;
+    bottom: 6px;
+    z-index: 4;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    pointer-events: none;
+    transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
+  }
+
+  .prime-card:hover .prime-bust-badges {
+    transform: translateY(-34px);
+  }
+
+  .prime-bust-badge {
+    width: 22px;
+    height: 22px;
+    border-radius: 999px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #ffffff;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+    border: 1px solid rgba(255, 255, 255, 0.28);
+  }
+
+  .prime-bust-icon {
+    width: 14px !important;
+    height: 14px !important;
+  }
+
+  .prime-bust-badge.is-bust-bakunyu {
+    background: rgba(225, 75, 106, 0.92);
+  }
+  .prime-bust-badge.is-bust-binyu {
+    background: rgba(217, 75, 140, 0.92);
+  }
+  .prime-bust-badge.is-bust-yawanyu {
+    background: rgba(142, 91, 214, 0.92);
+  }
+  .prime-bust-badge.is-bust-chikubi {
+    background: rgba(99, 71, 199, 0.92);
+  }
+  .prime-bust-badge.is-bust-binyurin {
+    background: rgba(184, 75, 199, 0.92);
   }
 </style>

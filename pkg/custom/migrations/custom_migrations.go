@@ -244,5 +244,52 @@ func CustomMigrations() []*gormigrate.Migration {
 				return tx.AutoMigrate(Actor{}).Error
 			},
 		},
+
+		// No.15 Scene のジャンルタグ「ソープ・エステ」を「ソープ」「エステ」に分割
+		{
+			ID: "bp_0015-scene-split-soap-esthe-genre-tag",
+			Migrate: func(tx *gorm.DB) error {
+				var scenes []models.Scene
+				if err := tx.Where("genre_tags LIKE ?", "%ソープ・エステ%").Find(&scenes).Error; err != nil {
+					return err
+				}
+				for _, scene := range scenes {
+					var tags []string
+					if err := json.Unmarshal([]byte(scene.GenreTags), &tags); err != nil {
+						continue
+					}
+					hasSoapEsthe := false
+					next := make([]string, 0, len(tags)+1)
+					seen := make(map[string]bool, len(tags)+2)
+					for _, t := range tags {
+						if t == "ソープ・エステ" {
+							hasSoapEsthe = true
+							continue
+						}
+						if t != "" && !seen[t] {
+							seen[t] = true
+							next = append(next, t)
+						}
+					}
+					if !hasSoapEsthe {
+						continue
+					}
+					for _, addTag := range []string{"ソープ", "エステ"} {
+						if !seen[addTag] {
+							seen[addTag] = true
+							next = append(next, addTag)
+						}
+					}
+					raw, err := json.Marshal(next)
+					if err != nil {
+						return err
+					}
+					if err := tx.Model(&models.Scene{}).Where("id = ?", scene.ID).Update("genre_tags", string(raw)).Error; err != nil {
+						return err
+					}
+				}
+				return nil
+			},
+		},
 	}
 }

@@ -173,23 +173,14 @@ func GetCropFilter(vrType string) string {
 	case "flat":
 		// 通常動画: そのまま
 		return "iw:ih:0:0"
-	case "180_sbs":
-		// 左右分割 → 右目 (例: 左側を使う場合は x=0)
-		return "iw/2:ih:0:ih"
-	case "180_tb":
-		// 上下分割 → 上 (例: 下を使う場合は y=ih/2)
-		return "iw:ih/2:0:0"
-	case "180_mono":
-		// 180 mono → 全体
-		return "iw:ih:0:0"
-	case "360_sbs":
-		// 360 SBS → 左右分割、左を利用
+	case "180_sbs", "360_sbs", "fisheye", "fisheye190", "mkx200", "mkx220", "vrca220", "rf52":
+		// 左右分割 (SBS / Fisheye 2眼) → 左目を利用
 		return "iw/2:ih:0:0"
-	case "360_tb":
-		// 360 TB → 上下分割、上を利用
+	case "180_tb", "360_tb":
+		// 上下分割 (TB) → 上を利用
 		return "iw:ih/2:0:0"
-	case "360_mono":
-		// 360 mono → 全体
+	case "180_mono", "360_mono":
+		// 単眼 → 全体
 		return "iw:ih:0:0"
 	default:
 		// 不明な場合はそのまま

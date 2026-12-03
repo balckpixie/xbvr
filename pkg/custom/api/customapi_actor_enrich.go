@@ -14,6 +14,7 @@ import (
 
 	"github.com/emicklei/go-restful/v3"
 	"github.com/xbapps/xbvr/pkg/config"
+	shared "github.com/xbapps/xbvr/pkg/custom/shared"
 	"github.com/xbapps/xbvr/pkg/models"
 )
 
@@ -75,7 +76,7 @@ func (i ActorResource) enrichAllActors(req *restful.Request, resp *restful.Respo
 
 	commonDb, _ := models.GetCommonDB()
 	var actors []models.Actor
-	commonDb.Where(
+	commonDb.Preload("Scenes").Where(
 		"(cup_size IS NULL OR cup_size = '' OR band_size = 0 OR waist_size = 0 OR hip_size = 0 OR height = 0)",
 	).Find(&actors)
 
@@ -133,7 +134,20 @@ func enrichFromDMM(actor *models.Actor) bool {
 		return false
 	}
 
-	queries := []string{actor.Name}
+	// 1. actor.URLs に actress_id が含まれていれば直接検索を優先
+	var actressID string
+	if actor.URLs != "" {
+		reActressID := regexp.MustCompile(`actress_id=(\d+)`)
+		if m := reActressID.FindStringSubmatch(actor.URLs); len(m) == 2 {
+			actressID = m[1]
+		}
+	}
+
+	queries := []string{}
+	if actressID != "" {
+		queries = append(queries, "actress_id:"+actressID)
+	}
+	queries = append(queries, actor.Name)
 	if actor.Furigana != "" {
 		if strings.HasPrefix(strings.TrimSpace(actor.Furigana), "[") {
 			var arr []string
@@ -150,7 +164,11 @@ func enrichFromDMM(actor *models.Actor) bool {
 		params := url.Values{}
 		params.Set("api_id", apiID)
 		params.Set("affiliate_id", affID)
-		params.Set("keyword", kw)
+		if strings.HasPrefix(kw, "actress_id:") {
+			params.Set("actress_id", strings.TrimPrefix(kw, "actress_id:"))
+		} else {
+			params.Set("keyword", kw)
+		}
 		params.Set("output", "json")
 
 		res, err := client.Get("https://api.dmm.com/affiliate/v3/ActressSearch?" + params.Encode())
@@ -231,34 +249,146 @@ func enrichFromDMM(actor *models.Actor) bool {
 	return false
 }
 
-func enrichFromJavDatabase(actor *models.Actor) bool {
-	client := &http.Client{Timeout: 12 * time.Second}
-	searchURL := "https://www.javdatabase.com/idols/?_idol_search=" + url.QueryEscape(actor.Name)
-	req, err := http.NewRequest("GET", searchURL, nil)
-	if err != nil {
-		return false
+func extractActorFurigana(actor *models.Actor) string {
+	f := strings.TrimSpace(actor.Furigana)
+	if f == "" {
+		return ""
 	}
-	req.Header.Set("User-Agent", userAgent)
+	if strings.HasPrefix(f, "[") {
+		var arr []string
+		if err := json.Unmarshal([]byte(f), &arr); err == nil && len(arr) > 0 {
+			return strings.TrimSpace(arr[0])
+		}
+	}
+	return f
+}
 
-	res, err := client.Do(req)
-	if err != nil {
+func javdbMovieSlugs(sceneID string) []string {
+	s := strings.ToLower(strings.TrimSpace(sceneID))
+	if s == "" {
+		return nil
+	}
+	slugs := []string{s}
+	// SAVR-00697 -> savr-697 のようにハイフン直後のゼロ埋めを除去したスラッグも試す
+	if parts := strings.SplitN(s, "-", 2); len(parts) == 2 {
+		trimmedNum := strings.TrimLeft(parts[1], "0")
+		if trimmedNum != "" && trimmedNum != parts[1] {
+			slugs = append(slugs, parts[0]+"-"+trimmedNum)
+		}
+	}
+	return slugs
+}
+
+func matchSlugWithRomaji(slug string, romaji string) bool {
+	if romaji == "" {
 		return false
 	}
-	body, err := io.ReadAll(res.Body)
-	res.Body.Close()
-	if err != nil || res.StatusCode != http.StatusOK {
-		return false
+	parts := strings.Split(strings.Trim(slug, "/"), "-")
+	if len(parts) < 2 {
+		return strings.Contains(romaji, strings.ReplaceAll(slug, "-", ""))
+	}
+	// 2語（例: miyu-aizawa）が両方 romaji（aizawamiyu）に含まれるか確認
+	joined1 := parts[0] + parts[1]
+	joined2 := parts[1] + parts[0]
+	return romaji == joined1 || romaji == joined2
+}
+
+func findJavDatabaseIdolURL(client *http.Client, actor *models.Actor) string {
+	// 1. 既に保存済みの URL に javdatabase.com/idols/ があればそれを使う
+	idolURLRe := regexp.MustCompile(`https://www\.javdatabase\.com/idols/([a-z0-9\-]+)/`)
+	if actor.URLs != "" {
+		if m := idolURLRe.FindStringSubmatch(actor.URLs); len(m) >= 2 && m[1] != "page" {
+			return m[0]
+		}
 	}
 
-	linkRe := regexp.MustCompile(`https://www\.javdatabase\.com/idols/([a-z0-9\-]+)/`)
-	matches := linkRe.FindAllStringSubmatch(string(body), -1)
-	var targetURL string
-	for _, m := range matches {
-		if len(m) >= 2 && m[1] != "page" {
-			targetURL = m[0]
+	romaji := ""
+	if hira := extractActorFurigana(actor); hira != "" {
+		romaji = strings.ToLower(shared.HiraganaToRomaji(hira))
+	}
+
+	// 2. 出演シーンの javdatabase.com/movies/{scene_id}/ から女優ページリンクを取得
+	checked := make(map[string]bool)
+	movieChecks := 0
+	for _, sc := range actor.Scenes {
+		if movieChecks >= 5 {
+			break
+		}
+		for _, slug := range javdbMovieSlugs(sc.SceneID) {
+			if checked[slug] {
+				continue
+			}
+			checked[slug] = true
+			movieChecks++
+			movieURL := "https://www.javdatabase.com/movies/" + slug + "/"
+			req, err := http.NewRequest("GET", movieURL, nil)
+			if err != nil {
+				continue
+			}
+			req.Header.Set("User-Agent", userAgent)
+			res, err := client.Do(req)
+			if err != nil {
+				continue
+			}
+			bodyBytes, err := io.ReadAll(res.Body)
+			res.Body.Close()
+			if err != nil || res.StatusCode != http.StatusOK {
+				continue
+			}
+
+			bodyStr := string(bodyBytes)
+			// サイドバーの Recent Comments 等を除外するため、メイン記事領域のみ対象にする
+			if idx := strings.Index(bodyStr, `id="recentcomments"`); idx > 0 {
+				bodyStr = bodyStr[:idx]
+			}
+			matches := idolURLRe.FindAllStringSubmatch(bodyStr, -1)
+			unique := make(map[string]string)
+			for _, m := range matches {
+				if len(m) >= 2 && m[1] != "page" {
+					unique[m[0]] = m[1]
+				}
+			}
+			if len(unique) == 1 {
+				for fullURL := range unique {
+					return fullURL
+				}
+			}
+			if len(unique) > 1 && romaji != "" {
+				for fullURL, idolSlug := range unique {
+					if matchSlugWithRomaji(idolSlug, romaji) {
+						return fullURL
+					}
+				}
+			}
+			if movieChecks >= 5 {
+				break
+			}
+		}
+	}
+
+	// 3. 英字名（例: Anna Bella -> anna-bella）を直接試す
+	isASCII := true
+	for _, r := range actor.Name {
+		if r > 127 {
+			isASCII = false
 			break
 		}
 	}
+	if isASCII {
+		slug := strings.ToLower(strings.TrimSpace(actor.Name))
+		slug = regexp.MustCompile(`[^a-z0-9]+`).ReplaceAllString(slug, "-")
+		slug = strings.Trim(slug, "-")
+		if slug != "" {
+			return "https://www.javdatabase.com/idols/" + slug + "/"
+		}
+	}
+
+	return ""
+}
+
+func enrichFromJavDatabase(actor *models.Actor) bool {
+	client := &http.Client{Timeout: 12 * time.Second}
+	targetURL := findJavDatabaseIdolURL(client, actor)
 	if targetURL == "" {
 		return false
 	}
@@ -336,6 +466,10 @@ func enrichFromJavDatabase(actor *models.Actor) bool {
 				changed = true
 			}
 		}
+	}
+
+	if changed {
+		actor.AddToActorUrlArray(models.ActorLink{Url: targetURL, Type: "javdatabase"})
 	}
 
 	return changed

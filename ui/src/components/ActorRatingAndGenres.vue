@@ -1,9 +1,9 @@
 <template>
   <div class="actor-rating-genres" :class="{ 'is-compact': compact, 'is-dark': dark, 'is-grid-2x2': grid2x2 }">
     <div class="ratings-box" :class="{ 'has-radar': grid2x2 }">
-      <div class="ratings-grid" :style="ratingsGridStyle">
-        <div v-for="item in visibleRatingItems" :key="item.key" class="rating-row-item">
-          <div class="rating-row">
+      <div class="ratings-left-col">
+        <div class="ratings-grid" :style="ratingsGridStyle">
+          <div v-for="item in visibleRatingItems" :key="item.key" class="rating-row">
             <span class="rating-label">{{ item.label }}</span>
             <star-rating
               :key="`${actor.id}-${item.key}`"
@@ -13,7 +13,7 @@
               :increment="item.key === 'star_rating' ? 0.1 : 1"
               :star-size="compact ? 15 : 18"
               :show-rating="true"
-              :active-color="item.key === 'star_rating' ? '#ffd055' : '#48c774'"
+              :active-color="item.key === 'star_rating' ? '#ffd055' : '#f47296'"
             />
             <b-tooltip v-if="item.key !== 'star_rating'" :label="$t('Reset Rating')" position="is-right" :delay="250">
               <b-icon
@@ -25,18 +25,20 @@
               />
             </b-tooltip>
           </div>
-          <div v-if="item.key === 'rating_bust'" class="bust-genre-pills">
-            <button
-              v-for="tag in bustGenreOptions"
-              :key="tag"
-              type="button"
-              class="genre-pill-btn is-bust-sub"
-              :class="{ 'is-selected': selectedGenres.includes(tag) }"
-              @click="toggleGenre(tag)"
-            >
-              {{ tag }}
-            </button>
-          </div>
+        </div>
+
+        <div v-if="hasBustRatingRow" class="bust-genre-pills">
+          <button
+            v-for="item in bustTagItems"
+            :key="item.tag"
+            type="button"
+            class="bust-tag-btn"
+            :class="[item.cls, { 'is-selected': selectedGenres.includes(item.tag) }]"
+            @click="toggleGenre(item.tag)"
+          >
+            <b-icon pack="mdi" :icon="item.icon" size="is-small" class="bust-tag-icon" />
+            <span>{{ item.tag }}</span>
+          </button>
         </div>
       </div>
 
@@ -118,8 +120,15 @@
 import ky from 'ky'
 import StarRating from 'vue-star-rating'
 
-const BUST_GENRE_OPTIONS = ['爆乳', '美乳', 'やわ乳', '乳首']
-const GENRE_OPTIONS = ['美少女', 'お姉さん', '人妻', '癒し', 'エロ', '爆乳', '美乳', 'やわ乳', '乳首', 'グラマー', '肉感', 'ハーフ', '欧米']
+const BUST_TAG_ITEMS = [
+  { tag: '爆乳', icon: 'fire', cls: 'is-bust-bakunyu' },
+  { tag: '美乳', icon: 'creation', cls: 'is-bust-binyu' },
+  { tag: 'やわ乳', icon: 'leaf', cls: 'is-bust-yawanyu' },
+  { tag: '乳首', icon: 'circle-outline', cls: 'is-bust-chikubi' },
+  { tag: '美乳輪', icon: 'circle-double', cls: 'is-bust-binyurin' }
+]
+const BUST_GENRE_OPTIONS = BUST_TAG_ITEMS.map(item => item.tag)
+const GENRE_OPTIONS = ['美少女', 'お姉さん', '人妻', '癒し', 'エロ', '爆乳', '美乳', 'やわ乳', '乳首', '美乳輪', 'グラマー', '肉感', 'ハーフ', '欧米']
 
 export default {
   name: 'ActorRatingAndGenres',
@@ -150,6 +159,7 @@ export default {
     return {
       genreOptions: GENRE_OPTIONS,
       bustGenreOptions: BUST_GENRE_OPTIONS,
+      bustTagItems: BUST_TAG_ITEMS,
       ratingItems: [
         { key: 'rating_face', shortKey: 'face', label: '顔' },
         { key: 'rating_bust', shortKey: 'bust', label: 'バスト' },
@@ -178,9 +188,11 @@ export default {
         return this.ratingEnabled[item.shortKey] !== false
       })
     },
+    hasBustRatingRow () {
+      return this.visibleRatingItems.some(item => item.key === 'rating_bust')
+    },
     generalGenreOptions () {
-      const hasBustRow = this.visibleRatingItems.some(item => item.key === 'rating_bust')
-      if (!hasBustRow) return this.genreOptions
+      if (!this.hasBustRatingRow) return this.genreOptions
       return this.genreOptions.filter(tag => !this.bustGenreOptions.includes(tag))
     },
     ratingsGridStyle () {
@@ -428,9 +440,14 @@ export default {
   border: 1px solid #353945;
 }
 
-.is-grid-2x2 .ratings-grid {
+.ratings-left-col {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.is-grid-2x2 .ratings-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   grid-template-rows: repeat(3, auto);
@@ -490,22 +507,82 @@ export default {
   opacity: 0.75;
 }
 
-.rating-row-item {
-  display: flex;
-  flex-direction: column;
-}
-
 .bust-genre-pills {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.25rem;
-  margin-top: 0.2rem;
-  padding-left: 3.1rem;
+  gap: 0.28rem;
+  margin-top: 0.55rem;
 }
 
-.genre-pill-btn.is-bust-sub {
-  font-size: 0.7rem;
-  padding: 1px 7px;
+.bust-tag-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.18rem;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 0.71rem;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: all 0.15s ease;
+}
+
+.bust-tag-icon {
+  width: 0.82rem !important;
+  height: 0.82rem !important;
+}
+
+.bust-tag-btn.is-bust-bakunyu,
+.bust-tag-btn.is-bust-binyu,
+.bust-tag-btn.is-bust-yawanyu,
+.bust-tag-btn.is-bust-chikubi,
+.bust-tag-btn.is-bust-binyurin {
+  background: #232732;
+  border-color: #3b404e;
+  color: #9ca3af;
+}
+
+.bust-tag-btn.is-bust-bakunyu.is-selected {
+  background: #e14b6a;
+  border-color: #e14b6a;
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(225, 75, 106, 0.4);
+}
+
+.bust-tag-btn.is-bust-binyu.is-selected {
+  background: #d94b8c;
+  border-color: #d94b8c;
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(217, 75, 140, 0.4);
+}
+
+.bust-tag-btn.is-bust-yawanyu.is-selected {
+  background: #8e5bd6;
+  border-color: #8e5bd6;
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(142, 91, 214, 0.4);
+}
+
+.bust-tag-btn.is-bust-chikubi.is-selected {
+  background: #6347c7;
+  border-color: #6347c7;
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(99, 71, 199, 0.4);
+}
+
+.bust-tag-btn.is-bust-binyurin.is-selected {
+  background: #b84bc7;
+  border-color: #b84bc7;
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(184, 75, 199, 0.4);
+}
+
+.bust-tag-btn:not(.is-selected):hover {
+  background: #2d3240;
+  border-color: #52586b;
+  color: #e5e7eb;
 }
 
 .rating-row {
