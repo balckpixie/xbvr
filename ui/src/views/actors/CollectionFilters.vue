@@ -60,31 +60,6 @@
       </div>
     </div>
 
-    <!-- 女優タグ (Genre Tags) -->
-    <div class="amz-section">
-      <button type="button" class="amz-section-head" @click="toggleSection('actorTags')">
-        <span class="amz-section-title">
-          女優タグ
-          <span v-if="tags.length > 0" class="amz-inline-val">{{ tags.length }}</span>
-        </span>
-        <span class="amz-chevron">{{ sections.actorTags ? '▾' : '▸' }}</span>
-      </button>
-      <div v-show="sections.actorTags" class="amz-section-body">
-        <div class="amz-genre-pills">
-          <button
-            v-for="tag in actorGenreOptions"
-            :key="tag"
-            type="button"
-            class="amz-genre-pill"
-            :class="{ 'is-selected': tags.includes(tag) }"
-            @click="toggleActorTag(tag)"
-          >
-            {{ tag }}
-          </button>
-        </div>
-      </div>
-    </div>
-
     <!-- カップサイズ (複数選択) -->
     <div class="amz-section">
       <button type="button" class="amz-section-head" @click="toggleSection('cupSizes')">
@@ -105,6 +80,56 @@
             @click="toggleCupSize(cup)"
           >
             {{ cup }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- バストタイプ (Bust Tags) -->
+    <div class="amz-section">
+      <button type="button" class="amz-section-head" @click="toggleSection('bustTags')">
+        <span class="amz-section-title">
+          バストタイプ
+          <span v-if="selectedBustTagsCount > 0" class="amz-inline-val">{{ selectedBustTagsCount }}</span>
+        </span>
+        <span class="amz-chevron">{{ sections.bustTags ? '▾' : '▸' }}</span>
+      </button>
+      <div v-show="sections.bustTags" class="amz-section-body">
+        <div class="amz-genre-pills">
+          <button
+            v-for="tag in bustGenreOptions"
+            :key="tag"
+            type="button"
+            class="amz-genre-pill"
+            :class="{ 'is-selected': tags.includes(tag) }"
+            @click="toggleActorTag(tag)"
+          >
+            {{ tag }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 女優タグ (Genre Tags) -->
+    <div class="amz-section">
+      <button type="button" class="amz-section-head" @click="toggleSection('actorTags')">
+        <span class="amz-section-title">
+          女優タグ
+          <span v-if="selectedGeneralTagsCount > 0" class="amz-inline-val">{{ selectedGeneralTagsCount }}</span>
+        </span>
+        <span class="amz-chevron">{{ sections.actorTags ? '▾' : '▸' }}</span>
+      </button>
+      <div v-show="sections.actorTags" class="amz-section-body">
+        <div class="amz-genre-pills">
+          <button
+            v-for="tag in actorGenreOptions"
+            :key="tag"
+            type="button"
+            class="amz-genre-pill"
+            :class="{ 'is-selected': tags.includes(tag) }"
+            @click="toggleActorTag(tag)"
+          >
+            {{ tag }}
           </button>
         </div>
       </div>
@@ -450,10 +475,12 @@ export default {
       filteredSites: [],
       filteredAttributes: [],
       enrichingAll: false,
-      actorGenreOptions: ['美少女', 'お姉さん', '人妻', '癒し', 'エロ', '爆乳', '美乳', 'やわ乳', '乳首', 'グラマー', '肉感', 'ハーフ', '欧米'],
+      bustGenreOptions: ['爆乳', '美乳', 'やわ乳', '乳首', '美乳輪'],
+      actorGenreOptions: ['美少女', 'お姉さん', '人妻', '癒し', 'エロ', 'グラマー', '肉感', 'ハーフ', '欧米'],
       sections: {
-        actorTags: true,
         cupSizes: true,
+        bustTags: true,
+        actorTags: true,
         scenePresence: true,
         lists: true,
         rating: true,
@@ -542,7 +569,7 @@ export default {
       f.max_height = 220
       f.min_weight = 25
       f.max_weight = 150
-      f.min_count = 0
+      f.min_count = 1
       f.max_count = 150
       f.min_avail = 0
       f.max_avail = 150
@@ -763,11 +790,13 @@ export default {
           clear: () => { this.attributes = this.attributes.filter(e => e !== tag) }
         })
       })
-      if (this.scenecounts[0] > 0 || this.scenecounts[1] < 150) {
+      if (this.scenecounts[0] !== 1 || this.scenecounts[1] < 150) {
         chips.push({
           key: 'scenes',
-          label: `作品数 ${this.scenecounts[0]}–${this.scenecounts[1]}`,
-          clear: () => { this.scenecounts = [0, 150] }
+          label: this.scenecounts[0] === 0 && this.scenecounts[1] === 150
+            ? 'シーン有無: すべて'
+            : (this.scenecounts[0] === 0 && this.scenecounts[1] === 0 ? 'シーン有無: なし' : `作品数 ${this.scenecounts[0]}–${this.scenecounts[1]}`),
+          clear: () => { this.scenecounts = [1, 150] }
         })
       }
       if (this.avails[0] > 0 || this.avails[1] < 150) {
@@ -817,6 +846,12 @@ export default {
       set (checked) {
         this.avails = checked ? [1, 150] : [0, 150]
       }
+    },
+    selectedBustTagsCount () {
+      return this.tags.filter(t => this.bustGenreOptions.includes(t)).length
+    },
+    selectedGeneralTagsCount () {
+      return this.tags.filter(t => !this.bustGenreOptions.includes(t)).length
     },
     tags: {
       get () {
