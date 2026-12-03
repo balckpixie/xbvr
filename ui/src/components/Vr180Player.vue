@@ -646,6 +646,7 @@ function createPaneRuntime () {
     zoomTriggerCount: 0,
     targetAngles: null,
     targetFov: null,
+    targetDist: null,
     roiWorldPoint: null,
     roiLastFov: null,
     roiStepCount: 0,
@@ -1250,6 +1251,7 @@ export default {
       rt.lastPoseAt = 0;
       rt.targetAngles = null;
       rt.targetFov = null;
+      rt.targetDist = null;
       rt.lastStepAt = performance.now();
       if (rt.roiTracker) rt.roiTracker.reset();
       rt.roiWorldPoint = null;
@@ -1808,14 +1810,51 @@ export default {
             if (sizeDiff >= deadzone) {
               rt.zoomTriggerCount += 1;
               if (rt.zoomTriggerCount >= 3) {
-                const desiredTan = liveTan * (rt.smoothHeight / targetRatio);
-                const desiredFov = (2 * Math.atan(desiredTan) * 180) / Math.PI;
-                rt.targetFov = Math.max(this.minFov, Math.min(this.maxFov, desiredFov));
+                if (this.isDistortionCorrected) {
+                  // ゆがみ補正モード: まず距離ズーム(FOV=correctedFov固定)を最優先し、範囲外の時のみFOVを調整する
+                  const baseFov = Math.max(this.minFov, Math.min(this.maxFov, Number(this.correctedFov) || 50));
+                  const baseTan = Math.tan((baseFov * Math.PI) / 360);
+                  const { ctrl: liveCtrl } = this.getFaceTrackCameraAndControls(pane);
+                  const curDist = (liveCam && liveCtrl) ? liveCam.position.distanceTo(liveCtrl.target) : 100;
+                  const minD = Math.max(10, Number(this.tuningMinDist) || 10);
+                  const maxD = Math.max(minD + 10, Number(this.tuningMaxDist) || 1200);
+
+                  const curFovZoom = baseTan / Math.max(1e-4, liveTan);
+                  const curDistZoom = 1100 / (1000 + Math.max(10, curDist));
+                  const curTotalZoom = curFovZoom * curDistZoom;
+                  const targetTotalZoom = curTotalZoom * (targetRatio / Math.max(0.02, rt.smoothHeight));
+
+                  const maxDistZoom = 1100 / (1000 + minD);
+                  const minDistZoom = 1100 / (1000 + maxD);
+
+                  if (targetTotalZoom >= minDistZoom && targetTotalZoom <= maxDistZoom) {
+                    rt.targetDist = Math.max(minD, Math.min(maxD, 1100 / targetTotalZoom - 1000));
+                    rt.targetFov = baseFov;
+                  } else if (targetTotalZoom > maxDistZoom) {
+                    rt.targetDist = minD;
+                    const neededFovZoom = targetTotalZoom / maxDistZoom;
+                    const desiredTan = baseTan / Math.max(1e-4, neededFovZoom);
+                    const desiredFov = (2 * Math.atan(desiredTan) * 180) / Math.PI;
+                    rt.targetFov = Math.max(this.minFov, Math.min(this.maxFov, desiredFov));
+                  } else {
+                    rt.targetDist = maxD;
+                    const neededFovZoom = targetTotalZoom / minDistZoom;
+                    const desiredTan = baseTan / Math.max(1e-4, neededFovZoom);
+                    const desiredFov = (2 * Math.atan(desiredTan) * 180) / Math.PI;
+                    rt.targetFov = Math.max(this.minFov, Math.min(this.maxFov, desiredFov));
+                  }
+                } else {
+                  rt.targetDist = null;
+                  const desiredTan = liveTan * (rt.smoothHeight / targetRatio);
+                  const desiredFov = (2 * Math.atan(desiredTan) * 180) / Math.PI;
+                  rt.targetFov = Math.max(this.minFov, Math.min(this.maxFov, desiredFov));
+                }
               }
             } else {
               rt.zoomTriggerCount = 0;
               if (sizeDiff < deadzone * 0.65) {
                 rt.targetFov = null;
+                rt.targetDist = null;
               }
             }
           }
@@ -1876,6 +1915,32 @@ export default {
           offset.setFromSpherical(spherical);
           cam.position.copy(ctrl.target).add(offset);
           cam.lookAt(ctrl.target);
+          this.needsUpdate = true;
+        }
+      }
+
+      if ((this.faceTrackAutoZoom || cfg.bustMode === 'recover') && typeof rt.targetDist === 'number') {
+        const offset = new THREE.Vector3().subVectors(cam.position, ctrl.target);
+        const spherical = new THREE.Spherical().setFromVector3(offset);
+        const minD = Math.max(10, Number(this.tuningMinDist) || 10);
+        const maxD = Math.max(minD + 10, Number(this.tuningMaxDist) || 1200);
+        const clampedTargetDist = Math.max(minD, Math.min(maxD, rt.targetDist));
+        const diffDist = clampedTargetDist - spherical.radius;
+        if (Math.abs(diffDist) > 1.5) {
+          const uDist = Math.min(1, Math.abs(diffDist) / 250);
+          const adaptiveDistGain = 0.30 + 1.25 * Math.pow(uDist, 1.25);
+          const baseZoomSpeed = Math.max(0.2, Math.min(3.0, Number(this.faceTrackZoomSpeed) || 0.8));
+          const distAlpha = 1 - Math.exp(-baseZoomSpeed * adaptiveDistGain * dt);
+          const maxDistStep = (60 + baseZoomSpeed * 180) * dt;
+          const stepDist = Math.sign(diffDist) * Math.min(Math.abs(diffDist * distAlpha), maxDistStep);
+
+          spherical.radius = Math.max(minD, Math.min(maxD, spherical.radius + stepDist));
+          offset.setFromSpherical(spherical);
+          cam.position.copy(ctrl.target).add(offset);
+          cam.lookAt(ctrl.target);
+          if (cam === this.getActiveCamera()) {
+            this.currentDistance = Math.round(spherical.radius);
+          }
           this.needsUpdate = true;
         }
       }
@@ -2078,6 +2143,7 @@ export default {
             this.paneRuntime[dragPane].pauseUntil = performance.now() + 1000;
             this.paneRuntime[dragPane].targetAngles = null;
             this.paneRuntime[dragPane].targetFov = null;
+            this.paneRuntime[dragPane].targetDist = null;
           }
         }
       }
