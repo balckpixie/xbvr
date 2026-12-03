@@ -34,6 +34,71 @@
         <div class="loader"></div>
       </div>
 
+      <!-- 拡大縮小率チューニングHUD -->
+      <div
+        v-if="viewMode === 'vr' && isZoomTuningMode"
+        class="zoom-tuning-hud"
+        @mousedown.stop
+        @mouseup.stop
+        @pointerdown.stop
+        @pointerup.stop
+        @wheel.stop
+      >
+        <div class="zoom-tuning-header">
+          <span class="zoom-tuning-title">拡大縮小率チューニング</span>
+          <span class="zoom-tuning-total">{{ totalZoomLabel }}</span>
+          <button type="button" class="zoom-tuning-reset" @click.stop="resetZoomTuning">リセット</button>
+        </div>
+        <div class="zoom-tuning-row">
+          <div class="zoom-tuning-label">
+            <span>FOV (視野角)</span>
+            <span class="zoom-tuning-val">{{ Number(currentFov).toFixed(1) }}° ({{ fovZoomRatio.toFixed(2) }}x)</span>
+          </div>
+          <input
+            type="range"
+            class="zoom-tuning-slider"
+            :min="minFov"
+            :max="maxFov"
+            step="0.5"
+            :value="currentFov"
+            @input="onTuningFovInput($event.target.value)"
+          />
+        </div>
+        <div class="zoom-tuning-row">
+          <div class="zoom-tuning-label">
+            <span>カメラ距離 (Dist)</span>
+            <span class="zoom-tuning-val">{{ currentDistance }} ({{ distZoomRatio.toFixed(2) }}x)</span>
+          </div>
+          <input
+            type="range"
+            class="zoom-tuning-slider"
+            :min="tuningMinDist"
+            :max="tuningMaxDist"
+            step="5"
+            :value="currentDistance"
+            @input="setCameraDistance($event.target.value)"
+          />
+        </div>
+        <div class="zoom-tuning-limits">
+          <label class="zoom-limit-field">
+            <span>minDist</span>
+            <input type="number" min="10" max="999" step="10" v-model.number="tuningMinDist" @change="applyTuningLimits" />
+          </label>
+          <label class="zoom-limit-field">
+            <span>maxDist</span>
+            <input type="number" min="200" max="5000" step="50" v-model.number="tuningMaxDist" @change="applyTuningLimits" />
+          </label>
+          <label class="zoom-limit-field">
+            <span>minFov</span>
+            <input type="number" min="5" max="80" step="1" v-model.number="minFov" @change="applyTuningLimits" />
+          </label>
+          <label class="zoom-limit-field">
+            <span>maxFov</span>
+            <input type="number" min="40" max="170" step="5" v-model.number="maxFov" @change="applyTuningLimits" />
+          </label>
+        </div>
+      </div>
+
       <div
         class="vr-controls"
         :class="{ 'vr-controls-hide': !uiVisible }"
@@ -169,6 +234,18 @@
               <span class="mode-badge">MIN</span>
             </button>
             
+            <!-- 拡大縮小率チューニングモード切替 + 現在倍率表示 -->
+            <button
+              v-if="viewMode === 'vr'"
+              class="ctrl-btn mode-toggle-btn zoom-tuning-btn"
+              :class="{ 'is-active': isZoomTuningMode }"
+              @click.stop="toggleZoomTuningMode"
+              title="拡大縮小率チューニングモード (現在倍率表示 & 調整)"
+            >
+              <span class="material-icons">tune</span>
+              <span class="mode-badge zoom-ratio-badge">{{ totalZoomLabel }}</span>
+            </button>
+
             <button v-if="viewMode === 'vr'" class="ctrl-btn" @click.stop="onRecenter" title="正面に戻す">
               <span class="material-icons">home</span>
             </button>
@@ -229,6 +306,10 @@ export default {
       minFov: 15,
       maxFov: 100,
       currentFov: 50,
+      isZoomTuningMode: false,
+      currentDistance: 100,
+      tuningMinDist: 100,
+      tuningMaxDist: 1200,
       vr: { 
         renderer: null, 
         scene: null, 
@@ -261,6 +342,23 @@ export default {
           this.updateVideoSource(newFile);
         }
       }
+    }
+  },
+  computed: {
+    fovZoomRatio() {
+      const baseFov = this.isDistortionCorrected ? this.correctedFov : this.defaultFov;
+      const denom = Math.tan((Math.max(1, Number(this.currentFov) || baseFov) * Math.PI) / 360);
+      if (!denom) return 1;
+      return Math.tan((baseFov * Math.PI) / 360) / denom;
+    },
+    distZoomRatio() {
+      return 1100 / (1000 + (Number(this.currentDistance) || 100));
+    },
+    totalZoomRatio() {
+      return this.fovZoomRatio * this.distZoomRatio;
+    },
+    totalZoomLabel() {
+      return `${this.totalZoomRatio.toFixed(2)}x`;
     }
   },
   mounted() {
@@ -369,8 +467,71 @@ export default {
     },
     updateControlsDistanceLimits() {
       if (!this.vr.controls) return;
-      this.vr.controls.minDistance = this.isDistortionCorrected ? 100 : 83;
-      this.vr.controls.maxDistance = 1200;
+      this.tuningMinDist = this.isDistortionCorrected ? 100 : 83;
+      this.tuningMaxDist = 1200;
+      this.vr.controls.minDistance = this.tuningMinDist;
+      this.vr.controls.maxDistance = this.tuningMaxDist;
+    },
+    toggleZoomTuningMode() {
+      this.isZoomTuningMode = !this.isZoomTuningMode;
+      if (this.isZoomTuningMode && this.vr.camera && this.vr.controls) {
+        this.currentDistance = Math.round(this.vr.camera.position.distanceTo(this.vr.controls.target));
+      }
+      this.handleMouseMove();
+    },
+    onTuningFovInput(val) {
+      if (!this.vr.camera) return;
+      const clamped = Math.max(this.minFov, Math.min(this.maxFov, Number(val) || this.defaultFov));
+      this.vr.camera.fov = clamped;
+      this.vr.camera.updateProjectionMatrix();
+      this.currentFov = clamped;
+      this.needsUpdate = true;
+    },
+    setCameraDistance(newDist) {
+      if (!this.vr.camera || !this.vr.controls) return;
+      const minD = Math.max(10, Number(this.tuningMinDist) || 100);
+      const maxD = Math.max(minD + 10, Number(this.tuningMaxDist) || 1200);
+      const clamped = Math.max(minD, Math.min(maxD, Number(newDist) || 100));
+      const dir = new THREE.Vector3().subVectors(this.vr.camera.position, this.vr.controls.target);
+      if (dir.lengthSq() < 1e-6) {
+        dir.set(1, 0, 0);
+      }
+      dir.normalize().multiplyScalar(clamped);
+      this.vr.camera.position.copy(this.vr.controls.target).add(dir);
+      this.vr.controls.update();
+      this.currentDistance = Math.round(clamped);
+      this.needsUpdate = true;
+    },
+    applyTuningLimits() {
+      const minD = Math.max(10, Number(this.tuningMinDist) || 100);
+      const maxD = Math.max(minD + 10, Number(this.tuningMaxDist) || 1200);
+      this.tuningMinDist = minD;
+      this.tuningMaxDist = maxD;
+      const minF = Math.max(5, Math.min(165, Number(this.minFov) || 15));
+      const maxF = Math.max(minF + 5, Math.min(175, Number(this.maxFov) || 100));
+      this.minFov = minF;
+      this.maxFov = maxF;
+      if (this.vr.controls) {
+        this.vr.controls.minDistance = minD;
+        this.vr.controls.maxDistance = maxD;
+        this.vr.controls.update();
+      }
+      if (this.currentDistance < minD || this.currentDistance > maxD) {
+        this.setCameraDistance(this.currentDistance);
+      }
+      if (this.currentFov < minF || this.currentFov > maxF) {
+        this.onTuningFovInput(this.currentFov);
+      }
+      this.needsUpdate = true;
+    },
+    resetZoomTuning() {
+      this.minFov = 15;
+      this.maxFov = 100;
+      this.isFovZoomMode = false;
+      this.onRecenter();
+      this.updateControlsDistanceLimits();
+      this.currentDistance = 100;
+      this.needsUpdate = true;
     },
 
     initVRMesh() {
@@ -776,6 +937,7 @@ export default {
         const t = Math.min(1, Math.max(0, (dist - 100) / 600));
         this.vr.controls.zoomSpeed = 2.0 + 6.0 * Math.pow(1 - t, 1.5);
         this.vr.controls.enableZoom = true;
+        this.needsUpdate = true;
       }
     },
 
@@ -865,6 +1027,12 @@ export default {
       // シンプルな実装：動画が動いている時だけレンダリング
       if (isVideoPlaying || this.needsUpdate) {
         this.vr.controls.update();
+        if (this.vr.camera && this.vr.controls) {
+          const d = Math.round(this.vr.camera.position.distanceTo(this.vr.controls.target));
+          if (d !== this.currentDistance) {
+            this.currentDistance = d;
+          }
+        }
         this.vr.renderer.render(this.vr.scene, this.vr.camera);
         this.needsUpdate = false; // 操作が終わったらfalseに戻す
       }
@@ -1228,5 +1396,117 @@ export default {
   font-size: 24px; /* アイコンの基本サイズ */
 }
 
+.zoom-tuning-btn {
+  gap: 3px;
+  padding: 0 5px;
+}
 
+.zoom-ratio-badge {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.zoom-tuning-hud {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 120;
+  width: 264px;
+  background: rgba(15, 23, 30, 0.88);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  border-radius: 8px;
+  padding: 10px 12px;
+  color: #e2e8f0;
+  font-size: 12px;
+  backdrop-filter: blur(6px);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+
+.zoom-tuning-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.zoom-tuning-title {
+  font-weight: 700;
+  font-size: 12px;
+  color: #f8fafc;
+}
+
+.zoom-tuning-total {
+  margin-left: auto;
+  font-weight: 700;
+  font-size: 13px;
+  color: #38bdf8;
+  font-variant-numeric: tabular-nums;
+}
+
+.zoom-tuning-reset {
+  background: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 4px;
+  color: #cbd5e1;
+  font-size: 11px;
+  padding: 2px 6px;
+  cursor: pointer;
+}
+
+.zoom-tuning-reset:hover {
+  border-color: #00a8e1;
+  color: #ffffff;
+}
+
+.zoom-tuning-row {
+  margin-bottom: 8px;
+}
+
+.zoom-tuning-label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: #cbd5e1;
+  margin-bottom: 2px;
+}
+
+.zoom-tuning-val {
+  color: #7dd3fc;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.zoom-tuning-slider {
+  width: 100%;
+  accent-color: #00a8e1;
+  cursor: pointer;
+}
+
+.zoom-tuning-limits {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid #263244;
+}
+
+.zoom-limit-field {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 10px;
+  color: #94a3b8;
+}
+
+.zoom-limit-field input {
+  width: 100%;
+  background: #0b1117;
+  border: 1px solid #334155;
+  border-radius: 4px;
+  color: #f1f5f9;
+  font-size: 11px;
+  padding: 2px 4px;
+  font-variant-numeric: tabular-nums;
+}
 </style>
