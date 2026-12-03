@@ -68,6 +68,24 @@
         <div class="loader"></div>
       </div>
 
+      <!-- 顔追従ステータスバッジ -->
+      <button
+        v-if="viewMode === 'vr' && isFaceTracking"
+        type="button"
+        class="face-track-badge"
+        :class="{ 'is-locked': faceTrackDetected }"
+        title="クリックして顔追従・拡大縮小率チューニングを開く"
+        @mousedown.stop
+        @mouseup.stop
+        @pointerdown.stop
+        @pointerup.stop
+        @click.stop="isZoomTuningMode = !isZoomTuningMode"
+      >
+        <span class="face-track-dot"></span>
+        <span>顔追従 {{ doubleAngle ? (faceTrackPane === 'right' ? '(右)' : '(左)') : '' }}</span>
+        <span v-if="faceTrackAutoZoom" class="face-track-badge-ratio">{{ Math.round(faceTrackTargetRatio * 100) }}%</span>
+      </button>
+
       <!-- 拡大縮小率チューニングHUD -->
       <div
         v-if="viewMode === 'vr' && isZoomTuningMode"
@@ -130,6 +148,73 @@
             <span>maxFov</span>
             <input type="number" min="40" max="170" step="5" v-model.number="maxFov" @change="applyTuningLimits" />
           </label>
+        </div>
+
+        <!-- 顔追従 & 自動ズーム チューニング -->
+        <div class="face-tuning-section">
+          <div class="zoom-tuning-label">
+            <span>顔追従</span>
+            <div class="face-tuning-toggles">
+              <button
+                type="button"
+                class="face-mini-btn"
+                :class="{ 'is-active': isFaceTracking }"
+                @click.stop="toggleFaceTracking"
+              >
+                {{ isFaceTracking ? 'ON' : 'OFF' }}
+              </button>
+              <button
+                type="button"
+                class="face-mini-btn"
+                :class="{ 'is-active': faceTrackAutoZoom }"
+                @click.stop="faceTrackAutoZoom = !faceTrackAutoZoom"
+              >
+                自動ズーム {{ faceTrackAutoZoom ? 'ON' : 'OFF' }}
+              </button>
+            </div>
+          </div>
+
+          <div v-if="doubleAngle" class="zoom-tuning-label mt-1">
+            <span>追従エリア</span>
+            <div class="face-tuning-toggles">
+              <button
+                type="button"
+                class="face-mini-btn"
+                :class="{ 'is-active': faceTrackPane === 'left' }"
+                @click.stop="setFaceTrackPane('left')"
+              >
+                左画面
+              </button>
+              <button
+                type="button"
+                class="face-mini-btn"
+                :class="{ 'is-active': faceTrackPane === 'right' }"
+                @click.stop="setFaceTrackPane('right')"
+              >
+                右画面
+              </button>
+            </div>
+          </div>
+
+          <div class="zoom-tuning-row mt-1">
+            <div class="zoom-tuning-label">
+              <span>顔サイズ目標 (ズーム率)</span>
+              <span class="zoom-tuning-val">{{ Math.round(faceTrackTargetRatio * 100) }}%</span>
+            </div>
+            <input
+              type="range"
+              class="zoom-tuning-slider"
+              min="0.15"
+              max="0.75"
+              step="0.01"
+              v-model.number="faceTrackTargetRatio"
+            />
+            <div class="face-ratio-hints">
+              <span>広め (15%)</span>
+              <span>標準 (35%)</span>
+              <span>アップ (75%)</span>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -268,6 +353,17 @@
               <span class="mode-badge">MIN</span>
             </button>
             
+            <!-- 顔自動追従 ON/OFF ボタン -->
+            <button
+              v-if="viewMode === 'vr'"
+              class="ctrl-btn"
+              :class="{ 'is-active': isFaceTracking }"
+              @click.stop="toggleFaceTracking"
+              :title="isFaceTracking ? '顔自動追従 ON (クリックでOFF)' : '顔自動追従 OFF (クリックでON)'"
+            >
+              <span class="material-icons">face</span>
+            </button>
+
             <!-- 拡大縮小率チューニングモード切替 + 現在倍率表示 -->
             <button
               v-if="viewMode === 'vr'"
@@ -307,6 +403,7 @@
 <script>
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
+import { detectBestFace } from '@/utils/faceTracker';
 
 export default {
   props: {
@@ -348,6 +445,19 @@ export default {
       tuningMaxDist: 1200,
       activePane: 'left',
       isResizingSplit: false,
+      isFaceTracking: false,
+      faceTrackAutoZoom: true,
+      faceTrackTargetRatio: 0.35,
+      faceTrackPane: 'left',
+      faceTrackDetected: false,
+      faceTrackBusy: false,
+      faceTrackLastDetectAt: 0,
+      faceTrackPauseUntil: 0,
+      faceTrackLastCenter: null,
+      faceTrackTargetAngles: null,
+      faceTrackTargetFov: null,
+      faceTrackCanvas: null,
+      faceTrackCtx: null,
       vr: { 
         renderer: null, 
         scene: null, 
@@ -386,6 +496,7 @@ export default {
     doubleAngle(enabled) {
       if (!enabled) {
         this.activePane = 'left';
+        this.faceTrackPane = 'left';
         this.stopSplitResize();
       } else if (this.vr.cameraRight && this.vr.controlsRight) {
         const targetFov = this.isDistortionCorrected ? this.correctedFov : this.defaultFov;
@@ -668,10 +779,150 @@ export default {
       this.minFov = 15;
       this.maxFov = 100;
       this.isFovZoomMode = false;
+      this.faceTrackTargetRatio = 0.35;
+      this.faceTrackTargetAngles = null;
+      this.faceTrackTargetFov = null;
       this.onRecenter();
       this.updateControlsDistanceLimits();
       this.currentDistance = 100;
       this.needsUpdate = true;
+    },
+    toggleFaceTracking() {
+      this.isFaceTracking = !this.isFaceTracking;
+      this.faceTrackDetected = false;
+      this.faceTrackLastCenter = null;
+      this.faceTrackTargetAngles = null;
+      this.faceTrackTargetFov = null;
+      this.faceTrackPauseUntil = 0;
+      if (this.isFaceTracking) {
+        this.needsUpdate = true;
+      }
+      this.handleMouseMove();
+    },
+    setFaceTrackPane(pane) {
+      this.faceTrackPane = pane === 'right' && this.doubleAngle ? 'right' : 'left';
+      this.faceTrackDetected = false;
+      this.faceTrackLastCenter = null;
+      this.faceTrackTargetAngles = null;
+      this.faceTrackTargetFov = null;
+      this.needsUpdate = true;
+    },
+    getFaceTrackCameraAndControls() {
+      if (this.doubleAngle && this.faceTrackPane === 'right' && this.vr.cameraRight && this.vr.controlsRight) {
+        return { cam: this.vr.cameraRight, ctrl: this.vr.controlsRight };
+      }
+      return { cam: this.vr.camera, ctrl: this.vr.controls };
+    },
+    scheduleFaceDetection(srcX, srcW, srcH) {
+      if (!this.isFaceTracking || this.faceTrackBusy) return;
+      const now = performance.now();
+      if (now < this.faceTrackPauseUntil || now - this.faceTrackLastDetectAt < 150) return;
+      const vrCanvas = this.$refs.vrCanvas;
+      if (!vrCanvas || srcW <= 0 || srcH <= 0) return;
+
+      const outW = 320;
+      const outH = Math.max(120, Math.min(320, Math.round((outW * srcH) / srcW)));
+      if (!this.faceTrackCanvas) {
+        this.faceTrackCanvas = document.createElement('canvas');
+        this.faceTrackCtx = this.faceTrackCanvas.getContext('2d', { willReadFrequently: true });
+      }
+      if (this.faceTrackCanvas.width !== outW || this.faceTrackCanvas.height !== outH) {
+        this.faceTrackCanvas.width = outW;
+        this.faceTrackCanvas.height = outH;
+      }
+      if (!this.faceTrackCtx) return;
+
+      try {
+        this.faceTrackCtx.drawImage(vrCanvas, srcX, 0, srcW, srcH, 0, 0, outW, outH);
+      } catch (e) {
+        return;
+      }
+
+      const { cam, ctrl } = this.getFaceTrackCameraAndControls();
+      if (!cam || !ctrl) return;
+      const snapshotOffset = new THREE.Vector3().subVectors(cam.position, ctrl.target);
+      const snapshotSpherical = new THREE.Spherical().setFromVector3(snapshotOffset);
+      const snapshotFov = cam.fov;
+      const snapshotAspect = cam.aspect || (srcW / srcH);
+
+      this.faceTrackBusy = true;
+      this.faceTrackLastDetectAt = now;
+
+      detectBestFace(this.faceTrackCanvas, this.faceTrackLastCenter)
+        .then(face => {
+          if (!this.isFaceTracking) return;
+          if (!face) {
+            this.faceTrackDetected = false;
+            return;
+          }
+          this.faceTrackDetected = true;
+          this.faceTrackLastCenter = { cx: face.cx, cy: face.cy };
+
+          const rawErrX = face.cx - 0.5;
+          const rawErrY = face.cy - 0.5;
+          const errX = Math.abs(rawErrX) < 0.03 ? 0 : rawErrX;
+          const errY = Math.abs(rawErrY) < 0.03 ? 0 : rawErrY;
+
+          const vFovRad = (snapshotFov * Math.PI) / 180;
+          const hFovRad = 2 * Math.atan(Math.tan(vFovRad / 2) * snapshotAspect);
+
+          const targetTheta = snapshotSpherical.theta - errX * hFovRad;
+          const targetPhi = Math.max(0.15, Math.min(Math.PI - 0.15, snapshotSpherical.phi - errY * vFovRad));
+          this.faceTrackTargetAngles = { theta: targetTheta, phi: targetPhi };
+
+          if (this.faceTrackAutoZoom && face.height > 0.02) {
+            const targetRatio = Math.max(0.15, Math.min(0.75, Number(this.faceTrackTargetRatio) || 0.35));
+            if (Math.abs(face.height - targetRatio) >= 0.03) {
+              const desiredTan = Math.tan(vFovRad / 2) * (face.height / targetRatio);
+              const desiredFov = (2 * Math.atan(desiredTan) * 180) / Math.PI;
+              this.faceTrackTargetFov = Math.max(this.minFov, Math.min(this.maxFov, desiredFov));
+            }
+          }
+          this.needsUpdate = true;
+        })
+        .catch(() => {
+          this.faceTrackDetected = false;
+        })
+        .finally(() => {
+          this.faceTrackBusy = false;
+        });
+    },
+    applyFaceTrackingStep() {
+      if (!this.isFaceTracking) return;
+      if (performance.now() < this.faceTrackPauseUntil) return;
+      const { cam, ctrl } = this.getFaceTrackCameraAndControls();
+      if (!cam || !ctrl) return;
+
+      if (this.faceTrackTargetAngles) {
+        const offset = new THREE.Vector3().subVectors(cam.position, ctrl.target);
+        const spherical = new THREE.Spherical().setFromVector3(offset);
+
+        let dTheta = this.faceTrackTargetAngles.theta - spherical.theta;
+        while (dTheta > Math.PI) dTheta -= Math.PI * 2;
+        while (dTheta < -Math.PI) dTheta += Math.PI * 2;
+        const dPhi = this.faceTrackTargetAngles.phi - spherical.phi;
+
+        if (Math.abs(dTheta) > 0.001 || Math.abs(dPhi) > 0.001) {
+          spherical.theta += dTheta * 0.12;
+          spherical.phi = Math.max(0.15, Math.min(Math.PI - 0.15, spherical.phi + dPhi * 0.12));
+          offset.setFromSpherical(spherical);
+          cam.position.copy(ctrl.target).add(offset);
+          cam.lookAt(ctrl.target);
+          this.needsUpdate = true;
+        }
+      }
+
+      if (this.faceTrackAutoZoom && typeof this.faceTrackTargetFov === 'number') {
+        const diffFov = this.faceTrackTargetFov - cam.fov;
+        if (Math.abs(diffFov) > 0.1) {
+          cam.fov = Math.max(this.minFov, Math.min(this.maxFov, cam.fov + diffFov * 0.08));
+          cam.updateProjectionMatrix();
+          if (cam === this.getActiveCamera()) {
+            this.currentFov = cam.fov;
+          }
+          this.needsUpdate = true;
+        }
+      }
     },
 
     initVRMesh() {
@@ -838,6 +1089,11 @@ export default {
         const dy = event.clientY - this.dragStartY;
         if (dx * dx + dy * dy > 25) {
           this.mouseMoved = true; // 5px以上動いたらドラッグと判定
+          if (this.isFaceTracking && (!this.doubleAngle || this.activePane === this.faceTrackPane)) {
+            this.faceTrackPauseUntil = performance.now() + 1000;
+            this.faceTrackTargetAngles = null;
+            this.faceTrackTargetFov = null;
+          }
         }
       }
       this.handleMouseMove(); // UI表示用
@@ -1196,6 +1452,9 @@ export default {
 
       // シンプルな実装：動画が動いている時だけレンダリング
       if (isVideoPlaying || this.needsUpdate) {
+        if (this.isFaceTracking) {
+          this.applyFaceTrackingStep();
+        }
         if (this.vr.controls) this.vr.controls.update();
         if (this.doubleAngle && this.vr.controlsRight) this.vr.controlsRight.update();
 
@@ -1246,6 +1505,14 @@ export default {
             this.vr.renderer.render(this.vr.scene, this.vr.cameraRight);
 
             this.vr.renderer.setScissorTest(false);
+
+            if (this.isFaceTracking && isVideoPlaying) {
+              if (this.faceTrackPane === 'right') {
+                this.scheduleFaceDetection(rightX, rightW, h);
+              } else {
+                this.scheduleFaceDetection(0, leftW, h);
+              }
+            }
           } else {
             this.vr.renderer.setScissorTest(false);
             this.vr.renderer.setViewport(0, 0, w, h);
@@ -1255,6 +1522,10 @@ export default {
               this.vr.camera.updateProjectionMatrix();
             }
             this.vr.renderer.render(this.vr.scene, this.vr.camera);
+
+            if (this.isFaceTracking && isVideoPlaying) {
+              this.scheduleFaceDetection(0, w, h);
+            }
           }
         }
         this.needsUpdate = false; // 操作が終わったらfalseに戻す
@@ -1780,5 +2051,81 @@ export default {
 .vr-interaction-layer.is-resizing .vr-split-bar-handle {
   background: #00a8e1;
   height: 64px;
+}
+
+.face-track-badge {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 120;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(15, 23, 30, 0.82);
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  border-radius: 999px;
+  padding: 4px 10px;
+  color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  backdrop-filter: blur(4px);
+}
+
+.face-track-badge.is-locked {
+  border-color: rgba(34, 197, 94, 0.7);
+}
+
+.face-track-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f59e0b;
+}
+
+.face-track-badge.is-locked .face-track-dot {
+  background: #22c55e;
+  box-shadow: 0 0 6px rgba(34, 197, 94, 0.8);
+}
+
+.face-track-badge-ratio {
+  color: #7dd3fc;
+  font-variant-numeric: tabular-nums;
+}
+
+.face-tuning-section {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #263244;
+}
+
+.face-tuning-toggles {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.face-mini-btn {
+  background: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 4px;
+  color: #94a3b8;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 6px;
+  cursor: pointer;
+}
+
+.face-mini-btn.is-active {
+  background: #00a8e1;
+  border-color: #38bdf8;
+  color: #ffffff;
+}
+
+.face-ratio-hints {
+  display: flex;
+  justify-content: space-between;
+  font-size: 9.5px;
+  color: #64748b;
+  margin-top: 1px;
 }
 </style>
