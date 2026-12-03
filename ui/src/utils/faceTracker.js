@@ -55,7 +55,7 @@ export async function getPoseLandmarker () {
           delegate: 'GPU'
         },
         runningMode: 'IMAGE',
-        numPoses: 2,
+        numPoses: 3,
         minPoseDetectionConfidence: 0.35,
         minPosePresenceConfidence: 0.35
       })
@@ -66,7 +66,7 @@ export async function getPoseLandmarker () {
           delegate: 'CPU'
         },
         runningMode: 'IMAGE',
-        numPoses: 2,
+        numPoses: 3,
         minPoseDetectionConfidence: 0.35,
         minPosePresenceConfidence: 0.35
       })
@@ -180,15 +180,48 @@ export async function detectBustByPose (canvas, lastCenter = null, verticalOffse
     const bustWidth = Math.min(1, shoulderW * 0.85)
     bustHeight = Math.min(1, bustHeight)
 
-    let rank = shVis + Math.sqrt(bustWidth * bustHeight) * 1.1
+    // 第一優先: 顔ランドマーク（鼻・両目・口）が画面内に映っている人物
+    const faceIndices = [0, 2, 5, 9, 10]
+    let visibleFacePts = 0
+    let faceVisSum = 0
+    for (let f = 0; f < faceIndices.length; f++) {
+      const fp = lm[faceIndices[f]]
+      if (!fp) continue
+      const fVis = fp.visibility ?? 0
+      if (fVis >= 0.40 && fp.x >= 0 && fp.x <= 1 && fp.y >= 0 && fp.y <= 1) {
+        visibleFacePts++
+        faceVisSum += fVis
+      }
+    }
+    const facePriority = visibleFacePts >= 2
+      ? 2.5 + (faceVisSum / faceIndices.length) * 1.2
+      : (visibleFacePts === 1 ? 0.6 : 0)
+
+    // 第二優先: カメラに向かって体が正面を向いている人物（左肩が画像右側・右肩が画像左側、水平幅が広く奥行き差が小さい）
+    const isFacingCamera = lSh.x > rSh.x
+    const horizRatio = Math.abs(lSh.x - rSh.x) / shoulderW
+    const zDiff = Math.abs((lSh.z ?? 0) - (rSh.z ?? 0))
+    const zFront = Math.max(0, 1 - zDiff * 2.5)
+    const frontPriority = (isFacingCamera ? 1.4 : -1.2) + horizRatio * 0.8 + zFront * 0.5 + (hipVis >= 0.35 ? 0.6 : 0)
+
+    let rank = facePriority + frontPriority + shVis + Math.sqrt(bustWidth * bustHeight) * 0.9
     if (lastCenter) {
       const dist = Math.hypot(cx - lastCenter.cx, cy - lastCenter.cy)
-      rank -= dist * 1.8
+      rank -= dist * 1.6
     }
 
     if (rank > bestRank) {
       bestRank = rank
-      best = { cx, cy, width: bustWidth, height: bustHeight, score: shVis, source: 'pose' }
+      best = {
+        cx,
+        cy,
+        width: bustWidth,
+        height: bustHeight,
+        score: shVis,
+        hasFace: visibleFacePts >= 2,
+        isFacingCamera,
+        source: 'pose'
+      }
     }
   }
 
