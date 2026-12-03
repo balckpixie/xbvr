@@ -196,6 +196,28 @@
             </div>
           </div>
 
+          <div v-if="faceTrackTargetType === 'bust'" class="zoom-tuning-label mt-1">
+            <span>バスト検出方式</span>
+            <div class="face-tuning-toggles">
+              <button
+                type="button"
+                class="face-mini-btn"
+                :class="{ 'is-active': bustUsePose }"
+                @click.stop="toggleBustEngine('pose')"
+              >
+                案1:骨格 {{ bustUsePose ? 'ON' : 'OFF' }}
+              </button>
+              <button
+                type="button"
+                class="face-mini-btn"
+                :class="{ 'is-active': bustUseOnnx }"
+                @click.stop="toggleBustEngine('onnx')"
+              >
+                案2:ONNX {{ bustUseOnnx ? 'ON' : 'OFF' }}
+              </button>
+            </div>
+          </div>
+
           <div v-if="doubleAngle" class="zoom-tuning-label mt-1">
             <span>追従エリア</span>
             <div class="face-tuning-toggles">
@@ -530,6 +552,8 @@ export default {
       isResizingSplit: false,
       isFaceTracking: false,
       faceTrackTargetType: 'face', // 'face' | 'bust'
+      bustUsePose: true,
+      bustUseOnnx: true,
       faceTrackAutoZoom: true,
       faceTrackTargetRatio: 0.35,
       faceTrackSpeed: 1.8,
@@ -876,6 +900,8 @@ export default {
       this.faceTrackSpeed = 1.8;
       this.faceTrackZoomSpeed = 0.8;
       this.faceTrackZoomDeadzone = 0.12;
+      this.bustUsePose = true;
+      this.bustUseOnnx = true;
       this.faceTrackSmoothHeight = null;
       this.faceTrackZoomTriggerCount = 0;
       this.faceTrackTargetAngles = null;
@@ -930,6 +956,21 @@ export default {
       this.faceTrackLastStepAt = performance.now();
       this.needsUpdate = true;
     },
+    toggleBustEngine(engine) {
+      if (engine === 'pose') {
+        this.bustUsePose = !this.bustUsePose;
+      } else {
+        this.bustUseOnnx = !this.bustUseOnnx;
+      }
+      this.faceTrackDetected = false;
+      this.faceTrackPoseMissCount = 0;
+      this.faceTrackLastCenter = null;
+      this.faceTrackSmoothHeight = null;
+      this.faceTrackZoomTriggerCount = 0;
+      this.faceTrackTargetAngles = null;
+      this.faceTrackTargetFov = null;
+      this.needsUpdate = true;
+    },
     getFaceTrackCameraAndControls() {
       if (this.doubleAngle && this.faceTrackPane === 'right' && this.vr.cameraRight && this.vr.controlsRight) {
         return { cam: this.vr.cameraRight, ctrl: this.vr.controlsRight };
@@ -977,21 +1018,27 @@ export default {
         if (requestedType === 'face') {
           return await detectBestFace(this.faceTrackCanvas, this.faceTrackLastCenter);
         }
-        // バスト追従ハイブリッド：まず軽量のGPU骨格推定(PoseLandmarker)を実行
-        const poseResult = await detectBustByPose(this.faceTrackCanvas, this.faceTrackLastCenter);
-        if (poseResult) {
-          this.faceTrackPoseMissCount = 0;
-          this.faceTrackBustMode = 'pose';
-          return poseResult;
+        // 案1: GPU骨格推定 (PoseLandmarker)
+        if (this.bustUsePose) {
+          const poseResult = await detectBustByPose(this.faceTrackCanvas, this.faceTrackLastCenter);
+          if (poseResult) {
+            this.faceTrackPoseMissCount = 0;
+            this.faceTrackBustMode = 'pose';
+            return poseResult;
+          }
+          this.faceTrackPoseMissCount += 1;
         }
-        // 両肩が画面外になる超ドアップ等、骨格推定が2回連続で外れた時のみONNXで間引き補正(500ms間隔)
-        this.faceTrackPoseMissCount += 1;
-        if (this.faceTrackPoseMissCount >= 2 && now - this.faceTrackLastOnnxAt >= 500) {
-          this.faceTrackLastOnnxAt = now;
-          const onnxResult = await detectBestBust(this.faceTrackCanvas, this.faceTrackLastCenter);
-          if (onnxResult) {
-            this.faceTrackBustMode = 'onnx';
-            return onnxResult;
+        // 案2: ONNX (案1併用時は2回連続未検出時のみ500ms間隔、案2単独時は350ms間隔)
+        if (this.bustUseOnnx) {
+          const onnxInterval = this.bustUsePose ? 500 : 350;
+          const canRunOnnx = !this.bustUsePose || this.faceTrackPoseMissCount >= 2;
+          if (canRunOnnx && now - this.faceTrackLastOnnxAt >= onnxInterval) {
+            this.faceTrackLastOnnxAt = now;
+            const onnxResult = await detectBestBust(this.faceTrackCanvas, this.faceTrackLastCenter);
+            if (onnxResult) {
+              this.faceTrackBustMode = 'onnx';
+              return onnxResult;
+            }
           }
         }
         return null;
