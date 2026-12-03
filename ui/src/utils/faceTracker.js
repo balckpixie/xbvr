@@ -365,86 +365,150 @@ export async function detectVzoneByPose (canvas, lastCenter = null) {
 
     const lHip = lm[23]
     const rHip = lm[24]
-    if (!lHip || !rHip) continue
-
-    const hipVis = Math.min(lHip.visibility ?? 0, rHip.visibility ?? 0)
-    if (hipVis < 0.35) continue
-
-    const inBounds = (p) => p.x >= -0.15 && p.x <= 1.15 && p.y >= -0.15 && p.y <= 1.15
-    if (!inBounds(lHip) || !inBounds(rHip)) continue
-
-    const hx = (lHip.x + rHip.x) * 0.5
-    const hy = (lHip.y + rHip.y) * 0.5
-    const hipW = Math.hypot(lHip.x - rHip.x, lHip.y - rHip.y)
-    if (hipW < 0.025) continue
-
-    // 下方向（太もも・股方向）の単位ベクトルを算出（膝が見えていれば膝方向、なければ肩方向または画面下向き）
-    const lKnee = lm[25]
-    const rKnee = lm[26]
-    const kneeVis = lKnee && rKnee ? Math.min(lKnee.visibility ?? 0, rKnee.visibility ?? 0) : 0
     const lSh = lm[11]
     const rSh = lm[12]
+    const hipVis = lHip && rHip ? Math.min(lHip.visibility ?? 0, rHip.visibility ?? 0) : 0
     const shVis = lSh && rSh ? Math.min(lSh.visibility ?? 0, rSh.visibility ?? 0) : 0
+    const inBounds = (p) => p.x >= -0.15 && p.x <= 1.15 && p.y >= -0.15 && p.y <= 1.15
 
-    let cx = hx
-    let cy = hy + hipW * 0.24
-    let thighLen = hipW * 1.1
+    // A. 腰が検出できている場合は腰・膝ランドマークから算出
+    if (hipVis >= 0.35 && inBounds(lHip) && inBounds(rHip)) {
+      const hx = (lHip.x + rHip.x) * 0.5
+      const hy = (lHip.y + rHip.y) * 0.5
+      const hipW = Math.hypot(lHip.x - rHip.x, lHip.y - rHip.y)
+      if (hipW < 0.025) continue
 
-    if (kneeVis >= 0.30) {
-      const kx = (lKnee.x + rKnee.x) * 0.5
-      const ky = (lKnee.y + rKnee.y) * 0.5
-      const len = Math.hypot(kx - hx, ky - hy)
-      if (len > 0.02) {
-        const legDirX = (kx - hx) / len
-        const legDirY = (ky - hy) / len
-        thighLen = len
-        if (legDirY < 0) {
-          // 両足が付け根から上方向に向いているときは、お尻・Vゾーン側（下方向）へ補正する
-          const upFactor = -legDirY
-          cx = hx + legDirX * hipW * 0.06
-          cy = hy + hipW * (0.24 + 0.22 * upFactor)
-        } else {
-          cx = hx + legDirX * hipW * 0.24
-          cy = hy + legDirY * hipW * 0.24
+      const lKnee = lm[25]
+      const rKnee = lm[26]
+      const kneeVis = lKnee && rKnee ? Math.min(lKnee.visibility ?? 0, rKnee.visibility ?? 0) : 0
+
+      let cx = hx
+      let cy = hy + hipW * 0.24
+      let thighLen = hipW * 1.1
+
+      if (kneeVis >= 0.30) {
+        const kx = (lKnee.x + rKnee.x) * 0.5
+        const ky = (lKnee.y + rKnee.y) * 0.5
+        const len = Math.hypot(kx - hx, ky - hy)
+        if (len > 0.02) {
+          const legDirX = (kx - hx) / len
+          const legDirY = (ky - hy) / len
+          thighLen = len
+          if (legDirY < 0) {
+            // 両足が付け根から上方向に向いているときは、お尻・Vゾーン側（下方向）へ補正する
+            const upFactor = -legDirY
+            cx = hx + legDirX * hipW * 0.06
+            cy = hy + hipW * (0.24 + 0.22 * upFactor)
+          } else {
+            cx = hx + legDirX * hipW * 0.24
+            cy = hy + legDirY * hipW * 0.24
+          }
+        }
+      } else if (shVis >= 0.30) {
+        const sx = (lSh.x + rSh.x) * 0.5
+        const sy = (lSh.y + rSh.y) * 0.5
+        const len = Math.hypot(hx - sx, hy - sy)
+        if (len > 0.02) {
+          const downX = (hx - sx) / len
+          const downY = (hy - sy) / len
+          cx = hx + downX * hipW * 0.24
+          cy = hy + downY * hipW * 0.24
         }
       }
-    } else if (shVis >= 0.30) {
-      const sx = (lSh.x + rSh.x) * 0.5
-      const sy = (lSh.y + rSh.y) * 0.5
-      const len = Math.hypot(hx - sx, hy - sy)
-      if (len > 0.02) {
-        const downX = (hx - sx) / len
-        const downY = (hy - sy) / len
-        cx = hx + downX * hipW * 0.24
-        cy = hy + downY * hipW * 0.24
+
+      cx = Math.max(0, Math.min(1, cx))
+      cy = Math.max(0, Math.min(1, cy))
+      const vWidth = Math.max(0.06, Math.min(0.85, hipW * 1.55))
+      const vHeight = Math.max(0.06, Math.min(0.85, Math.max(hipW * 1.15, thighLen * 0.45)))
+
+      let rank = hipVis + Math.sqrt(vWidth * vHeight) * 0.8
+      if (shVis >= 0.30) {
+        const shoulderW = Math.hypot(lSh.x - rSh.x, lSh.y - rSh.y)
+        if (shoulderW >= 0.025) {
+          const evalRes = evaluatePosePriority(lm, cx, cy, vWidth, vHeight, shVis, hipVis, shoulderW, lastCenter)
+          rank = evalRes.rank
+        }
+      } else if (lastCenter) {
+        const dist = Math.hypot(cx - lastCenter.cx, cy - lastCenter.cy)
+        rank -= dist * 1.6
+      }
+
+      if (rank > bestRank) {
+        bestRank = rank
+        best = {
+          cx,
+          cy,
+          width: vWidth,
+          height: vHeight,
+          score: hipVis,
+          landmarks: lm,
+          source: 'pose'
+        }
+      }
+      continue
+    }
+
+    // B. 股(腰)が検出できなくても、顔と肩が検出されている場合は顔→肩の延長から股位置を推測する
+    if (shVis < 0.30 || !inBounds(lSh) || !inBounds(rSh)) continue
+    const sx = (lSh.x + rSh.x) * 0.5
+    const sy = (lSh.y + rSh.y) * 0.5
+    const shoulderW = Math.hypot(lSh.x - rSh.x, lSh.y - rSh.y)
+    if (shoulderW < 0.025) continue
+
+    const faceIndices = [0, 2, 5, 9, 10]
+    let fxSum = 0
+    let fySum = 0
+    let fVisSum = 0
+    let fCount = 0
+    for (let f = 0; f < faceIndices.length; f++) {
+      const fp = lm[faceIndices[f]]
+      if (!fp) continue
+      const fVis = fp.visibility ?? 0
+      if (fVis >= 0.35 && inBounds(fp)) {
+        fxSum += fp.x
+        fySum += fp.y
+        fVisSum += fVis
+        fCount++
+      }
+    }
+    if (fCount === 0) continue
+
+    const fx = fxSum / fCount
+    const fy = fySum / fCount
+    const avgFaceVis = fVisSum / fCount
+
+    let torsoX = sx - fx
+    let torsoY = sy - fy
+    const faceToShLen = Math.hypot(torsoX, torsoY)
+    if (faceToShLen >= shoulderW * 0.12) {
+      torsoX /= faceToShLen
+      torsoY /= faceToShLen
+    } else {
+      // 顔と肩が近接している場合は肩ラインの法線のうち顔と反対側を使用
+      const dx = rSh.x - lSh.x
+      const dy = rSh.y - lSh.y
+      torsoX = -dy / shoulderW
+      torsoY = dx / shoulderW
+      if ((fx - sx) * torsoX + (fy - sy) * torsoY > 0) {
+        torsoX = -torsoX
+        torsoY = -torsoY
       }
     }
 
-    cx = Math.max(0, Math.min(1, cx))
-    cy = Math.max(0, Math.min(1, cy))
-    const vWidth = Math.max(0.06, Math.min(0.85, hipW * 1.55))
-    const vHeight = Math.max(0.06, Math.min(0.85, Math.max(hipW * 1.15, thighLen * 0.45)))
+    const cx = Math.max(0, Math.min(1, sx + torsoX * shoulderW * 1.65))
+    const cy = Math.max(0, Math.min(1, sy + torsoY * shoulderW * 1.65))
+    const vWidth = Math.max(0.06, Math.min(0.85, shoulderW * 1.15))
+    const vHeight = Math.max(0.06, Math.min(0.85, shoulderW * 0.90))
 
-    let rank = hipVis + Math.sqrt(vWidth * vHeight) * 0.8
-    if (shVis >= 0.30) {
-      const shoulderW = Math.hypot(lSh.x - rSh.x, lSh.y - rSh.y)
-      if (shoulderW >= 0.025) {
-        const evalRes = evaluatePosePriority(lm, cx, cy, vWidth, vHeight, shVis, hipVis, shoulderW, lastCenter)
-        rank = evalRes.rank
-      }
-    } else if (lastCenter) {
-      const dist = Math.hypot(cx - lastCenter.cx, cy - lastCenter.cy)
-      rank -= dist * 1.6
-    }
-
-    if (rank > bestRank) {
-      bestRank = rank
+    const evalRes = evaluatePosePriority(lm, cx, cy, vWidth, vHeight, shVis, 0, shoulderW, lastCenter)
+    if (evalRes.rank > bestRank) {
+      bestRank = evalRes.rank
       best = {
         cx,
         cy,
         width: vWidth,
         height: vHeight,
-        score: hipVis,
+        score: Math.min(shVis, avgFaceVis),
         landmarks: lm,
         source: 'pose'
       }
