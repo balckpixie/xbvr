@@ -414,6 +414,95 @@
         </div>
       </div>
 
+      <!-- 画面端 追従モードドック（シングル: 右端 / ダブルアングル: 左端=左画面・右端=右画面） -->
+      <template v-if="viewMode === 'vr'">
+        <div
+          v-for="dock in trackingDocks"
+          :key="dock.side"
+          class="track-edge-dock"
+          :class="[`is-${dock.side}`, { 'vr-controls-hide': !uiVisible }]"
+          @mousedown.stop
+          @mouseup.stop
+          @pointerdown.stop
+          @pointerup.stop
+        >
+          <span v-if="dock.label" class="track-dock-pane-tag" :class="{ 'is-tracking-on': paneTrack[dock.pane].enabled }">
+            {{ dock.label }}
+          </span>
+
+          <!-- 顔自動追従 -->
+          <button
+            type="button"
+            class="track-dock-btn"
+            :class="{ 'is-active': paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'face' }"
+            @click.stop="toggleTrackingMode('face', dock.pane)"
+            :title="`${dock.label ? dock.label + ': ' : ''}${paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'face' ? '顔自動追従 ON (クリックでOFF)' : '顔自動追従 OFF (クリックでON)'}`"
+          >
+            <span class="material-icons">face</span>
+          </button>
+
+          <!-- 口自動追従 -->
+          <button
+            type="button"
+            class="track-dock-btn"
+            :class="{ 'is-active': paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'mouth' }"
+            @click.stop="toggleTrackingMode('mouth', dock.pane)"
+            :title="`${dock.label ? dock.label + ': ' : ''}${paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'mouth' ? '口自動追従 ON (クリックでOFF)' : '口自動追従 OFF (クリックでON)'}`"
+          >
+            <svg class="bust-icon-svg" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+              <path d="M3.5 12.0 Q7.5 6.8 12.0 8.8 Q16.5 6.8 20.5 12.0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M3.5 12.0 Q12.0 18.8 20.5 12.0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M5.2 12.0 Q9.0 11.2 12.0 12.2 Q15.0 11.2 18.8 12.0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+            </svg>
+          </button>
+
+          <!-- バスト自動追従 -->
+          <button
+            type="button"
+            class="track-dock-btn"
+            :class="{ 'is-active': paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'bust' }"
+            @click.stop="toggleTrackingMode('bust', dock.pane)"
+            :title="`${dock.label ? dock.label + ': ' : ''}${paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'bust' ? 'バスト自動追従 ON (クリックでOFF)' : 'バスト自動追従 OFF (クリックでON)'}`"
+          >
+            <svg class="bust-icon-svg" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+              <path d="M5.8 3.8 A4.7 4.7 0 1 0 10.9 10.2" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="butt" />
+              <path d="M18.2 3.8 A4.7 4.7 0 1 1 13.1 10.2" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="butt" />
+              <circle cx="6.6" cy="8.8" r="1.45" fill="currentColor" opacity="0.82" />
+              <circle cx="17.4" cy="8.8" r="1.45" fill="currentColor" opacity="0.82" />
+              <path d="M4.6 12.8 Q8.0 17.2 4.0 21.5" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="butt" />
+              <path d="M19.4 12.8 Q16.0 17.2 20.0 21.5" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="butt" />
+            </svg>
+          </button>
+
+          <!-- Vゾーン(股)自動追従 -->
+          <button
+            type="button"
+            class="track-dock-btn"
+            :class="{ 'is-active': paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'vzone' }"
+            @click.stop="toggleTrackingMode('vzone', dock.pane)"
+            :title="`${dock.label ? dock.label + ': ' : ''}${paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'vzone' ? 'Vゾーン自動追従 ON (クリックでOFF)' : 'Vゾーン自動追従 OFF (クリックでON)'}`"
+          >
+            <svg class="bust-icon-svg" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+              <path d="M4.5 4.0 Q3.2 12.0 5.5 21.0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+              <path d="M19.5 4.0 Q20.8 12.0 18.5 21.0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+              <path d="M6.0 8.5 L12.0 16.5 L18.0 8.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M12.0 16.5 L12.0 21.0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+            </svg>
+          </button>
+
+          <!-- 全身自動追従 -->
+          <button
+            type="button"
+            class="track-dock-btn"
+            :class="{ 'is-active': paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'body' }"
+            @click.stop="toggleTrackingMode('body', dock.pane)"
+            :title="`${dock.label ? dock.label + ': ' : ''}${paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'body' ? '全身自動追従 ON (クリックでOFF)' : '全身自動追従 OFF (クリックでON)'}`"
+          >
+            <span class="material-icons">accessibility_new</span>
+          </button>
+        </div>
+      </template>
+
       <div
         class="vr-controls"
         :class="{ 'vr-controls-hide': !uiVisible }"
@@ -547,117 +636,6 @@
               title="最小ズーム (FOV 100°)"
             >
               <span class="mode-badge">MIN</span>
-            </button>
-            
-            <!-- ダブルアングル時: 追従ボタンの操作対象ペイン切替 (L / R) -->
-            <div v-if="viewMode === 'vr' && doubleAngle" class="pane-select-group" title="追従ボタンの操作対象画面を切替">
-              <button
-                type="button"
-                class="ctrl-btn mode-toggle-btn pane-select-btn"
-                :class="{ 'is-active': faceTrackPane === 'left', 'is-tracking-on': paneTrack.left.enabled }"
-                @click.stop="setFaceTrackPane('left')"
-                title="左画面の追従設定を操作"
-              >
-                <span class="mode-badge">L</span>
-              </button>
-              <button
-                type="button"
-                class="ctrl-btn mode-toggle-btn pane-select-btn"
-                :class="{ 'is-active': faceTrackPane === 'right', 'is-tracking-on': paneTrack.right.enabled }"
-                @click.stop="setFaceTrackPane('right')"
-                title="右画面の追従設定を操作"
-              >
-                <span class="mode-badge">R</span>
-              </button>
-            </div>
-
-            <!-- 顔自動追従 ON/OFF ボタン -->
-            <button
-              v-if="viewMode === 'vr'"
-              class="ctrl-btn"
-              :class="{ 'is-active': isFaceTracking && faceTrackTargetType === 'face' }"
-              @click.stop="toggleTrackingMode('face')"
-              :title="isFaceTracking && faceTrackTargetType === 'face' ? '顔自動追従 ON (クリックでOFF)' : '顔自動追従 OFF (クリックでON)'"
-            >
-              <span class="material-icons">face</span>
-            </button>
-
-            <!-- 口自動追従 ON/OFF ボタン -->
-            <button
-              v-if="viewMode === 'vr'"
-              class="ctrl-btn"
-              :class="{ 'is-active': isFaceTracking && faceTrackTargetType === 'mouth' }"
-              @click.stop="toggleTrackingMode('mouth')"
-              :title="isFaceTracking && faceTrackTargetType === 'mouth' ? '口自動追従 ON (クリックでOFF)' : '口自動追従 OFF (クリックでON)'"
-            >
-              <svg
-                class="bust-icon-svg"
-                viewBox="0 0 24 24"
-                width="24"
-                height="24"
-                aria-hidden="true"
-              >
-                <path d="M3.5 12.0 Q7.5 6.8 12.0 8.8 Q16.5 6.8 20.5 12.0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
-                <path d="M3.5 12.0 Q12.0 18.8 20.5 12.0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
-                <path d="M5.2 12.0 Q9.0 11.2 12.0 12.2 Q15.0 11.2 18.8 12.0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
-              </svg>
-            </button>
-
-            <!-- バスト自動追従 ON/OFF ボタン -->
-            <button
-              v-if="viewMode === 'vr'"
-              class="ctrl-btn"
-              :class="{ 'is-active': isFaceTracking && faceTrackTargetType === 'bust' }"
-              @click.stop="toggleTrackingMode('bust')"
-              :title="isFaceTracking && faceTrackTargetType === 'bust' ? 'バスト自動追従 ON (クリックでOFF)' : 'バスト自動追従 OFF (クリックでON)'"
-            >
-              <svg
-                class="bust-icon-svg"
-                viewBox="0 0 24 24"
-                width="24"
-                height="24"
-                aria-hidden="true"
-              >
-                <path d="M5.8 3.8 A4.7 4.7 0 1 0 10.9 10.2" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="butt" />
-                <path d="M18.2 3.8 A4.7 4.7 0 1 1 13.1 10.2" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="butt" />
-                <circle cx="6.6" cy="8.8" r="1.45" fill="currentColor" opacity="0.82" />
-                <circle cx="17.4" cy="8.8" r="1.45" fill="currentColor" opacity="0.82" />
-                <path d="M4.6 12.8 Q8.0 17.2 4.0 21.5" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="butt" />
-                <path d="M19.4 12.8 Q16.0 17.2 20.0 21.5" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="butt" />
-              </svg>
-            </button>
-
-            <!-- Vゾーン(股)自動追従 ON/OFF ボタン -->
-            <button
-              v-if="viewMode === 'vr'"
-              class="ctrl-btn"
-              :class="{ 'is-active': isFaceTracking && faceTrackTargetType === 'vzone' }"
-              @click.stop="toggleTrackingMode('vzone')"
-              :title="isFaceTracking && faceTrackTargetType === 'vzone' ? 'Vゾーン自動追従 ON (クリックでOFF)' : 'Vゾーン自動追従 OFF (クリックでON)'"
-            >
-              <svg
-                class="bust-icon-svg"
-                viewBox="0 0 24 24"
-                width="24"
-                height="24"
-                aria-hidden="true"
-              >
-                <path d="M4.5 4.0 Q3.2 12.0 5.5 21.0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
-                <path d="M19.5 4.0 Q20.8 12.0 18.5 21.0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
-                <path d="M6.0 8.5 L12.0 16.5 L18.0 8.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
-                <path d="M12.0 16.5 L12.0 21.0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
-              </svg>
-            </button>
-
-            <!-- 全身自動追従 ON/OFF ボタン -->
-            <button
-              v-if="viewMode === 'vr'"
-              class="ctrl-btn"
-              :class="{ 'is-active': isFaceTracking && faceTrackTargetType === 'body' }"
-              @click.stop="toggleTrackingMode('body')"
-              :title="isFaceTracking && faceTrackTargetType === 'body' ? '全身自動追従 ON (クリックでOFF)' : '全身自動追従 OFF (クリックでON)'"
-            >
-              <span class="material-icons">accessibility_new</span>
             </button>
 
             <!-- 拡大縮小率チューニングモード切替 + 現在倍率表示 -->
@@ -957,6 +935,15 @@ export default {
       if (this.paneTrack.left.enabled) list.push('left');
       if (this.doubleAngle && this.paneTrack.right.enabled) list.push('right');
       return list;
+    },
+    trackingDocks() {
+      if (this.doubleAngle) {
+        return [
+          { side: 'left', pane: 'left', label: 'L' },
+          { side: 'right', pane: 'right', label: 'R' }
+        ];
+      }
+      return [{ side: 'right', pane: 'left', label: '' }];
     },
     targetSizeLabel() {
       if (this.faceTrackTargetType === 'body') return '全身サイズ目標 (ズーム率)';
@@ -1300,9 +1287,14 @@ export default {
       if (type === 'mouth') return cfg.ratioMouth;
       return cfg.ratioFace;
     },
-    toggleTrackingMode(type) {
+    toggleTrackingMode(type, pane = null) {
       const next = (type === 'mouth' || type === 'bust' || type === 'vzone' || type === 'body') ? type : 'face';
-      const targetPane = this.selectedTrackPane;
+      const targetPane = (pane === 'left' || pane === 'right')
+        ? (this.doubleAngle ? pane : 'left')
+        : this.selectedTrackPane;
+      if (this.doubleAngle && (pane === 'left' || pane === 'right')) {
+        this.faceTrackPane = pane;
+      }
       const cfg = this.paneTrack[targetPane];
       if (cfg.enabled && cfg.targetType === next) {
         this.toggleFaceTracking(targetPane);
@@ -3426,10 +3418,10 @@ export default {
 .zoom-tuning-hud {
   position: absolute;
   top: 10px;
-  right: 10px;
+  right: 66px;
   z-index: 120;
   width: 328px;
-  max-width: calc(100% - 20px);
+  max-width: calc(100% - 76px);
   max-height: calc(100% - 86px);
   overflow-y: auto;
   scrollbar-width: thin;
@@ -3641,6 +3633,95 @@ export default {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+.track-edge-dock {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 115;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 14px;
+  background: rgba(13, 19, 27, 0.58);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42);
+  transition: opacity 0.35s ease;
+  pointer-events: auto;
+}
+
+.track-edge-dock.is-left {
+  left: 12px;
+}
+
+.track-edge-dock.is-right {
+  right: 12px;
+}
+
+.track-edge-dock.vr-controls-hide {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.track-dock-pane-tag {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  padding: 3px 7px;
+  border-radius: 999px;
+  color: rgba(226, 232, 240, 0.78);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  user-select: none;
+}
+
+.track-dock-pane-tag.is-tracking-on {
+  color: #38bdf8;
+  border-color: rgba(56, 189, 248, 0.65);
+  background: rgba(56, 189, 248, 0.14);
+}
+
+.track-dock-btn {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: rgba(241, 245, 249, 0.88);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.14s ease;
+}
+
+.track-dock-btn .material-icons {
+  font-size: 21px;
+}
+
+.track-dock-btn .bust-icon-svg {
+  width: 21px;
+  height: 21px;
+}
+
+.track-dock-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(148, 163, 184, 0.35);
+  color: #ffffff;
+}
+
+.track-dock-btn.is-active {
+  color: #00e5ff;
+  background: rgba(0, 229, 255, 0.16);
+  border-color: rgba(0, 229, 255, 0.75);
+  box-shadow: 0 0 10px rgba(0, 229, 255, 0.28);
+  transform: scale(1.04);
 }
 
 .face-track-badge {
