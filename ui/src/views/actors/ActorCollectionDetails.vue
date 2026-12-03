@@ -1046,7 +1046,12 @@ export default {
       const actorName = this.actor.name
       this.deletingActor = true
       if (mode === 'with_scenes' || mode === 'files_only') {
+        const wasPlaying = Boolean(this.currentPlayingFile)
         this.stopAndResetPlayer()
+        if (wasPlaying) {
+          await this.$nextTick()
+          await new Promise(resolve => setTimeout(resolve, 250))
+        }
       }
       try {
         const res = await ky.delete(`/api/actor/delete/${this.actor.id}?mode=${mode}`).json()
@@ -1090,6 +1095,8 @@ export default {
         if (player && player.$refs && player.$refs.vrVideo) {
           try {
             player.$refs.vrVideo.pause()
+            player.$refs.vrVideo.removeAttribute('src')
+            player.$refs.vrVideo.load()
           } catch (e) {
             // ignore
           }

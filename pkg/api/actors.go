@@ -491,8 +491,15 @@ func (i ActorResource) deleteActor(req *restful.Request, resp *restful.Response)
 			files, _ := scene.GetFiles()
 			fileDeleteFailed := false
 			for _, file := range files {
-				if _, err := removeFileByFileIdWithErr(file.ID); err != nil {
-					log.Errorf("deleteActor: failed to delete file %d for scene %d: %v", file.ID, scene.ID, err)
+				var delErr error
+				for attempt := 0; attempt < 3; attempt++ {
+					if _, delErr = removeFileByFileIdWithErr(file.ID); delErr == nil {
+						break
+					}
+					time.Sleep(200 * time.Millisecond)
+				}
+				if delErr != nil {
+					log.Errorf("deleteActor: failed to delete file %d for scene %d: %v", file.ID, scene.ID, delErr)
 					fileDeleteFailed = true
 					failedFiles++
 					continue
