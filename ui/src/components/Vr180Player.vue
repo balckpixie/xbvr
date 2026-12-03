@@ -147,13 +147,13 @@
               <span class="material-icons">zoom_in</span>
             </button>
 
-            <!-- 最大ズームボタン (最小FOV 15°) -->
+            <!-- 最大ズームボタン (最小FOV 10°) -->
             <button
               v-if="viewMode === 'vr'"
               class="ctrl-btn mode-toggle-btn"
               :class="{ 'is-active': currentFov <= minFov }"
               @click.stop="setFov(minFov)"
-              title="最大ズーム (FOV 15°)"
+              title="最大ズーム (FOV 10°)"
             >
               <span class="mode-badge">MAX</span>
             </button>
@@ -226,7 +226,7 @@ export default {
       isFovZoomMode: false,
       defaultFov: 75,   // 標準の視野角（少しゆがむが広い）
       correctedFov: 50, // 補正後の視野角（ゆがみが少なく自然）
-      minFov: 15,
+      minFov: 10,
       maxFov: 100,
       currentFov: 50,
       vr: { 
@@ -758,8 +758,8 @@ export default {
         // OrbitControls のズームを一時的に無効化
         this.vr.controls.enableZoom = false;
 
-        // 初期FOV付近では大きく、ズーム終盤(低FOV)では2°に近づく段階的ステップ（FOV 15°〜100°）
-        const zoomStep = Math.max(2, this.vr.camera.fov * 0.08);
+        // 初期FOV付近では大きく、ズーム終盤(低FOV)では1.5°に近づく段階的ステップ（FOV 10°〜100°）
+        const zoomStep = Math.max(1.5, this.vr.camera.fov * 0.08);
         if (event.deltaY < 0) {
           // ホイール上：FOVを小さく（ゆがみ補正/ズーム）
           this.vr.camera.fov = Math.max(this.minFov, this.vr.camera.fov - zoomStep);
