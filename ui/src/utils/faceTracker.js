@@ -283,7 +283,32 @@ function getFaceCloseupInfo (lm, shVis, hipVis, sx, sy, hy) {
   }
 }
 
-export async function detectBustByPose (canvas, lastCenter = null, verticalOffsetRatio = 0.30) {
+export function getForwardLeanCupMultiplier (cupSize) {
+  if (!cupSize) return 1
+  const raw = String(cupSize).trim().toUpperCase().replace(/カップ|CUP/g, '').trim()
+  if (!raw) return 1
+
+  let rank = null
+  if (raw === 'AA') {
+    rank = 0.5
+  } else if (raw === 'DD') {
+    rank = 5
+  } else if (raw === 'DDD' || raw === 'EE') {
+    rank = 6
+  } else {
+    const match = raw.match(/[A-Z]/)
+    if (match) {
+      rank = match[0].charCodeAt(0) - 64 // A=1, B=2, C=3, D=4, ...
+    }
+  }
+  if (!Number.isFinite(rank) || rank <= 0) return 1
+
+  // C〜Dカップ相当 (3.5) を基準 1.0x とし、小さいほど控えめ、大きいほど下方向補正を強める
+  const cupFactor = Math.max(-0.45, Math.min(0.90, (rank - 3.5) / 6.5))
+  return 1 + cupFactor * 0.85
+}
+
+export async function detectBustByPose (canvas, lastCenter = null, verticalOffsetRatio = 0.30, cupSize = '') {
   if (!canvas || canvas.width === 0 || canvas.height === 0) return null
   const landmarker = await getPoseLandmarker()
   const result = landmarker.detect(canvas)
@@ -391,11 +416,13 @@ export async function detectBustByPose (canvas, lastCenter = null, verticalOffse
       }
     }
 
+    const cupMultiplier = getForwardLeanCupMultiplier(cupSize)
     const vOffset = resolveOffset(isInverted, {
       isInverted,
       isHorizontalLying,
       torsoToShoulderRatio,
-      forwardLean
+      forwardLean,
+      cupMultiplier
     })
 
     let cx, cy, bustHeight
@@ -403,7 +430,7 @@ export async function detectBustByPose (canvas, lastCenter = null, verticalOffse
       cx = sx + (hx - sx) * vOffset
       cy = sy + (hy - sy) * vOffset
       if (forwardLean > 0.01) {
-        cy += shoulderW * (0.22 * forwardLean)
+        cy += shoulderW * (0.22 * cupMultiplier * forwardLean)
       }
       const torsoH = Math.hypot(hx - sx, hy - sy)
       bustHeight = Math.max(shoulderW * 0.55, torsoH * 0.38)
@@ -421,7 +448,7 @@ export async function detectBustByPose (canvas, lastCenter = null, verticalOffse
       cx = sx + downX * shoulderW * (0.42 * scale)
       cy = sy + downY * shoulderW * (0.42 * scale)
       if (forwardLean > 0.01) {
-        cy += shoulderW * (0.18 * forwardLean)
+        cy += shoulderW * (0.18 * cupMultiplier * forwardLean)
       }
       bustHeight = shoulderW * 0.55
     }

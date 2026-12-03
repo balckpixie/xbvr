@@ -134,6 +134,7 @@
                     v-if="activeMedia === 2" 
                     ref="vrPlayer" 
                     :file="currentFile" 
+                    :actor-cup-size="primaryActorCupSize"
                   />
                 </div>
               </b-tab-item>
@@ -638,6 +639,12 @@ export default {
       return `aspect-${value}`;
     },
     // Custom END
+    primaryActorCupSize() {
+      const scene = this.$store.state.overlay.details.scene;
+      if (!scene || !Array.isArray(scene.cast)) return '';
+      const withCup = scene.cast.find(c => c && c.cup_size);
+      return withCup ? String(withCup.cup_size) : '';
+    },
     item () {
       const item = this.$store.state.overlay.details.scene
       if (this.$store.state.optionsWeb.web.tagSort === 'alphabetically') {

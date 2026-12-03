@@ -118,6 +118,7 @@
                         :file="currentPlayingFile"
                         :double-angle="isDoubleAngle"
                         :double-angle-left-ratio.sync="doubleAngleLeftRatio"
+                        :actor-cup-size="currentActorCupSize"
                         @ended="onPlayerEnded"
                       />
                       <div v-else class="player-empty-state">
@@ -807,6 +808,16 @@ export default {
   computed: {
     actor () {
       return this.$store.state.overlay.actorcollection.actor
+    },
+    currentActorCupSize () {
+      if (this.actor && this.actor.cup_size) {
+        return String(this.actor.cup_size)
+      }
+      if (this.currentPlayingScene && Array.isArray(this.currentPlayingScene.cast)) {
+        const match = this.currentPlayingScene.cast.find(c => c && c.cup_size)
+        if (match) return String(match.cup_size)
+      }
+      return ''
     },
     pageActors () {
       const customActors = this.$store.state.overlay.actorcollection.actors

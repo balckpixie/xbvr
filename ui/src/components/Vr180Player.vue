@@ -699,7 +699,7 @@
 <script>
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
-import { detectBestFace, detectBestMouth, detectBustByPose, detectBodyByPose, detectVzoneByPose } from '@/utils/faceTracker';
+import { detectBestFace, detectBestMouth, detectBustByPose, detectBodyByPose, detectVzoneByPose, getForwardLeanCupMultiplier } from '@/utils/faceTracker';
 import { detectBestBust } from '@/utils/bustTracker';
 import { VisualRoiTracker } from '@/utils/roiTracker';
 
@@ -780,7 +780,8 @@ export default {
     file: { type: Object, default: null },      // 新設: Details.vue 等から渡されるオブジェクト
     disableAutoplay: { type: Boolean, default: false },
     doubleAngle: { type: Boolean, default: false },
-    doubleAngleLeftRatio: { type: Number, default: 30 }
+    doubleAngleLeftRatio: { type: Number, default: 30 },
+    actorCupSize: { type: String, default: '' }
   },
   data() {
     return {
@@ -973,6 +974,13 @@ export default {
     },
     faceTrackBadgeLabel() {
       return this.getBadgeLabelForPane(this.selectedTrackPane);
+    },
+    resolvedActorCupSize() {
+      if (this.actorCupSize) return this.actorCupSize;
+      if (this.file && (this.file.actor_cup_size || this.file.cup_size)) {
+        return String(this.file.actor_cup_size || this.file.cup_size);
+      }
+      return '';
     }
   },
   mounted() {
@@ -1601,8 +1609,12 @@ export default {
       if (!isHorizontalLying && forwardLean > 0) {
         belowBlend *= (1 - forwardLean * 0.85);
       }
+      const cupMultiplier = (poseMeta && typeof poseMeta.cupMultiplier === 'number')
+        ? poseMeta.cupMultiplier
+        : getForwardLeanCupMultiplier(this.resolvedActorCupSize);
+      const leanBoost = forwardLean * 0.08 * cupMultiplier;
       if (belowBlend <= 0) {
-        return Math.min(0.55, frontOffset + forwardLean * 0.08);
+        return Math.min(0.55, frontOffset + leanBoost);
       }
 
       // 寝姿勢ロジック: 横向き寝は基準値維持、仰向け/うつ伏せで奥行き圧縮されているほど上め(基準の76%〜100%)に補正
@@ -1617,7 +1629,7 @@ export default {
       }
 
       const blended = frontOffset * (1 - belowBlend) + lyingOffset * belowBlend;
-      return Math.max(0.15, Math.min(0.55, blended + forwardLean * 0.08 * (1 - belowBlend)));
+      return Math.max(0.15, Math.min(0.55, blended + leanBoost * (1 - belowBlend)));
     },
     /**
      * 基準角度からカメラが大きく動いたか判定する（rad）
@@ -1957,7 +1969,8 @@ export default {
             poseResult = await detectBustByPose(
               this.faceTrackCanvas,
               rt.lastCenter,
-              (isInverted, poseMeta) => this.getEffectiveBustOffset(pane, isInverted, poseMeta)
+              (isInverted, poseMeta) => this.getEffectiveBustOffset(pane, isInverted, poseMeta),
+              this.resolvedActorCupSize
             );
           }
 
