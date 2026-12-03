@@ -117,7 +117,7 @@ export async function detectBestFace (canvas, lastCenter = null) {
   return best
 }
 
-function evaluatePosePriority (lm, cx, cy, areaWidth, areaHeight, shVis, hipVis, shoulderW, lastCenter) {
+function evaluatePosePriority (lm, cx, cy, areaWidth, areaHeight, shVis, hipVis, shoulderW, lastCenter, hipW = 0) {
   // 第一優先: 顔ランドマーク（鼻・両目・口）が画面内に映っている人物
   const faceIndices = [0, 2, 5, 9, 10]
   let visibleFacePts = 0
@@ -132,19 +132,33 @@ function evaluatePosePriority (lm, cx, cy, areaWidth, areaHeight, shVis, hipVis,
     }
   }
   const facePriority = visibleFacePts >= 2
-    ? 2.5 + (faceVisSum / faceIndices.length) * 1.2
+    ? 2.8 + (faceVisSum / faceIndices.length) * 1.2
     : (visibleFacePts === 1 ? 0.6 : 0)
 
-  // 第二優先: カメラに向かって体が正面を向いている人物（左肩が画像右側・右肩が画像左側、水平幅が広く奥行き差が小さい）
+  // 第二優先: カメラに向かって体が正面を向いている人物（肩があれば肩基準、肩が画面外なら腰基準で判定）
   const lSh = lm[11]
   const rSh = lm[12]
-  const isFacingCamera = lSh.x > rSh.x
-  const horizRatio = Math.abs(lSh.x - rSh.x) / shoulderW
-  const zDiff = Math.abs((lSh.z ?? 0) - (rSh.z ?? 0))
-  const zFront = Math.max(0, 1 - zDiff * 2.5)
-  const frontPriority = (isFacingCamera ? 1.4 : -1.2) + horizRatio * 0.8 + zFront * 0.5 + (hipVis >= 0.35 ? 0.6 : 0)
+  const lHip = lm[23]
+  const rHip = lm[24]
+  let isFacingCamera = false
+  let frontPriority = 0
 
-  let rank = facePriority + frontPriority + shVis + Math.sqrt(areaWidth * areaHeight) * 0.9
+  if (shVis >= 0.30 && lSh && rSh && shoulderW >= 0.025) {
+    isFacingCamera = lSh.x > rSh.x
+    const horizRatio = Math.abs(lSh.x - rSh.x) / shoulderW
+    const zDiff = Math.abs((lSh.z ?? 0) - (rSh.z ?? 0))
+    const zFront = Math.max(0, 1 - zDiff * 2.5)
+    frontPriority = (isFacingCamera ? 1.4 : -1.2) + horizRatio * 0.8 + zFront * 0.5 + (hipVis >= 0.35 ? 0.6 : 0)
+  } else if (hipVis >= 0.30 && lHip && rHip && hipW >= 0.025) {
+    isFacingCamera = lHip.x > rHip.x
+    const horizRatio = Math.abs(lHip.x - rHip.x) / hipW
+    const zDiff = Math.abs((lHip.z ?? 0) - (rHip.z ?? 0))
+    const zFront = Math.max(0, 1 - zDiff * 2.5)
+    frontPriority = (isFacingCamera ? 1.2 : -1.0) + horizRatio * 0.7 + zFront * 0.4
+  }
+
+  const baseVis = Math.max(shVis, hipVis)
+  let rank = facePriority + frontPriority + baseVis + Math.sqrt(areaWidth * areaHeight) * 0.85
   if (lastCenter) {
     const dist = Math.hypot(cx - lastCenter.cx, cy - lastCenter.cy)
     rank -= dist * 1.6
@@ -421,26 +435,19 @@ export async function detectVzoneByPose (canvas, lastCenter = null) {
       const vWidth = Math.max(0.06, Math.min(0.85, hipW * 1.55))
       const vHeight = Math.max(0.06, Math.min(0.85, Math.max(hipW * 1.15, thighLen * 0.45)))
 
-      let rank = hipVis + Math.sqrt(vWidth * vHeight) * 0.8
-      if (shVis >= 0.30) {
-        const shoulderW = Math.hypot(lSh.x - rSh.x, lSh.y - rSh.y)
-        if (shoulderW >= 0.025) {
-          const evalRes = evaluatePosePriority(lm, cx, cy, vWidth, vHeight, shVis, hipVis, shoulderW, lastCenter)
-          rank = evalRes.rank
-        }
-      } else if (lastCenter) {
-        const dist = Math.hypot(cx - lastCenter.cx, cy - lastCenter.cy)
-        rank -= dist * 1.6
-      }
+      const shoulderW = (shVis >= 0.30 && lSh && rSh) ? Math.hypot(lSh.x - rSh.x, lSh.y - rSh.y) : 0
+      const evalRes = evaluatePosePriority(lm, cx, cy, vWidth, vHeight, shVis, hipVis, shoulderW, lastCenter, hipW)
 
-      if (rank > bestRank) {
-        bestRank = rank
+      if (evalRes.rank > bestRank) {
+        bestRank = evalRes.rank
         best = {
           cx,
           cy,
           width: vWidth,
           height: vHeight,
           score: hipVis,
+          hasFace: evalRes.hasFace,
+          isFacingCamera: evalRes.isFacingCamera,
           landmarks: lm,
           source: 'pose'
         }
