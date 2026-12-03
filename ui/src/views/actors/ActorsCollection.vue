@@ -162,32 +162,39 @@ export default {
           }
         })
       })
-      const minRating = f.min_rating || 0
-      const maxRating = f.max_rating !== undefined ? f.max_rating : 5
-      if (minRating > 0 || maxRating < 5) {
-        chips.push({
-          key: 'rating',
-          label: `女優評価 ${minRating}–${maxRating}`,
-          clear: () => {
-            this.$set(f, 'min_rating', 0)
-            this.$set(f, 'max_rating', 5)
-            this.reloadFilters()
-          }
-        })
-      }
-      const minSceneRating = f.min_scene_rating || 0
-      const maxSceneRating = f.max_scene_rating !== undefined ? f.max_scene_rating : 5
-      if (minSceneRating > 0 || maxSceneRating < 5) {
-        chips.push({
-          key: 'scene-rating',
-          label: `作品評価 ${minSceneRating}–${maxSceneRating}`,
-          clear: () => {
-            this.$set(f, 'min_scene_rating', 0)
-            this.$set(f, 'max_scene_rating', 5)
-            this.reloadFilters()
-          }
-        })
-      }
+      const enabled = (this.$store.state.actorList && this.$store.state.actorList.ratingEnabled) || {}
+      const ratingCriteria = [
+        { key: 'star_rating', label: '女優総合' },
+        { key: 'scene_rating', label: 'シーン総合' },
+        ...[
+          { key: 'rating_face', shortKey: 'face', label: '顔' },
+          { key: 'rating_bust', shortKey: 'bust', label: 'バスト' },
+          { key: 'rating_style', shortKey: 'style', label: 'スタイル' },
+          { key: 'rating_vibe', shortKey: 'vibe', label: '色気' },
+          { key: 'rating_erotic', shortKey: 'erotic', label: 'エロさ' },
+          { key: 'rating_preference', shortKey: 'preference', label: '推し度' }
+        ].filter(item => enabled[item.shortKey] !== false)
+      ]
+      const rf = f.rating_filters || {}
+      ratingCriteria.forEach(item => {
+        const vals = Array.isArray(rf[item.key]) ? rf[item.key] : [0, 1, 2, 3, 4, 5]
+        if (vals.length < 6) {
+          const text = vals.length === 0
+            ? '未選択'
+            : vals.map(v => (v === 0 ? '未' : `★${v}`)).join(', ')
+          chips.push({
+            key: `rating-${item.key}`,
+            label: `${item.label}: ${text}`,
+            clear: () => {
+              if (!f.rating_filters) {
+                this.$set(f, 'rating_filters', {})
+              }
+              this.$set(f.rating_filters, item.key, [0, 1, 2, 3, 4, 5])
+              this.reloadFilters()
+            }
+          })
+        }
+      })
       cast.forEach(tag => {
         chips.push({
           key: `cast-${tag}`,
@@ -218,14 +225,16 @@ export default {
           }
         })
       })
-      const minCount = f.min_count || 0
+      const minCount = f.min_count !== undefined ? f.min_count : 1
       const maxCount = f.max_count !== undefined ? f.max_count : 150
-      if (minCount > 0 || maxCount < 150) {
+      if (minCount !== 1 || maxCount < 150) {
         chips.push({
           key: 'scenes',
-          label: `作品数 ${minCount}–${maxCount}`,
+          label: minCount === 0 && maxCount === 150
+            ? 'シーン有無: すべて'
+            : (minCount === 0 && maxCount === 0 ? 'シーン有無: なし' : `作品数 ${minCount}–${maxCount}`),
           clear: () => {
-            this.$set(f, 'min_count', 0)
+            this.$set(f, 'min_count', 1)
             this.$set(f, 'max_count', 150)
             this.reloadFilters()
           }
@@ -330,7 +339,7 @@ export default {
       this.$set(f, 'max_height', 220)
       this.$set(f, 'min_weight', 25)
       this.$set(f, 'max_weight', 150)
-      this.$set(f, 'min_count', 0)
+      this.$set(f, 'min_count', 1)
       this.$set(f, 'max_count', 150)
       this.$set(f, 'min_avail', 0)
       this.$set(f, 'max_avail', 150)
@@ -338,6 +347,16 @@ export default {
       this.$set(f, 'max_rating', 5)
       this.$set(f, 'min_scene_rating', 0)
       this.$set(f, 'max_scene_rating', 5)
+      this.$set(f, 'rating_filters', {
+        star_rating: [0, 1, 2, 3, 4, 5],
+        scene_rating: [0, 1, 2, 3, 4, 5],
+        rating_face: [0, 1, 2, 3, 4, 5],
+        rating_bust: [0, 1, 2, 3, 4, 5],
+        rating_style: [0, 1, 2, 3, 4, 5],
+        rating_vibe: [0, 1, 2, 3, 4, 5],
+        rating_erotic: [0, 1, 2, 3, 4, 5],
+        rating_preference: [0, 1, 2, 3, 4, 5]
+      })
       this.reloadFilters(true)
     }
   },

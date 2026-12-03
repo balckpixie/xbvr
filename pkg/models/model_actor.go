@@ -97,6 +97,7 @@ type RequestActorList struct {
 	MaxRating      optional.Float64  `json:"max_rating"`
 	MinSceneRating optional.Float64  `json:"min_scene_rating"`
 	MaxSceneRating optional.Float64  `json:"max_scene_rating"`
+	RatingFilters  map[string][]int  `json:"rating_filters"`
 	Sort           optional.String   `json:"sort"`
 }
 type ResponseActorList struct {
@@ -472,6 +473,60 @@ func QueryActors(r RequestActorList, enablePreload bool) ResponseActorList {
 	}
 	if r.MaxSceneRating.OrElse(5) < 5 {
 		tx = tx.Where("(select AVG(s.star_rating) from scene_cast sc join scenes s on s.id=sc.scene_id where sc.actor_id =actors.id and s.star_rating > 0 and is_hidden=0) <= ?", r.MaxSceneRating.OrElse(50))
+	}
+	if len(r.RatingFilters) > 0 {
+		ratingExprs := map[string]string{
+			"star_rating":       "IFNULL(actors.star_rating, 0)",
+			"scene_rating":      "IFNULL((select AVG(s.star_rating) from scene_cast sc join scenes s on s.id=sc.scene_id where sc.actor_id = actors.id and s.star_rating > 0 and s.is_hidden = 0 and s.deleted_at is null), 0)",
+			"rating_face":       "IFNULL(actors.rating_face, 0)",
+			"rating_bust":       "IFNULL(actors.rating_bust, 0)",
+			"rating_style":      "IFNULL(actors.rating_style, 0)",
+			"rating_vibe":       "IFNULL(actors.rating_vibe, 0)",
+			"rating_erotic":     "IFNULL(actors.rating_erotic, 0)",
+			"rating_preference": "IFNULL(actors.rating_preference, 0)",
+		}
+		for key, vals := range r.RatingFilters {
+			expr, ok := ratingExprs[key]
+			if !ok {
+				continue
+			}
+			selected := make(map[int]bool)
+			for _, v := range vals {
+				if v >= 0 && v <= 5 {
+					selected[v] = true
+				}
+			}
+			if len(selected) == 6 {
+				continue
+			}
+			if len(selected) == 0 {
+				tx = tx.Where("1 = 0")
+				continue
+			}
+			var clauses []string
+			for v := 0; v <= 5; v++ {
+				if !selected[v] {
+					continue
+				}
+				switch v {
+				case 0:
+					clauses = append(clauses, "("+expr+" <= 0)")
+				case 1:
+					clauses = append(clauses, "("+expr+" > 0 AND "+expr+" < 1.5)")
+				case 2:
+					clauses = append(clauses, "("+expr+" >= 1.5 AND "+expr+" < 2.5)")
+				case 3:
+					clauses = append(clauses, "("+expr+" >= 2.5 AND "+expr+" < 3.5)")
+				case 4:
+					clauses = append(clauses, "("+expr+" >= 3.5 AND "+expr+" < 4.5)")
+				case 5:
+					clauses = append(clauses, "("+expr+" >= 4.5)")
+				}
+			}
+			if len(clauses) > 0 {
+				tx = tx.Where("(" + strings.Join(clauses, " OR ") + ")")
+			}
+		}
 	}
 	var sites []string
 	var mustHaveSites []string

@@ -20,6 +20,25 @@ function defaultValue (v, d) {
   return v
 }
 
+function cloneDefaultRatingFilters (override) {
+  const keys = [
+    'star_rating',
+    'scene_rating',
+    'rating_face',
+    'rating_bust',
+    'rating_style',
+    'rating_vibe',
+    'rating_erotic',
+    'rating_preference'
+  ]
+  const out = {}
+  keys.forEach(k => {
+    const src = override && Array.isArray(override[k]) ? override[k] : [0, 1, 2, 3, 4, 5]
+    out[k] = [...src]
+  })
+  return out
+}
+
 const defaultFilterState = {
   dlState: 'available',
   cardSize: '2',  // 1 is now XS and 2 is now S
@@ -37,7 +56,7 @@ const defaultFilterState = {
   max_height: 220,  
   min_weight: 25,
   max_weight: 150,  
-  min_count: 0,
+  min_count: 1,
   max_count: 150,  
   min_avail: 0,
   max_avail: 150,  
@@ -45,6 +64,7 @@ const defaultFilterState = {
   max_rating: 5,
   min_scene_rating: 0,
   max_scene_rating: 5,
+  rating_filters: cloneDefaultRatingFilters(),
   sort: 'furigana_asc'
 }
 
@@ -81,7 +101,7 @@ const state = {
     tags: [],
     cup_sizes: []
   },
-  filters: defaultFilterState
+  filters: Object.assign({}, defaultFilterState, { rating_filters: cloneDefaultRatingFilters() })
 }
 
 const getters = {
@@ -186,8 +206,13 @@ const mutations = {
     try {
       const obj = JSON.parse(payload)
       const merged = Object.assign({}, defaultFilterState, obj)
+      merged.rating_filters = cloneDefaultRatingFilters(obj && obj.rating_filters)
       for (const [k, v] of Object.entries(merged)) {
-        Vue.set(state.filters, k, Array.isArray(v) ? [...v] : v)
+        if (k === 'rating_filters') {
+          Vue.set(state.filters, k, v)
+        } else {
+          Vue.set(state.filters, k, Array.isArray(v) ? [...v] : v)
+        }
       }
     } catch (err) {
     }
@@ -197,8 +222,13 @@ const mutations = {
       state.show_actor_id = payload.actor_id
       const obj = JSON.parse(Buffer.from(payload.q, 'base64').toString('utf-8'))
       const merged = Object.assign({}, defaultFilterState, obj)
+      merged.rating_filters = cloneDefaultRatingFilters(obj && obj.rating_filters)
       for (const [k, v] of Object.entries(merged)) {
-        Vue.set(state.filters, k, Array.isArray(v) ? [...v] : v)
+        if (k === 'rating_filters') {
+          Vue.set(state.filters, k, v)
+        } else {
+          Vue.set(state.filters, k, Array.isArray(v) ? [...v] : v)
+        }
       }
     } catch (err) {
     }

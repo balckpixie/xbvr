@@ -200,60 +200,46 @@
       </div>
     </div>
 
-    <!-- 女優評価 (Amazon風スター) -->
+    <!-- 評価フィルタ (女優総合 / シーン総合 / Actor評価項目) -->
     <div class="amz-section">
       <button type="button" class="amz-section-head" @click="toggleSection('rating')">
         <span class="amz-section-title">
-          女優評価
-          <span v-if="ratings[0] > 0 || ratings[1] < 5" class="amz-inline-val">{{ ratings[0] }}–{{ ratings[1] }}</span>
+          評価
+          <span v-if="activeRatingFilterCount > 0" class="amz-inline-val">{{ activeRatingFilterCount }}</span>
         </span>
         <span class="amz-chevron">{{ sections.rating ? '▾' : '▸' }}</span>
       </button>
       <div v-show="sections.rating" class="amz-section-body">
-        <button
-          v-for="star in [4, 3, 2, 1]"
-          :key="`actor-star-${star}`"
-          type="button"
-          class="amz-star-row"
-          :class="{ 'is-selected': ratings[0] === star && ratings[1] === 5 }"
-          @click="selectMinRating('ratings', star)"
+        <div
+          v-for="item in ratingFilterCriteria"
+          :key="`rating-filter-${item.key}`"
+          class="amz-rating-group"
         >
-          <span class="amz-stars">
-            <span v-for="n in 5" :key="n" :class="n <= star ? 'is-filled' : 'is-empty'">★</span>
-          </span>
-          <span class="amz-star-text">以上</span>
-        </button>
-        <div class="amz-mini-slider">
-          <b-slider :min="0" :max="5" :step="0.5" :tooltip="true" size="is-small" v-model="ratings" lazy />
-        </div>
-      </div>
-    </div>
-
-    <!-- 平均作品評価 (Amazon風スター) -->
-    <div class="amz-section">
-      <button type="button" class="amz-section-head" @click="toggleSection('sceneRating')">
-        <span class="amz-section-title">
-          作品平均評価
-          <span v-if="sceneratings[0] > 0 || sceneratings[1] < 5" class="amz-inline-val">{{ sceneratings[0] }}–{{ sceneratings[1] }}</span>
-        </span>
-        <span class="amz-chevron">{{ sections.sceneRating ? '▾' : '▸' }}</span>
-      </button>
-      <div v-show="sections.sceneRating" class="amz-section-body">
-        <button
-          v-for="star in [4, 3, 2, 1]"
-          :key="`scene-star-${star}`"
-          type="button"
-          class="amz-star-row"
-          :class="{ 'is-selected': sceneratings[0] === star && sceneratings[1] === 5 }"
-          @click="selectMinRating('sceneratings', star)"
-        >
-          <span class="amz-stars">
-            <span v-for="n in 5" :key="n" :class="n <= star ? 'is-filled' : 'is-empty'">★</span>
-          </span>
-          <span class="amz-star-text">以上</span>
-        </button>
-        <div class="amz-mini-slider">
-          <b-slider :min="0" :max="5" :step="0.25" :tooltip="true" size="is-small" v-model="sceneratings" lazy />
+          <div class="amz-rating-head">
+            <span class="amz-rating-label">{{ item.label }}</span>
+            <button
+              type="button"
+              class="amz-rating-all-btn"
+              @click="toggleAllRatingValues(item.key)"
+            >
+              {{ isAllRatingSelected(item.key) ? '解除' : '全選択' }}
+            </button>
+          </div>
+          <div class="amz-rating-pills">
+            <button
+              v-for="val in [0, 1, 2, 3, 4, 5]"
+              :key="`${item.key}-${val}`"
+              type="button"
+              class="amz-rating-pill"
+              :class="{
+                'is-selected': isRatingValueSelected(item.key, val),
+                'is-unrated': val === 0
+              }"
+              @click="toggleRatingValue(item.key, val)"
+            >
+              {{ val === 0 ? '未' : `★${val}` }}
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -467,6 +453,7 @@ export default {
   components: { SavedSearch },
   mounted () {
     this.$store.dispatch('actorList/filters')
+    this.$store.dispatch('actorList/loadRatingWeights')
     this.fetchFilters()
   },
   data () {
@@ -497,13 +484,40 @@ export default {
     toggleSection (key) {
       this.sections[key] = !this.sections[key]
     },
-    selectMinRating (prop, star) {
-      const current = this[prop]
-      if (current[0] === star && current[1] === 5) {
-        this[prop] = [0, 5]
-      } else {
-        this[prop] = [star, 5]
+    getRatingFilterValues (key) {
+      const rf = this.$store.state.actorList.filters.rating_filters
+      if (!rf || !Array.isArray(rf[key])) {
+        return [0, 1, 2, 3, 4, 5]
       }
+      return rf[key]
+    },
+    isRatingValueSelected (key, val) {
+      return this.getRatingFilterValues(key).includes(val)
+    },
+    isAllRatingSelected (key) {
+      return this.getRatingFilterValues(key).length === 6
+    },
+    toggleRatingValue (key, val) {
+      const current = this.getRatingFilterValues(key)
+      let next
+      if (current.includes(val)) {
+        next = current.filter(v => v !== val)
+      } else {
+        next = [...current, val].sort((a, b) => a - b)
+      }
+      this.setRatingFilterValues(key, next)
+    },
+    toggleAllRatingValues (key) {
+      const next = this.isAllRatingSelected(key) ? [] : [0, 1, 2, 3, 4, 5]
+      this.setRatingFilterValues(key, next)
+    },
+    setRatingFilterValues (key, values) {
+      const f = this.$store.state.actorList.filters
+      if (!f.rating_filters) {
+        this.$set(f, 'rating_filters', {})
+      }
+      this.$set(f.rating_filters, key, [...values])
+      this.reloadList()
     },
     async enrichAllMissing () {
       if (this.enrichingAll) return
@@ -577,6 +591,16 @@ export default {
       f.max_rating = 5
       f.min_scene_rating = 0
       f.max_scene_rating = 5
+      this.$set(f, 'rating_filters', {
+        star_rating: [0, 1, 2, 3, 4, 5],
+        scene_rating: [0, 1, 2, 3, 4, 5],
+        rating_face: [0, 1, 2, 3, 4, 5],
+        rating_bust: [0, 1, 2, 3, 4, 5],
+        rating_style: [0, 1, 2, 3, 4, 5],
+        rating_vibe: [0, 1, 2, 3, 4, 5],
+        rating_erotic: [0, 1, 2, 3, 4, 5],
+        rating_preference: [0, 1, 2, 3, 4, 5]
+      })
       this.reloadList(true)
     },
     reloadList (keepView = false) {
@@ -755,20 +779,19 @@ export default {
           }
         })
       })
-      if (this.ratings[0] > 0 || this.ratings[1] < 5) {
-        chips.push({
-          key: 'rating',
-          label: `女優評価 ${this.ratings[0]}–${this.ratings[1]}`,
-          clear: () => { this.ratings = [0, 5] }
-        })
-      }
-      if (this.sceneratings[0] > 0 || this.sceneratings[1] < 5) {
-        chips.push({
-          key: 'scene-rating',
-          label: `作品評価 ${this.sceneratings[0]}–${this.sceneratings[1]}`,
-          clear: () => { this.sceneratings = [0, 5] }
-        })
-      }
+      this.ratingFilterCriteria.forEach(item => {
+        const vals = this.getRatingFilterValues(item.key)
+        if (vals.length < 6) {
+          const text = vals.length === 0
+            ? '未選択'
+            : vals.map(v => (v === 0 ? '未' : `★${v}`)).join(', ')
+          chips.push({
+            key: `rating-${item.key}`,
+            label: `${item.label}: ${text}`,
+            clear: () => { this.setRatingFilterValues(item.key, [0, 1, 2, 3, 4, 5]) }
+          })
+        }
+      })
       this.cast.forEach(tag => {
         chips.push({
           key: `cast-${tag}`,
@@ -846,6 +869,25 @@ export default {
       set (checked) {
         this.avails = checked ? [1, 150] : [0, 150]
       }
+    },
+    ratingFilterCriteria () {
+      const enabled = (this.$store.state.actorList && this.$store.state.actorList.ratingEnabled) || {}
+      const customItems = [
+        { key: 'rating_face', shortKey: 'face', label: '顔' },
+        { key: 'rating_bust', shortKey: 'bust', label: 'バスト' },
+        { key: 'rating_style', shortKey: 'style', label: 'スタイル' },
+        { key: 'rating_vibe', shortKey: 'vibe', label: '色気' },
+        { key: 'rating_erotic', shortKey: 'erotic', label: 'エロさ' },
+        { key: 'rating_preference', shortKey: 'preference', label: '推し度' }
+      ].filter(item => enabled[item.shortKey] !== false)
+      return [
+        { key: 'star_rating', label: '女優総合' },
+        { key: 'scene_rating', label: 'シーン総合' },
+        ...customItems
+      ]
+    },
+    activeRatingFilterCount () {
+      return this.ratingFilterCriteria.filter(item => this.getRatingFilterValues(item.key).length < 6).length
     },
     selectedBustTagsCount () {
       return this.tags.filter(t => this.bustGenreOptions.includes(t)).length
@@ -1489,5 +1531,78 @@ export default {
 
 .tagicon {
   margin-right: -0.2em !important;
+}
+
+.amz-rating-group {
+  margin-bottom: 0.55rem;
+}
+
+.amz-rating-group:last-child {
+  margin-bottom: 0;
+}
+
+.amz-rating-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 0.25rem;
+}
+
+.amz-rating-label {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #cbd5e1;
+}
+
+.amz-rating-all-btn {
+  background: transparent;
+  border: 1px solid #334155;
+  border-radius: 4px;
+  color: #94a3b8;
+  font-size: 0.66rem;
+  line-height: 1.2;
+  padding: 0.1rem 0.35rem;
+  cursor: pointer;
+}
+
+.amz-rating-all-btn:hover {
+  color: #e2e8f0;
+  border-color: #64748b;
+}
+
+.amz-rating-pills {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 3px;
+}
+
+.amz-rating-pill {
+  background: #141923;
+  border: 1px solid #2b3242;
+  border-radius: 5px;
+  color: #64748b;
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 0.22rem 0;
+  text-align: center;
+  cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+
+.amz-rating-pill:hover {
+  border-color: #475569;
+  color: #cbd5e1;
+}
+
+.amz-rating-pill.is-selected {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: #f59e0b;
+  color: #fde68a;
+}
+
+.amz-rating-pill.is-unrated.is-selected {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: #38bdf8;
+  color: #e0f2fe;
 }
 </style>
