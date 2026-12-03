@@ -221,6 +221,14 @@
               <button
                 type="button"
                 class="face-mini-btn"
+                :class="{ 'is-active': faceTrackTargetType === 'vzone' }"
+                @click.stop="setFaceTrackTargetType('vzone')"
+              >
+                Vゾーン
+              </button>
+              <button
+                type="button"
+                class="face-mini-btn"
                 :class="{ 'is-active': faceTrackTargetType === 'body' }"
                 @click.stop="setFaceTrackTargetType('body')"
               >
@@ -556,6 +564,28 @@
               </svg>
             </button>
 
+            <!-- Vゾーン(股)自動追従 ON/OFF ボタン -->
+            <button
+              v-if="viewMode === 'vr'"
+              class="ctrl-btn"
+              :class="{ 'is-active': isFaceTracking && faceTrackTargetType === 'vzone' }"
+              @click.stop="toggleTrackingMode('vzone')"
+              :title="isFaceTracking && faceTrackTargetType === 'vzone' ? 'Vゾーン自動追従 ON (クリックでOFF)' : 'Vゾーン自動追従 OFF (クリックでON)'"
+            >
+              <svg
+                class="bust-icon-svg"
+                viewBox="0 0 24 24"
+                width="24"
+                height="24"
+                aria-hidden="true"
+              >
+                <path d="M4.5 4.0 Q3.2 12.0 5.5 21.0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+                <path d="M19.5 4.0 Q20.8 12.0 18.5 21.0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+                <path d="M6.0 8.5 L12.0 16.5 L18.0 8.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+                <path d="M12.0 16.5 L12.0 21.0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+              </svg>
+            </button>
+
             <!-- 全身自動追従 ON/OFF ボタン -->
             <button
               v-if="viewMode === 'vr'"
@@ -606,21 +636,25 @@
 <script>
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
-import { detectBestFace, detectBustByPose, detectBodyByPose } from '@/utils/faceTracker';
+import { detectBestFace, detectBustByPose, detectBodyByPose, detectVzoneByPose } from '@/utils/faceTracker';
 import { detectBestBust } from '@/utils/bustTracker';
 import { VisualRoiTracker } from '@/utils/roiTracker';
 
 function createPaneTrackConfig (defaultType = 'face') {
   const ratioFace = 0.60;
   const ratioBust = 0.45;
+  const ratioVzone = 0.45;
   const ratioBody = 0.80;
-  const targetRatio = defaultType === 'body' ? ratioBody : (defaultType === 'bust' ? ratioBust : ratioFace);
+  const targetRatio = defaultType === 'body'
+    ? ratioBody
+    : (defaultType === 'bust' ? ratioBust : (defaultType === 'vzone' ? ratioVzone : ratioFace));
   return {
     enabled: false,
     targetType: defaultType,
     targetRatio,
     ratioFace,
     ratioBust,
+    ratioVzone,
     ratioBody,
     detected: false,
     bustMode: 'pose'
@@ -842,11 +876,13 @@ export default {
     },
     targetSizeLabel() {
       if (this.faceTrackTargetType === 'body') return '全身サイズ目標 (ズーム率)';
+      if (this.faceTrackTargetType === 'vzone') return 'Vゾーンサイズ目標 (ズーム率)';
       if (this.faceTrackTargetType === 'bust') return 'バストサイズ目標 (ズーム率)';
       return '顔サイズ目標 (ズーム率)';
     },
     targetRatioStandardLabel() {
       if (this.faceTrackTargetType === 'body') return '標準 (80%)';
+      if (this.faceTrackTargetType === 'vzone') return '標準 (45%)';
       if (this.faceTrackTargetType === 'bust') return '標準 (45%)';
       return '標準 (60%)';
     },
@@ -1118,6 +1154,7 @@ export default {
         const cfg = this.paneTrack[p];
         cfg.ratioFace = 0.60;
         cfg.ratioBust = 0.45;
+        cfg.ratioVzone = 0.45;
         cfg.ratioBody = 0.80;
         cfg.targetRatio = this.getDefaultRatioForType(cfg.targetType, p);
         this.resetTrackingRuntimeState(p);
@@ -1164,11 +1201,12 @@ export default {
     getDefaultRatioForType(type, pane = null) {
       const cfg = this.paneTrack[pane || this.selectedTrackPane];
       if (type === 'body') return cfg.ratioBody;
+      if (type === 'vzone') return cfg.ratioVzone;
       if (type === 'bust') return cfg.ratioBust;
       return cfg.ratioFace;
     },
     toggleTrackingMode(type) {
-      const next = (type === 'bust' || type === 'body') ? type : 'face';
+      const next = (type === 'bust' || type === 'vzone' || type === 'body') ? type : 'face';
       const targetPane = this.selectedTrackPane;
       const cfg = this.paneTrack[targetPane];
       if (cfg.enabled && cfg.targetType === next) {
@@ -1195,7 +1233,9 @@ export default {
     getBadgeLabelForPane(paneKey) {
       const cfg = this.paneTrack[paneKey] || this.paneTrack.left;
       if (cfg.targetType === 'face') return '顔追従';
-      const prefix = cfg.targetType === 'body' ? '全身追従' : 'バスト追従';
+      const prefix = cfg.targetType === 'body'
+        ? '全身追従'
+        : (cfg.targetType === 'vzone' ? 'Vゾーン追従' : 'バスト追従');
       if (cfg.bustMode === 'roi') return `${prefix}(ROI)`;
       if (cfg.bustMode === 'onnx') return `${prefix}(ONNX)`;
       if (cfg.bustMode === 'recover') return `${prefix}(再探索)`;
@@ -1206,12 +1246,14 @@ export default {
       this.needsUpdate = true;
     },
     setFaceTrackTargetType(type, pane = null) {
-      const next = (type === 'bust' || type === 'body') ? type : 'face';
+      const next = (type === 'bust' || type === 'vzone' || type === 'body') ? type : 'face';
       const targetPane = pane || this.selectedTrackPane;
       const cfg = this.paneTrack[targetPane];
       if (cfg.targetType === next) return;
       if (cfg.targetType === 'bust') {
         cfg.ratioBust = cfg.targetRatio;
+      } else if (cfg.targetType === 'vzone') {
+        cfg.ratioVzone = cfg.targetRatio;
       } else if (cfg.targetType === 'body') {
         cfg.ratioBody = cfg.targetRatio;
       } else {
@@ -1558,16 +1600,21 @@ export default {
           return res ? { box: res, useRealCam: false } : null;
         }
 
-        // Step 1: 広角パス上で MediaPipe PoseLandmarker を常時実行しておく（バスト・全身共通）
-        const usePoseEngine = requestedType === 'body' || this.bustUsePose;
+        // Step 1: 広角パス上で MediaPipe PoseLandmarker を常時実行しておく（バスト・Vゾーン・全身共通）
+        const usePoseEngine = requestedType === 'body' || requestedType === 'vzone' || this.bustUsePose;
         if (usePoseEngine) {
-          const poseResult = requestedType === 'body'
-            ? await detectBodyByPose(this.faceTrackCanvas, rt.lastCenter)
-            : await detectBustByPose(
-                this.faceTrackCanvas,
-                rt.lastCenter,
-                (isInverted) => this.getEffectiveBustOffset(pane, isInverted)
-              );
+          let poseResult = null;
+          if (requestedType === 'body') {
+            poseResult = await detectBodyByPose(this.faceTrackCanvas, rt.lastCenter);
+          } else if (requestedType === 'vzone') {
+            poseResult = await detectVzoneByPose(this.faceTrackCanvas, rt.lastCenter);
+          } else {
+            poseResult = await detectBustByPose(
+              this.faceTrackCanvas,
+              rt.lastCenter,
+              (isInverted) => this.getEffectiveBustOffset(pane, isInverted)
+            );
+          }
 
           // ROI モード中にカメラが大きく動いた場合、または 5秒に1回の定期補正タイミングでは一時的に骨格補正を ON にする
           const largeCameraMove = cfg.bustMode === 'roi' && this.hasCameraMovedSignificantly(rt.roiAnchorAngles, 0.28, pane);
@@ -1746,7 +1793,7 @@ export default {
             if (exactTarget) {
               // 逆向き振動時のみブレンド率を下げて滑らかに抑え、目標更新自体は止めない（デッドロック防止）
               let jitterDamping = 1.0;
-              if ((requestedType === 'bust' || requestedType === 'body') && rt.targetAngles) {
+              if ((requestedType === 'bust' || requestedType === 'vzone' || requestedType === 'body') && rt.targetAngles) {
                 let dT = exactTarget.theta - rt.targetAngles.theta;
                 while (dT > Math.PI) dT -= Math.PI * 2;
                 while (dT < -Math.PI) dT += Math.PI * 2;
@@ -1792,9 +1839,9 @@ export default {
             const apparentHeight = result.useRealCam
               ? face.height
               : face.height * scaleRatio;
-            // 全身追従時は縦だけでなく横幅も表示エリア内に収まるよう実効サイズを算出
+            // 全身・Vゾーン追従時は縦だけでなく横幅も表示エリア内に収まるよう実効サイズを算出
             let apparentSize = apparentHeight;
-            if (requestedType === 'body' && face.width > 0.02) {
+            if ((requestedType === 'body' || requestedType === 'vzone') && face.width > 0.02) {
               const apparentWidth = face.width * scaleRatio * (srcAspect / liveAspect);
               apparentSize = Math.max(apparentHeight, apparentWidth);
             }
