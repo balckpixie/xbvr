@@ -514,14 +514,12 @@
                 height="24"
                 aria-hidden="true"
               >
-                <path d="M5.5 4.2 Q7.8 6.0 10.0 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-                <path d="M18.5 4.2 Q16.2 6.0 14.0 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-                <path d="M6.2 7.2 C2.4 8.5, 2.2 15.8, 7.2 16.5 C9.2 16.7, 10.6 15.6, 11.2 14.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-                <path d="M17.8 7.2 C21.6 8.5, 21.8 15.8, 16.8 16.5 C14.8 16.7, 13.4 15.6, 12.8 14.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-                <circle cx="7.0" cy="12.2" r="1.25" fill="currentColor" opacity="0.85" />
-                <circle cx="17.0" cy="12.2" r="1.25" fill="currentColor" opacity="0.85" />
-                <path d="M6.0 16.4 Q7.4 19.2 6.2 21.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-                <path d="M18.0 16.4 Q16.6 19.2 17.8 21.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+                <path d="M5.8 3.8 A4.7 4.7 0 1 0 10.9 10.2" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="butt" />
+                <path d="M18.2 3.8 A4.7 4.7 0 1 1 13.1 10.2" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="butt" />
+                <circle cx="6.6" cy="8.8" r="1.45" fill="currentColor" opacity="0.82" />
+                <circle cx="17.4" cy="8.8" r="1.45" fill="currentColor" opacity="0.82" />
+                <path d="M4.6 12.8 Q8.0 17.2 4.0 21.5" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="butt" />
+                <path d="M19.4 12.8 Q16.0 17.2 20.0 21.5" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="butt" />
               </svg>
             </button>
 
