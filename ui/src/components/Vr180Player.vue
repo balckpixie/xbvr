@@ -467,7 +467,7 @@ export default {
     },
     updateControlsDistanceLimits() {
       if (!this.vr.controls) return;
-      this.tuningMinDist = this.isDistortionCorrected ? 100 : 83;
+      this.tuningMinDist = this.isDistortionCorrected ? 10 : 83;
       this.tuningMaxDist = 1200;
       this.vr.controls.minDistance = this.tuningMinDist;
       this.vr.controls.maxDistance = this.tuningMaxDist;
