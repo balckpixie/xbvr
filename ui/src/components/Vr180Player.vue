@@ -104,6 +104,7 @@
           <span class="zoom-tuning-title">拡大縮小率チューニング</span>
           <span class="zoom-tuning-total">{{ totalZoomLabel }}</span>
           <button type="button" class="zoom-tuning-reset" @click.stop="resetZoomTuning">リセット</button>
+          <button type="button" class="zoom-tuning-close" title="閉じる" @click.stop="isZoomTuningMode = false">×</button>
         </div>
         <div class="zoom-tuning-row">
           <div class="zoom-tuning-label">
@@ -154,18 +155,18 @@
           </label>
         </div>
 
-        <!-- 顔・バスト追従 & 自動ズーム チューニング -->
+        <!-- 自動追従 & ズーム チューニング -->
         <div class="face-tuning-section">
-          <div v-if="doubleAngle" class="zoom-tuning-label mb-1">
-            <span>追従設定対象</span>
-            <div class="face-tuning-toggles">
+          <div v-if="doubleAngle" class="tuning-seg-row">
+            <span class="tuning-sub-caption">設定対象画面</span>
+            <div class="tuning-seg-group tuning-seg-2">
               <button
                 type="button"
                 class="face-mini-btn"
                 :class="{ 'is-active': faceTrackPane === 'left' }"
                 @click.stop="setFaceTrackPane('left')"
               >
-                左画面{{ paneTrack.left.enabled ? '●' : '' }}
+                左画面{{ paneTrack.left.enabled ? ' ●' : '' }}
               </button>
               <button
                 type="button"
@@ -173,12 +174,12 @@
                 :class="{ 'is-active': faceTrackPane === 'right' }"
                 @click.stop="setFaceTrackPane('right')"
               >
-                右画面{{ paneTrack.right.enabled ? '●' : '' }}
+                右画面{{ paneTrack.right.enabled ? ' ●' : '' }}
               </button>
             </div>
           </div>
 
-          <div class="zoom-tuning-label">
+          <div class="zoom-tuning-label tuning-switch-row">
             <span>自動追従{{ doubleAngle ? (faceTrackPane === 'right' ? ' (右)' : ' (左)') : '' }}</span>
             <div class="face-tuning-toggles">
               <button
@@ -209,9 +210,9 @@
             </div>
           </div>
 
-          <div class="zoom-tuning-label mt-1">
-            <span>追従ターゲット</span>
-            <div class="face-tuning-toggles">
+          <div class="tuning-seg-row">
+            <span class="tuning-sub-caption">追従ターゲット</span>
+            <div class="tuning-seg-group tuning-seg-4">
               <button
                 type="button"
                 class="face-mini-btn"
@@ -247,56 +248,58 @@
             </div>
           </div>
 
-          <div v-if="faceTrackTargetType === 'bust'" class="zoom-tuning-label mt-1">
-            <span>バスト検出方式</span>
-            <div class="face-tuning-toggles">
-              <button
-                type="button"
-                class="face-mini-btn"
-                :class="{ 'is-active': bustUsePose }"
-                @click.stop="toggleBustEngine('pose')"
-              >
-                案1:骨格 {{ bustUsePose ? 'ON' : 'OFF' }}
-              </button>
-              <button
-                type="button"
-                class="face-mini-btn"
-                :class="{ 'is-active': bustUseOnnx }"
-                @click.stop="toggleBustEngine('onnx')"
-              >
-                案2:ONNX {{ bustUseOnnx ? 'ON' : 'OFF' }}
-              </button>
-            </div>
-          </div>
-
-          <div v-if="faceTrackTargetType === 'bust'" class="zoom-tuning-row mt-1">
+          <div v-if="faceTrackTargetType === 'bust'" class="tuning-subcard">
             <div class="zoom-tuning-label">
-              <span>胸位置オフセット (上下)</span>
+              <span>バスト検出方式</span>
               <div class="face-tuning-toggles">
                 <button
                   type="button"
                   class="face-mini-btn"
-                  :class="{ 'is-active': bustAutoOffset }"
-                  @click.stop="bustAutoOffset = !bustAutoOffset"
-                  title="カメラの上向き/下向きに応じて胸位置オフセットを自動補正"
+                  :class="{ 'is-active': bustUsePose }"
+                  @click.stop="toggleBustEngine('pose')"
                 >
-                  自動補正 {{ bustAutoOffset ? 'ON' : 'OFF' }}
+                  案1:骨格 {{ bustUsePose ? 'ON' : 'OFF' }}
                 </button>
-                <span class="zoom-tuning-val">{{ Math.round(bustVerticalOffset * 100) }}%</span>
+                <button
+                  type="button"
+                  class="face-mini-btn"
+                  :class="{ 'is-active': bustUseOnnx }"
+                  @click.stop="toggleBustEngine('onnx')"
+                >
+                  案2:ONNX {{ bustUseOnnx ? 'ON' : 'OFF' }}
+                </button>
               </div>
             </div>
-            <input
-              type="range"
-              class="zoom-tuning-slider"
-              min="0.15"
-              max="0.55"
-              step="0.01"
-              v-model.number="bustVerticalOffset"
-            />
-            <div class="face-ratio-hints">
-              <span>上め (15%)</span>
-              <span>標準 (45%)</span>
-              <span>下め (55%)</span>
+
+            <div class="zoom-tuning-row mt-2 mb-0">
+              <div class="zoom-tuning-label">
+                <span>胸位置オフセット (上下)</span>
+                <div class="face-tuning-toggles">
+                  <button
+                    type="button"
+                    class="face-mini-btn"
+                    :class="{ 'is-active': bustAutoOffset }"
+                    @click.stop="bustAutoOffset = !bustAutoOffset"
+                    title="カメラの上向き/下向きに応じて胸位置オフセットを自動補正"
+                  >
+                    自動補正 {{ bustAutoOffset ? 'ON' : 'OFF' }}
+                  </button>
+                  <span class="zoom-tuning-val">{{ Math.round(bustVerticalOffset * 100) }}%</span>
+                </div>
+              </div>
+              <input
+                type="range"
+                class="zoom-tuning-slider"
+                min="0.15"
+                max="0.55"
+                step="0.01"
+                v-model.number="bustVerticalOffset"
+              />
+              <div class="face-ratio-hints">
+                <span>上め (15%)</span>
+                <span>標準 (45%)</span>
+                <span>下め (55%)</span>
+              </div>
             </div>
           </div>
 
@@ -3250,103 +3253,161 @@ export default {
   top: 10px;
   right: 10px;
   z-index: 120;
-  width: 264px;
-  background: rgba(15, 23, 30, 0.88);
-  border: 1px solid rgba(56, 189, 248, 0.45);
-  border-radius: 8px;
-  padding: 10px 12px;
+  width: 312px;
+  max-width: calc(100% - 20px);
+  max-height: calc(100% - 86px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(56, 189, 248, 0.35) transparent;
+  background: rgba(13, 19, 27, 0.90);
+  border: 1px solid rgba(56, 189, 248, 0.34);
+  border-radius: 12px;
+  padding: 12px 14px;
   color: #e2e8f0;
   font-size: 12px;
-  backdrop-filter: blur(6px);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+}
+
+.zoom-tuning-hud::-webkit-scrollbar {
+  width: 5px;
+}
+
+.zoom-tuning-hud::-webkit-scrollbar-thumb {
+  background: rgba(56, 189, 248, 0.35);
+  border-radius: 999px;
 }
 
 .zoom-tuning-header {
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-bottom: 8px;
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
 }
 
 .zoom-tuning-title {
   font-weight: 700;
-  font-size: 12px;
+  font-size: 12.5px;
   color: #f8fafc;
+  letter-spacing: 0.02em;
 }
 
 .zoom-tuning-total {
   margin-left: auto;
   font-weight: 700;
-  font-size: 13px;
+  font-size: 12px;
   color: #38bdf8;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  border-radius: 999px;
+  padding: 1px 8px;
   font-variant-numeric: tabular-nums;
 }
 
 .zoom-tuning-reset {
-  background: #1e293b;
+  background: rgba(30, 41, 59, 0.9);
   border: 1px solid #334155;
-  border-radius: 4px;
+  border-radius: 5px;
   color: #cbd5e1;
-  font-size: 11px;
-  padding: 2px 6px;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 3px 8px;
   cursor: pointer;
+  outline: none;
+  white-space: nowrap;
+  transition: all 0.15s ease;
 }
 
 .zoom-tuning-reset:hover {
-  border-color: #00a8e1;
+  border-color: #38bdf8;
+  color: #ffffff;
+}
+
+.zoom-tuning-close {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: #94a3b8;
+  font-size: 15px;
+  line-height: 1;
+  padding: 2px 5px;
+  cursor: pointer;
+  outline: none;
+  transition: all 0.15s ease;
+}
+
+.zoom-tuning-close:hover {
+  background: rgba(255, 255, 255, 0.08);
   color: #ffffff;
 }
 
 .zoom-tuning-row {
-  margin-bottom: 8px;
+  margin-bottom: 9px;
 }
 
 .zoom-tuning-label {
   display: flex;
   justify-content: space-between;
+  align-items: center;
+  gap: 8px;
   font-size: 11px;
   color: #cbd5e1;
-  margin-bottom: 2px;
+  margin-bottom: 3px;
+}
+
+.zoom-tuning-label > span:first-child {
+  white-space: nowrap;
 }
 
 .zoom-tuning-val {
   color: #7dd3fc;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
+  white-space: nowrap;
 }
 
 .zoom-tuning-slider {
   width: 100%;
-  accent-color: #00a8e1;
+  height: 4px;
+  accent-color: #0ea5e9;
   cursor: pointer;
+  margin: 4px 0 2px;
 }
 
 .zoom-tuning-limits {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 5px;
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px solid #263244;
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(148, 163, 184, 0.16);
 }
 
 .zoom-limit-field {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
   font-size: 10px;
   color: #94a3b8;
 }
 
 .zoom-limit-field input {
   width: 100%;
-  background: #0b1117;
+  background: rgba(9, 14, 21, 0.9);
   border: 1px solid #334155;
-  border-radius: 4px;
+  border-radius: 5px;
   color: #f1f5f9;
   font-size: 11px;
-  padding: 2px 4px;
+  padding: 3px 6px;
+  outline: none;
   font-variant-numeric: tabular-nums;
+  transition: border-color 0.15s ease;
+}
+
+.zoom-limit-field input:focus {
+  border-color: #38bdf8;
 }
 
 .vr-interaction-layer {
@@ -3463,31 +3524,97 @@ export default {
 }
 
 .face-tuning-section {
-  margin-top: 8px;
-  padding-top: 8px;
-  border-top: 1px solid #263244;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(148, 163, 184, 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.tuning-switch-row {
+  margin-bottom: 0;
+}
+
+.tuning-seg-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tuning-sub-caption {
+  font-size: 10.5px;
+  color: #94a3b8;
+  font-weight: 600;
+}
+
+.tuning-seg-group {
+  display: grid;
+  gap: 4px;
+  background: rgba(9, 14, 21, 0.65);
+  border: 1px solid rgba(51, 65, 85, 0.7);
+  border-radius: 7px;
+  padding: 3px;
+}
+
+.tuning-seg-2 {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.tuning-seg-4 {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.tuning-seg-group .face-mini-btn {
+  border-color: transparent;
+  background: transparent;
+  padding: 4px 6px;
+  text-align: center;
+}
+
+.tuning-seg-group .face-mini-btn:hover:not(.is-active) {
+  background: rgba(255, 255, 255, 0.06);
+  color: #e2e8f0;
+}
+
+.tuning-subcard {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  border-radius: 8px;
+  padding: 8px 9px;
 }
 
 .face-tuning-toggles {
   display: inline-flex;
-  gap: 4px;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: nowrap;
 }
 
 .face-mini-btn {
-  background: #1e293b;
+  background: rgba(30, 41, 59, 0.9);
   border: 1px solid #334155;
-  border-radius: 4px;
+  border-radius: 5px;
   color: #94a3b8;
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 600;
-  padding: 2px 6px;
+  padding: 3px 7px;
   cursor: pointer;
+  outline: none;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.face-mini-btn:hover:not(.is-active) {
+  border-color: #475569;
+  color: #e2e8f0;
 }
 
 .face-mini-btn.is-active {
-  background: #00a8e1;
+  background: linear-gradient(135deg, #0ea5e9, #0284c7);
   border-color: #38bdf8;
   color: #ffffff;
+  box-shadow: 0 1px 6px rgba(14, 165, 233, 0.35);
 }
 
 .face-ratio-hints {
@@ -3495,6 +3622,6 @@ export default {
   justify-content: space-between;
   font-size: 9.5px;
   color: #64748b;
-  margin-top: 1px;
+  margin-top: 2px;
 }
 </style>
