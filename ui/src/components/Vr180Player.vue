@@ -1284,11 +1284,23 @@ export default {
           }
 
           if (poseResult) {
+            // カメラが動いていなくても被写体が動いた場合を検出するため、現在のROIターゲット位置との差分も確認
+            let roiWideShift = 0;
+            if (this.faceTrackBustMode === 'roi' && this.roiWorldPoint && wideCamSnapshot) {
+              const proj = this.roiWorldPoint.clone().project(wideCamSnapshot);
+              if (proj.z <= 1) {
+                const ru = (proj.x + 1) * 0.5;
+                const rv = (1 - proj.y) * 0.5;
+                roiWideShift = Math.hypot(poseResult.cx - ru, poseResult.cy - rv);
+              }
+            }
+            const subjectMovedSignificantly = this.faceTrackBustMode === 'roi' && roiWideShift >= 0.10;
+
             const jumpDist = this.faceTrackLastCenter
               ? Math.hypot(poseResult.cx - this.faceTrackLastCenter.cx, poseResult.cy - this.faceTrackLastCenter.cy)
               : 0;
             const isSpike = this.faceTrackLastCenter && jumpDist > 0.22;
-            const minScore = periodicPoseDue ? 0.45 : 0.52;
+            const minScore = periodicPoseDue ? 0.45 : (subjectMovedSignificantly ? 0.50 : 0.52);
             const isReliablePose = poseResult.score >= minScore && (!isSpike || this.faceTrackPoseSpikeCount >= 2);
 
             if (isSpike && !isReliablePose) {
@@ -1299,10 +1311,11 @@ export default {
 
             if (isReliablePose) {
               this.faceTrackPoseRecoverCount += 1;
-              // ROI モードからの復帰は、5秒定期補正・カメラ大移動時、または安定骨格が2回連続で検出されたときに行う
+              // ROI モードからの復帰は、5秒定期補正・カメラ大移動・被写体移動(2回連続確認)、または安定骨格2回連続検出時に行う
               const canUsePoseNow = this.faceTrackBustMode !== 'roi' ||
                 this.poseCorrectionActive ||
                 periodicPoseDue ||
+                (subjectMovedSignificantly && this.faceTrackPoseRecoverCount >= 2) ||
                 this.faceTrackPoseRecoverCount >= 2;
 
               if (canUsePoseNow) {
@@ -1379,10 +1392,10 @@ export default {
           }
 
           // ROI がロストしても即座にズームアウトせず現在位置で待機。
-          // ただしカメラが大きく動いて一時補正がON、かつ連続ロストが深い場合のみ軽くズームアウトして骨格を再検出する
+          // ただしカメラが大きく動いてロスト(4回)したか、被写体が大きく動いて連続ロストが続いた(6回)場合は軽くズームアウトして骨格を再検出する
           if (roiRes && roiRes.lost) {
             const movedFar = this.poseCorrectionActive || this.hasCameraMovedSignificantly(this.roiAnchorAngles, 0.28);
-            if (movedFar && roiRes.lostCount >= 4) {
+            if ((movedFar && roiRes.lostCount >= 4) || roiRes.lostCount >= 6) {
               if (this.triggerBustZoomOutRecovery()) {
                 return { recovered: true };
               }
