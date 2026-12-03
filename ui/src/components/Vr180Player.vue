@@ -10,6 +10,7 @@
       @contextmenu.prevent
       >
       <canvas v-show="viewMode === 'vr'" ref="vrCanvas" class="vr-canvas"></canvas>
+      <canvas v-show="viewMode === 'vr' && isPoseDebug" ref="debugOverlayCanvas" class="vr-debug-overlay"></canvas>
 
       <!-- シングル/ダブルアングル用の独立操作オーバーレイ + スプリットバー -->
       <div
@@ -195,6 +196,15 @@
                 @click.stop="faceTrackAutoZoom = !faceTrackAutoZoom"
               >
                 自動ズーム {{ faceTrackAutoZoom ? 'ON' : 'OFF' }}
+              </button>
+              <button
+                type="button"
+                class="face-mini-btn"
+                :class="{ 'is-active': isPoseDebug }"
+                @click.stop="togglePoseDebug"
+                title="PoseLandmarkerの骨格ポイント・ラインとターゲット枠を表示"
+              >
+                骨格DBG
               </button>
             </div>
           </div>
@@ -640,6 +650,18 @@ import { detectBestFace, detectBustByPose, detectBodyByPose, detectVzoneByPose }
 import { detectBestBust } from '@/utils/bustTracker';
 import { VisualRoiTracker } from '@/utils/roiTracker';
 
+const POSE_DEBUG_CONNECTIONS = [
+  // 顔（簡易）
+  [0, 2], [0, 5], [2, 5], [9, 10],
+  // 胴体
+  [11, 12], [11, 23], [12, 24], [23, 24],
+  // 腕
+  [11, 13], [13, 15], [12, 14], [14, 16],
+  // 脚
+  [23, 25], [25, 27], [27, 29], [27, 31],
+  [24, 26], [26, 28], [28, 30], [28, 32]
+];
+
 function createPaneTrackConfig (defaultType = 'face') {
   const ratioFace = 0.60;
   const ratioBust = 0.45;
@@ -686,6 +708,7 @@ function createPaneRuntime () {
     roiStepCount: 0,
     roiAnchorAngles: null,
     poseCorrectionActive: false,
+    debugPose: null,
     roiCanvas: null,
     roiCtx: null,
     roiTracker: null
@@ -742,6 +765,7 @@ export default {
       faceTrackZoomSpeed: 0.8,
       faceTrackZoomDeadzone: 0.12,
       faceTrackPane: 'left',
+      isPoseDebug: false,
       faceTrackBusy: false,
       faceTrackCanvas: null,
       faceTrackCtx: null,
@@ -1301,6 +1325,167 @@ export default {
       rt.roiStepCount = 0;
       rt.roiAnchorAngles = null;
       rt.poseCorrectionActive = false;
+      rt.debugPose = null;
+    },
+    togglePoseDebug() {
+      this.isPoseDebug = !this.isPoseDebug;
+      if (!this.isPoseDebug) {
+        this.clearPoseDebugOverlay();
+      }
+      this.needsUpdate = true;
+    },
+    clearPoseDebugOverlay() {
+      const c = this.$refs.debugOverlayCanvas;
+      if (!c) return;
+      const ctx = c.getContext('2d');
+      if (ctx) ctx.clearRect(0, 0, c.width, c.height);
+    },
+    updateDebugPoseFromBox(pane, box, sourceCam, modeLabel) {
+      const rt = this.paneRuntime[pane];
+      if (!rt || !box || !sourceCam) return;
+      const now = performance.now();
+      const targetCenter = this.screenToSpherePoint(box.cx, box.cy, sourceCam);
+      const halfW = (box.width || 0) * 0.5;
+      const halfH = (box.height || 0) * 0.5;
+      const targetCorners = (halfW > 0.01 && halfH > 0.01)
+        ? [
+            this.screenToSpherePoint(Math.max(0, box.cx - halfW), Math.max(0, box.cy - halfH), sourceCam),
+            this.screenToSpherePoint(Math.min(1, box.cx + halfW), Math.max(0, box.cy - halfH), sourceCam),
+            this.screenToSpherePoint(Math.min(1, box.cx + halfW), Math.min(1, box.cy + halfH), sourceCam),
+            this.screenToSpherePoint(Math.max(0, box.cx - halfW), Math.min(1, box.cy + halfH), sourceCam)
+          ]
+        : null;
+
+      let points = rt.debugPose ? rt.debugPose.points : null;
+      let landmarksAt = rt.debugPose ? rt.debugPose.landmarksAt : 0;
+      if (Array.isArray(box.landmarks)) {
+        points = box.landmarks.map(lm => {
+          if (!lm || (lm.visibility ?? 0) < 0.25) return null;
+          const pt = this.screenToSpherePoint(lm.x, lm.y, sourceCam);
+          return pt ? { pt, vis: lm.visibility ?? 1 } : null;
+        });
+        landmarksAt = now;
+      }
+
+      rt.debugPose = {
+        points,
+        landmarksAt,
+        targetCenter,
+        targetCorners,
+        mode: modeLabel,
+        updatedAt: now
+      };
+    },
+    drawPoseDebugForViewport(ctx, pane, cam, vpX, vpW, vpH) {
+      const cfg = this.paneTrack[pane];
+      const rt = this.paneRuntime[pane];
+      if (!cfg || !rt || !cfg.enabled || !rt.debugPose || !cam) return;
+      const dbg = rt.debugPose;
+      const now = performance.now();
+      if (now - dbg.updatedAt > 2500) return;
+
+      const projectPt = (worldPt) => {
+        if (!worldPt) return null;
+        const p = worldPt.clone().project(cam);
+        if (p.z > 1) return null;
+        return {
+          x: vpX + (p.x + 1) * 0.5 * vpW,
+          y: (1 - p.y) * 0.5 * vpH
+        };
+      };
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(vpX, 0, vpW, vpH);
+      ctx.clip();
+
+      // 1. 骨格ライン（ボーン）描画
+      if (Array.isArray(dbg.points) && (now - dbg.landmarksAt <= 2500)) {
+        const isStale = (now - dbg.landmarksAt) > 900;
+        const projPts = dbg.points.map(item => (item ? projectPt(item.pt) : null));
+        ctx.lineWidth = 2;
+        for (let i = 0; i < POSE_DEBUG_CONNECTIONS.length; i++) {
+          const [a, b] = POSE_DEBUG_CONNECTIONS[i];
+          const pa = projPts[a];
+          const pb = projPts[b];
+          if (!pa || !pb) continue;
+          if (a >= 23 || b >= 23) {
+            ctx.strokeStyle = isStale ? 'rgba(74, 222, 128, 0.35)' : 'rgba(74, 222, 128, 0.85)';
+          } else if (a <= 10 && b <= 10) {
+            ctx.strokeStyle = isStale ? 'rgba(250, 204, 21, 0.35)' : 'rgba(250, 204, 21, 0.85)';
+          } else {
+            ctx.strokeStyle = isStale ? 'rgba(56, 189, 248, 0.35)' : 'rgba(56, 189, 248, 0.88)';
+          }
+          ctx.beginPath();
+          ctx.moveTo(pa.x, pa.y);
+          ctx.lineTo(pb.x, pb.y);
+          ctx.stroke();
+        }
+
+        // 2. ランドマークポイント描画
+        const majorIdx = new Set([0, 11, 12, 23, 24, 25, 26]);
+        for (let k = 0; k < projPts.length; k++) {
+          const p = projPts[k];
+          if (!p) continue;
+          const isMajor = majorIdx.has(k);
+          ctx.fillStyle = isMajor
+            ? (isStale ? 'rgba(248, 113, 113, 0.5)' : '#f43f5e')
+            : (isStale ? 'rgba(226, 232, 240, 0.4)' : '#f8fafc');
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, isMajor ? 4 : 2.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      // 3. ターゲット矩形枠と中心十字マーカー描画
+      if (Array.isArray(dbg.targetCorners) && dbg.targetCorners.length === 4) {
+        const cPts = dbg.targetCorners.map(projectPt);
+        if (cPts.every(Boolean)) {
+          ctx.strokeStyle = dbg.mode === 'roi' ? '#f59e0b' : '#e879f9';
+          ctx.lineWidth = 1.8;
+          ctx.setLineDash([5, 3]);
+          ctx.beginPath();
+          ctx.moveTo(cPts[0].x, cPts[0].y);
+          ctx.lineTo(cPts[1].x, cPts[1].y);
+          ctx.lineTo(cPts[2].x, cPts[2].y);
+          ctx.lineTo(cPts[3].x, cPts[3].y);
+          ctx.closePath();
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+      const centerPt = projectPt(dbg.targetCenter);
+      if (centerPt) {
+        ctx.strokeStyle = '#fbbf24';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(centerPt.x - 8, centerPt.y);
+        ctx.lineTo(centerPt.x + 8, centerPt.y);
+        ctx.moveTo(centerPt.x, centerPt.y - 8);
+        ctx.lineTo(centerPt.x, centerPt.y + 8);
+        ctx.stroke();
+      }
+
+      ctx.restore();
+    },
+    drawPoseDebugOverlay(w, h, leftW, rightX, rightW) {
+      if (!this.isPoseDebug) return;
+      const canvas = this.$refs.debugOverlayCanvas;
+      if (!canvas) return;
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.clearRect(0, 0, w, h);
+
+      if (this.doubleAngle && this.vr.cameraRight) {
+        this.drawPoseDebugForViewport(ctx, 'left', this.vr.camera, 0, leftW, h);
+        this.drawPoseDebugForViewport(ctx, 'right', this.vr.cameraRight, rightX, rightW, h);
+      } else {
+        this.drawPoseDebugForViewport(ctx, 'left', this.vr.camera, 0, w, h);
+      }
     },
     /**
      * カメラが大きく動いたときの現在角度取得用ヘルパー
@@ -1783,6 +1968,9 @@ export default {
           cfg.detected = true;
           if (!result.useRealCam) {
             rt.lastCenter = { cx: face.cx, cy: face.cy };
+          }
+          if (this.isPoseDebug) {
+            this.updateDebugPoseFromBox(pane, face, sourceCam, cfg.bustMode);
           }
 
           const rawErrX = face.cx - 0.5;
@@ -2614,6 +2802,9 @@ export default {
                 this.runFaceOrBustDetection(wideCaptureCtx, 0, leftW, h);
               }
             }
+            if (this.isPoseDebug) {
+              this.drawPoseDebugOverlay(w, h, leftW, rightX, rightW);
+            }
           } else {
             this.vr.renderer.setScissorTest(false);
             this.vr.renderer.setViewport(0, 0, w, h);
@@ -2626,6 +2817,9 @@ export default {
 
             if (wideCaptureCtx) {
               this.runFaceOrBustDetection(wideCaptureCtx, 0, w, h);
+            }
+            if (this.isPoseDebug) {
+              this.drawPoseDebugOverlay(w, h, w, 0, 0);
             }
           }
         }
@@ -2812,6 +3006,15 @@ export default {
   display: block;
   width: 100% !important;
   height: 100% !important;
+}
+
+.vr-debug-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 4;
 }
 
 /* UIのコンテナ: 透明部分はクリックを透過させる */

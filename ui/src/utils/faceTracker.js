@@ -252,6 +252,7 @@ export async function detectBustByPose (canvas, lastCenter = null, verticalOffse
         hasFace: evalRes.hasFace,
         isFacingCamera: evalRes.isFacingCamera,
         isInverted,
+        landmarks: lm,
         source: 'pose'
       }
     }
@@ -339,6 +340,7 @@ export async function detectBodyByPose (canvas, lastCenter = null) {
         score: shVis,
         hasFace: evalRes.hasFace,
         isFacingCamera: evalRes.isFacingCamera,
+        landmarks: lm,
         source: 'pose'
       }
     }
@@ -432,6 +434,7 @@ export async function detectVzoneByPose (canvas, lastCenter = null) {
         width: vWidth,
         height: vHeight,
         score: hipVis,
+        landmarks: lm,
         source: 'pose'
       }
     }
