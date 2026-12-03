@@ -110,8 +110,15 @@
 
                 <!-- Player ビュー -->
                 <div v-show="activeMedia === 1" class="player-tab-panel">
-                  <div class="player-container" :class="{ 'is-double-angle': isDoubleAngle }">
-                    <div class="player-slot">
+                  <div
+                    ref="playerContainerRef"
+                    class="player-container"
+                    :class="{ 'is-double-angle': isDoubleAngle, 'is-resizing': isResizingDoubleAngle }"
+                  >
+                    <div
+                      class="player-slot"
+                      :style="isDoubleAngle ? { flex: '0 0 auto', width: `calc(${doubleAngleLeftRatio}% - 5px)` } : null"
+                    >
                       <Vr180Player
                         v-if="activeMedia === 1 && currentPlayingFile"
                         ref="vrPlayer"
@@ -127,7 +134,16 @@
                         <span>Select a video file from the right list to play.</span>
                       </div>
                     </div>
-                    <div v-if="isDoubleAngle" class="player-slot">
+                    <div
+                      v-if="isDoubleAngle"
+                      class="double-angle-splitter"
+                      title="ドラッグして左右の幅比率を変更（ダブルクリックで50:50に戻す）"
+                      @pointerdown.prevent="startDoubleAngleResize"
+                      @dblclick="resetDoubleAngleRatio"
+                    >
+                      <span class="double-angle-splitter-handle"></span>
+                    </div>
+                    <div v-if="isDoubleAngle" class="player-slot" :style="{ flex: '1 1 0%' }">
                       <Vr180Player
                         v-if="activeMedia === 1 && currentPlayingFile"
                         ref="vrPlayerRight"
@@ -777,6 +793,8 @@ export default {
       carouselSlide: 0,
       hideRightPane: false,
       isDoubleAngle: false,
+      doubleAngleLeftRatio: 50,
+      isResizingDoubleAngle: false,
       prevHideRightPaneBeforeDouble: null,
       lastDriftSyncAt: 0,
       onlyWithVideos: false,
@@ -960,6 +978,7 @@ export default {
       this.actorHeaderObserver.disconnect()
       this.actorHeaderObserver = null
     }
+    this.stopDoubleAngleResize()
   },
   methods: {
     recordRecentCollectionActor (actor) {
@@ -1120,12 +1139,41 @@ export default {
         this.isDoubleAngle = true
         this.activeMedia = 1
       } else {
+        this.stopDoubleAngleResize()
         this.isDoubleAngle = false
         if (this.prevHideRightPaneBeforeDouble !== null) {
           this.hideRightPane = this.prevHideRightPaneBeforeDouble
           this.prevHideRightPaneBeforeDouble = null
         }
       }
+    },
+    startDoubleAngleResize (event) {
+      if (event && event.button !== undefined && event.button !== 0) return
+      if (!this.$refs.playerContainerRef) return
+      this.isResizingDoubleAngle = true
+      window.addEventListener('pointermove', this.onDoubleAngleResizeMove)
+      window.addEventListener('pointerup', this.stopDoubleAngleResize)
+      window.addEventListener('pointercancel', this.stopDoubleAngleResize)
+    },
+    onDoubleAngleResizeMove (event) {
+      if (!this.isResizingDoubleAngle) return
+      const container = this.$refs.playerContainerRef
+      if (!container) return
+      const rect = container.getBoundingClientRect()
+      if (rect.width <= 0) return
+      const pct = ((event.clientX - rect.left) / rect.width) * 100
+      this.doubleAngleLeftRatio = Math.min(85, Math.max(15, Math.round(pct * 10) / 10))
+    },
+    stopDoubleAngleResize () {
+      if (this.isResizingDoubleAngle) {
+        this.isResizingDoubleAngle = false
+      }
+      window.removeEventListener('pointermove', this.onDoubleAngleResizeMove)
+      window.removeEventListener('pointerup', this.stopDoubleAngleResize)
+      window.removeEventListener('pointercancel', this.stopDoubleAngleResize)
+    },
+    resetDoubleAngleRatio () {
+      this.doubleAngleLeftRatio = 50
     },
     syncRightPlayerInitial () {
       const left = this.$refs.vrPlayer
@@ -2047,7 +2095,36 @@ export default {
 
 .player-container.is-double-angle {
   flex-direction: row;
-  gap: 0.5rem;
+  gap: 0;
+}
+
+.player-container.is-resizing {
+  user-select: none;
+  cursor: col-resize;
+}
+
+.double-angle-splitter {
+  width: 10px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.double-angle-splitter-handle {
+  width: 4px;
+  height: 48px;
+  border-radius: 999px;
+  background: #475569;
+  transition: background 0.14s ease, height 0.14s ease;
+}
+
+.double-angle-splitter:hover .double-angle-splitter-handle,
+.player-container.is-resizing .double-angle-splitter-handle {
+  background: #00a8e1;
+  height: 64px;
 }
 
 .player-slot {
