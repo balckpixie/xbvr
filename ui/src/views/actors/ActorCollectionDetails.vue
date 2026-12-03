@@ -137,7 +137,7 @@
                     <div
                       v-if="isDoubleAngle"
                       class="double-angle-splitter"
-                      title="ドラッグして左右の幅比率を変更（ダブルクリックで50:50に戻す）"
+                      title="ドラッグして左右の幅比率を変更（ダブルクリックで30:70に戻す）"
                       @pointerdown.prevent="startDoubleAngleResize"
                       @dblclick="resetDoubleAngleRatio"
                     >
@@ -222,6 +222,26 @@
                   </button>
                 </div>
                 <div class="media-switcher-right">
+                  <div v-if="isDoubleAngle" class="double-angle-ratio-group">
+                    <button
+                      type="button"
+                      class="detail-toggle-btn double-angle-ratio-btn"
+                      :class="{ 'is-active': Math.abs(doubleAngleLeftRatio - 30) < 0.5 }"
+                      title="左右比率を 30:70 に設定"
+                      @click="doubleAngleLeftRatio = 30"
+                    >
+                      30:70
+                    </button>
+                    <button
+                      type="button"
+                      class="detail-toggle-btn double-angle-ratio-btn"
+                      :class="{ 'is-active': Math.abs(doubleAngleLeftRatio - 50) < 0.5 }"
+                      title="左右比率を 50:50 に設定"
+                      @click="doubleAngleLeftRatio = 50"
+                    >
+                      50:50
+                    </button>
+                  </div>
                   <button
                     type="button"
                     class="detail-toggle-btn double-angle-btn"
@@ -793,7 +813,7 @@ export default {
       carouselSlide: 0,
       hideRightPane: false,
       isDoubleAngle: false,
-      doubleAngleLeftRatio: 50,
+      doubleAngleLeftRatio: 30,
       isResizingDoubleAngle: false,
       prevHideRightPaneBeforeDouble: null,
       lastDriftSyncAt: 0,
@@ -1136,6 +1156,7 @@ export default {
       if (!this.isDoubleAngle) {
         this.prevHideRightPaneBeforeDouble = this.hideRightPane
         this.hideRightPane = true
+        this.doubleAngleLeftRatio = 30
         this.isDoubleAngle = true
         this.activeMedia = 1
       } else {
@@ -1173,7 +1194,7 @@ export default {
       window.removeEventListener('pointercancel', this.stopDoubleAngleResize)
     },
     resetDoubleAngleRatio () {
-      this.doubleAngleLeftRatio = 50
+      this.doubleAngleLeftRatio = 30
     },
     syncRightPlayerInitial () {
       const left = this.$refs.vrPlayer
@@ -2125,6 +2146,23 @@ export default {
 .player-container.is-resizing .double-angle-splitter-handle {
   background: #00a8e1;
   height: 64px;
+}
+
+.double-angle-ratio-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.double-angle-ratio-btn {
+  padding: 0 0.45rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.double-angle-ratio-btn.is-active {
+  background: #00a8e1;
+  border-color: #38bdf8;
+  color: #ffffff;
 }
 
 .player-slot {
