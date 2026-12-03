@@ -56,8 +56,8 @@ export async function getPoseLandmarker () {
         },
         runningMode: 'IMAGE',
         numPoses: 2,
-        minPoseDetectionConfidence: 0.35,
-        minPosePresenceConfidence: 0.35
+        minPoseDetectionConfidence: 0.45,
+        minPosePresenceConfidence: 0.45
       })
     } catch (e) {
       return await PoseLandmarker.createFromOptions(vision, {
@@ -67,8 +67,8 @@ export async function getPoseLandmarker () {
         },
         runningMode: 'IMAGE',
         numPoses: 2,
-        minPoseDetectionConfidence: 0.35,
-        minPosePresenceConfidence: 0.35
+        minPoseDetectionConfidence: 0.45,
+        minPosePresenceConfidence: 0.45
       })
     }
   })().catch(err => {
@@ -117,14 +117,13 @@ export async function detectBestFace (canvas, lastCenter = null) {
   return best
 }
 
-export async function detectBustByPose (canvas, lastCenter = null, verticalOffsetRatio = 0.30) {
+export async function detectBustByPose (canvas, lastCenter = null) {
   if (!canvas || canvas.width === 0 || canvas.height === 0) return null
   const landmarker = await getPoseLandmarker()
   const result = landmarker.detect(canvas)
   const poses = result && Array.isArray(result.landmarks) ? result.landmarks : []
   if (poses.length === 0) return null
 
-  const vOffset = Math.max(0.10, Math.min(0.55, Number(verticalOffsetRatio) || 0.30))
   let best = null
   let bestRank = -Infinity
 
@@ -137,27 +136,27 @@ export async function detectBustByPose (canvas, lastCenter = null, verticalOffse
     if (!lSh || !rSh) continue
 
     const shVis = Math.min(lSh.visibility ?? 1, rSh.visibility ?? 1)
-    if (shVis < 0.30) continue
+    if (shVis < 0.45) continue
 
-    // 広角検出パスでは肩が少し端にかかっても高精度に外挿できるため余裕を持たせる
-    const inBounds = (p) => p.x >= -0.15 && p.x <= 1.15 && p.y >= -0.15 && p.y <= 1.15
+    // 両肩が大きく画面外に外れている場合は骨格推定をスキップ（ONNX接写補正へフォールバック）
+    const inBounds = (p) => p.x >= 0.01 && p.x <= 0.99 && p.y >= 0.01 && p.y <= 0.99
     if (!inBounds(lSh) || !inBounds(rSh)) continue
 
     const sx = (lSh.x + rSh.x) * 0.5
     const sy = (lSh.y + rSh.y) * 0.5
     const shoulderW = Math.hypot(lSh.x - rSh.x, lSh.y - rSh.y)
-    if (shoulderW < 0.03) continue
+    if (shoulderW < 0.04) continue
 
     const lHip = lm[23]
     const rHip = lm[24]
     const hipVis = lHip && rHip ? Math.min(lHip.visibility ?? 0, rHip.visibility ?? 0) : 0
 
     let cx, cy, bustHeight
-    if (hipVis >= 0.30) {
+    if (hipVis >= 0.35) {
       const hx = (lHip.x + rHip.x) * 0.5
       const hy = (lHip.y + rHip.y) * 0.5
-      cx = sx + (hx - sx) * vOffset
-      cy = sy + (hy - sy) * vOffset
+      cx = sx + (hx - sx) * 0.30
+      cy = sy + (hy - sy) * 0.30
       const torsoH = Math.hypot(hx - sx, hy - sy)
       bustHeight = Math.max(shoulderW * 0.55, torsoH * 0.38)
     } else {
@@ -170,9 +169,8 @@ export async function detectBustByPose (canvas, lastCenter = null, verticalOffse
         downX = -downX
         downY = -downY
       }
-      const scale = vOffset / 0.30
-      cx = sx + downX * shoulderW * (0.42 * scale)
-      cy = sy + downY * shoulderW * (0.42 * scale)
+      cx = sx + downX * shoulderW * 0.42
+      cy = sy + downY * shoulderW * 0.42
       bustHeight = shoulderW * 0.55
     }
 
