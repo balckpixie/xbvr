@@ -165,11 +165,17 @@ export class VisualRoiTracker {
   /**
    * @param {HTMLCanvasElement} canvas 実ビューポート縮小キャンバス
    * @param {{cx:number, cy:number, width:number, height:number}|null} predictedBox 3Dカメラ動き補償済みの予測ROI
+   * @param {{radiusScale?:number, spatialWeight?:number, allowTemplateUpdate?:boolean, maxJumpNorm?:number}} [options]
    */
-  update (canvas, predictedBox = null) {
+  update (canvas, predictedBox = null, options = {}) {
     if (!this.initialized || !this.roi || !canvas) return null
     const frame = extractYCbCr(canvas)
     if (!frame) return null
+
+    const radiusScale = Math.max(0.25, Math.min(1.2, options.radiusScale ?? 1.0))
+    const spatialWeight = Math.max(0.15, Math.min(0.8, options.spatialWeight ?? 0.30))
+    const allowTemplateUpdate = options.allowTemplateUpdate !== false
+    const maxJumpNorm = Math.max(0.03, Math.min(0.25, options.maxJumpNorm ?? 0.10))
 
     const { w, h } = frame
     const refBox = predictedBox || this.roi
@@ -178,9 +184,9 @@ export class VisualRoiTracker {
     const baseBw = Math.max(12, Math.min(w * 0.78, refBox.width * w))
     const baseBh = Math.max(12, Math.min(h * 0.78, refBox.height * h))
 
-    // カメラ動き補償済みのため、探索範囲は予測中心の近傍（±8〜20px）に限定し遠方への誤ジャンプを防止
-    const radiusX = Math.max(8, Math.min(20, Math.round(baseBw * 0.28)))
-    const radiusY = Math.max(8, Math.min(18, Math.round(baseBh * 0.28)))
+    // カメラ動き補償済みのため、探索範囲は予測中心の近傍に限定（初動時はさらに狭く抑制）
+    const radiusX = Math.max(4, Math.min(18, Math.round(baseBw * 0.25 * radiusScale)))
+    const radiusY = Math.max(4, Math.min(16, Math.round(baseBh * 0.25 * radiusScale)))
     const invRx2 = 1 / (radiusX * radiusX + 1e-4)
     const invRy2 = 1 / (radiusY * radiusY + 1e-4)
 
@@ -199,8 +205,8 @@ export class VisualRoiTracker {
         if (cx < baseBw * 0.25 || cx > w - baseBw * 0.25) continue
         if (!samplePatch(frame, cx, cy, baseBw, baseBh, this.scratch)) continue
         const { score } = comparePatch(this.scratch, this.template)
-        // 予測中心に近い候補を緩やかに優先（MOSSE のコサイン窓相当）
-        const spatialPrior = Math.exp(-0.22 * (dx * dx * invRx2 + ny2))
+        // 予測中心に近い候補を優先（初動時は強く中心に留める）
+        const spatialPrior = Math.exp(-spatialWeight * (dx * dx * invRx2 + ny2))
         const ranked = score * spatialPrior
         if (ranked > bestRanked) {
           bestRanked = ranked
@@ -233,7 +239,7 @@ export class VisualRoiTracker {
           const { score } = comparePatch(this.scratch, this.template)
           const rdx = cx - baseCx
           const rdy = cy - baseCy
-          const spatialPrior = Math.exp(-0.22 * (rdx * rdx * invRx2 + rdy * rdy * invRy2))
+          const spatialPrior = Math.exp(-spatialWeight * (rdx * rdx * invRx2 + rdy * rdy * invRy2))
           const ranked = score * spatialPrior * scalePrior
           if (ranked > refinedRanked) {
             refinedRanked = ranked
@@ -244,6 +250,18 @@ export class VisualRoiTracker {
           }
         }
       }
+    }
+
+    // 1ステップあたりの移動量を抑制（初動の急ジャンプ防止）
+    const maxShiftX = maxJumpNorm * w
+    const maxShiftY = maxJumpNorm * h
+    const shiftX = refinedCx - baseCx
+    const shiftY = refinedCy - baseCy
+    if (Math.abs(shiftX) > maxShiftX) {
+      refinedCx = baseCx + Math.sign(shiftX) * maxShiftX
+    }
+    if (Math.abs(shiftY) > maxShiftY) {
+      refinedCy = baseCy + Math.sign(shiftY) * maxShiftY
     }
 
     // 3. 不変アンカー（Step 2 骨格初期化時の本来のバスト見た目）との照合で誤吸着・ドリフトを厳格に遮断
@@ -265,9 +283,9 @@ export class VisualRoiTracker {
 
     this.lostCount = 0
 
-    // 高信頼かつアンカーとも強く一致する場合のみテンプレートを微調整（背景へのドリフトを防止）
-    if (refinedScore >= 0.76 && anchorCmp.score >= 0.68) {
-      const lr = 0.05
+    // 高信頼かつアンカーとも強く一致する場合のみテンプレートを微調整（初動は更新停止してドリフト防止）
+    if (allowTemplateUpdate && refinedScore >= 0.78 && anchorCmp.score >= 0.70) {
+      const lr = 0.04
       let sumSq = 0
       for (let i = 0; i < PATCH_LEN; i++) {
         const yv = this.template.yNorm[i] * (1 - lr) + this.scratch.yNorm[i] * lr

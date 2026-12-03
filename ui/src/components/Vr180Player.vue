@@ -600,6 +600,9 @@ export default {
       roiCanvas: null,
       roiCtx: null,
       roiTracker: null,
+      roiWorldPoint: null,
+      roiLastFov: null,
+      roiStepCount: 0,
       vr: { 
         renderer: null, 
         scene: null, 
@@ -941,6 +944,7 @@ export default {
       if (this.roiTracker) this.roiTracker.reset();
       this.roiWorldPoint = null;
       this.roiLastFov = null;
+      this.roiStepCount = 0;
       this.faceTrackSmoothHeight = null;
       this.faceTrackZoomTriggerCount = 0;
       this.faceTrackTargetAngles = null;
@@ -993,6 +997,7 @@ export default {
       if (this.roiTracker) this.roiTracker.reset();
       this.roiWorldPoint = null;
       this.roiLastFov = null;
+      this.roiStepCount = 0;
     },
     /**
      * 検出画像上の正規化座標 (cx, cy) を 3D 球体スクリーン(半径1000)上のワールド座標へ逆投影する
@@ -1187,13 +1192,28 @@ export default {
           );
           if (poseResult) {
             this.faceTrackPoseMissCount = 0;
+            this.roiStepCount = 0;
             this.faceTrackBustMode = 'pose';
-            // Step 2: ズームで肩が外れる直前に備え、実カメラ側の ROI トラッカーを最新矩形＋3D球面位置で初期化
-            if (hasRealRoiFrame && this.roiTracker && realCamSnapshot) {
+            // Step 2: 安定な骨格検出時のみ実カメラ側 ROI トラッカーを最新化（見切れ直前の不安定フレームでは上書きしない）
+            if (hasRealRoiFrame && this.roiTracker && realCamSnapshot && poseResult.score >= 0.48) {
               const realBox = this.projectWideBoxToRealCamera(poseResult, wideCamSnapshot, realCamSnapshot);
-              if (realBox && this.roiTracker.init(this.roiCanvas, realBox)) {
-                this.roiWorldPoint = this.screenToSpherePoint(poseResult.cx, poseResult.cy, wideCamSnapshot);
-                this.roiLastFov = realCamSnapshot.fov;
+              if (
+                realBox &&
+                realBox.cx >= 0.15 && realBox.cx <= 0.85 &&
+                realBox.cy >= 0.15 && realBox.cy <= 0.85 &&
+                realBox.width >= 0.10 && realBox.height >= 0.10 &&
+                realBox.width <= 0.72 && realBox.height <= 0.72
+              ) {
+                const focusedBox = {
+                  cx: realBox.cx,
+                  cy: realBox.cy,
+                  width: Math.max(0.10, realBox.width * 0.78),
+                  height: Math.max(0.10, realBox.height * 0.78)
+                };
+                if (this.roiTracker.init(this.roiCanvas, focusedBox)) {
+                  this.roiWorldPoint = this.screenToSpherePoint(poseResult.cx, poseResult.cy, wideCamSnapshot);
+                  this.roiLastFov = realCamSnapshot.fov;
+                }
               }
             }
             return { box: poseResult, useRealCam: false };
@@ -1201,24 +1221,34 @@ export default {
           this.faceTrackPoseMissCount += 1;
         }
 
-        // Step 3: 骨格が見つからない（ズーム拡大中など）場合は 3D カメラ動き補償付き高速 ROI トラッカーで追従
+        // 瞬間的な骨格検出抜け（1フレーム目）では直前の目標位置をホールドし、ROI への誤切り替えを防ぐ
+        if (this.bustUsePose && this.faceTrackPoseMissCount === 1 && this.roiTracker && this.roiTracker.initialized) {
+          return { hold: true };
+        }
+
+        // Step 3: 骨格を連続で見失った場合は 3D カメラ動き補償付き高速 ROI トラッカーで追従
         if (this.bustUsePose && hasRealRoiFrame && realCamSnapshot && this.roiTracker && this.roiTracker.initialized) {
+          this.roiStepCount += 1;
+          const isWarmup = this.roiStepCount <= 5;
           const predictedBox = this.predictRoiBoxOnRealCamera(realCamSnapshot);
           const roiRes = predictedBox
-            ? this.roiTracker.update(this.roiCanvas, predictedBox)
+            ? this.roiTracker.update(this.roiCanvas, predictedBox, isWarmup
+                ? { radiusScale: 0.45, spatialWeight: 0.50, allowTemplateUpdate: false, maxJumpNorm: 0.04 }
+                : { radiusScale: 0.85, spatialWeight: 0.35, allowTemplateUpdate: true, maxJumpNorm: 0.07 })
             : { lost: true, lostCount: (this.roiTracker.lostCount += 1), score: 0 };
 
           if (roiRes && !roiRes.lost) {
             this.faceTrackBustMode = 'roi';
             this.roiWorldPoint = this.screenToSpherePoint(roiRes.cx, roiRes.cy, realCamSnapshot);
             this.roiLastFov = realCamSnapshot.fov;
-            return { box: roiRes, useRealCam: true };
+            return { box: roiRes, useRealCam: true, isWarmup };
           }
           // Step 4: ROI トラッカーもロストしたらフェイルセーフで自動ズームアウトし Step 1 へ復帰
           if (roiRes && roiRes.lost && roiRes.lostCount >= 3) {
             this.roiTracker.reset();
             this.roiWorldPoint = null;
             this.roiLastFov = null;
+            this.roiStepCount = 0;
             this.faceTrackBustMode = 'recover';
             this.faceTrackDetected = false;
             this.faceTrackTargetAngles = null;
@@ -1249,6 +1279,10 @@ export default {
       runDetection()
         .then(result => {
           if (!this.isFaceTracking || this.faceTrackTargetType !== requestedType) return;
+          if (result && result.hold) {
+            this.faceTrackDetected = true;
+            return;
+          }
           if (!result || !result.box) {
             this.faceTrackDetected = false;
             return;
@@ -1263,18 +1297,19 @@ export default {
 
           const rawErrX = face.cx - 0.5;
           const rawErrY = face.cy - 0.5;
-          const errThreshold = result.useRealCam ? 0.025 : 0.015;
+          const errThreshold = result.useRealCam ? (result.isWarmup ? 0.055 : 0.04) : 0.015;
           if (Math.abs(rawErrX) >= errThreshold || Math.abs(rawErrY) >= errThreshold) {
             const exactTarget = this.screenToTargetSpherical(face.cx, face.cy, sourceCam, orbitRadius);
             if (exactTarget) {
-              // 検出ノイズによる目標の跳ねを抑えるため、前回目標と緩やかにブレンド
+              // ROI 初動は急発進を抑えるためブレンド率を低く抑える
+              const blend = result.useRealCam ? (result.isWarmup ? 0.18 : 0.35) : 0.65;
               if (this.faceTrackTargetAngles) {
                 let dT = exactTarget.theta - this.faceTrackTargetAngles.theta;
                 while (dT > Math.PI) dT -= Math.PI * 2;
                 while (dT < -Math.PI) dT += Math.PI * 2;
                 this.faceTrackTargetAngles = {
-                  theta: this.faceTrackTargetAngles.theta + dT * 0.65,
-                  phi: Math.max(0.15, Math.min(Math.PI - 0.15, this.faceTrackTargetAngles.phi + (exactTarget.phi - this.faceTrackTargetAngles.phi) * 0.65))
+                  theta: this.faceTrackTargetAngles.theta + dT * blend,
+                  phi: Math.max(0.15, Math.min(Math.PI - 0.15, this.faceTrackTargetAngles.phi + (exactTarget.phi - this.faceTrackTargetAngles.phi) * blend))
                 };
               } else {
                 this.faceTrackTargetAngles = exactTarget;
@@ -1282,7 +1317,8 @@ export default {
             }
           }
 
-          if (this.faceTrackAutoZoom && face.height > 0.02) {
+          // ROI 追従中はサイズ揺れによるズーム暴れを防ぐため自動ズーム更新をホールド
+          if (!result.useRealCam && this.faceTrackAutoZoom && face.height > 0.02) {
             // 広角検出時は実カメラFOVでの見かけサイズへ換算してから平滑化
             const { cam: liveCam } = this.getFaceTrackCameraAndControls();
             const liveFov = liveCam ? liveCam.fov : this.currentFov;
