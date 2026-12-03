@@ -68,23 +68,26 @@
         <div class="loader"></div>
       </div>
 
-      <!-- 顔追従ステータスバッジ -->
-      <button
-        v-if="viewMode === 'vr' && isFaceTracking"
-        type="button"
-        class="face-track-badge"
-        :class="{ 'is-locked': faceTrackDetected }"
-        title="クリックして顔追従・拡大縮小率チューニングを開く"
-        @mousedown.stop
-        @mouseup.stop
-        @pointerdown.stop
-        @pointerup.stop
-        @click.stop="isZoomTuningMode = !isZoomTuningMode"
-      >
-        <span class="face-track-dot"></span>
-        <span>{{ faceTrackBadgeLabel }} {{ doubleAngle ? (faceTrackPane === 'right' ? '(右)' : '(左)') : '' }}</span>
-        <span v-if="faceTrackAutoZoom" class="face-track-badge-ratio">{{ Math.round(faceTrackTargetRatio * 100) }}%</span>
-      </button>
+      <!-- 顔・バスト・全身追従ステータスバッジ（ダブルアングル時は左右独立表示） -->
+      <div v-if="viewMode === 'vr' && isAnyPaneTracking" class="face-track-badges">
+        <button
+          v-for="paneKey in activeTrackPanes"
+          :key="paneKey"
+          type="button"
+          class="face-track-badge"
+          :class="{ 'is-locked': paneTrack[paneKey].detected }"
+          title="クリックしてこの画面の追従・拡大縮小率チューニングを開く"
+          @mousedown.stop
+          @mouseup.stop
+          @pointerdown.stop
+          @pointerup.stop
+          @click.stop="onBadgeClick(paneKey)"
+        >
+          <span class="face-track-dot"></span>
+          <span>{{ getBadgeLabelForPane(paneKey) }}{{ doubleAngle ? (paneKey === 'right' ? ' (右)' : ' (左)') : '' }}</span>
+          <span v-if="faceTrackAutoZoom" class="face-track-badge-ratio">{{ Math.round(paneTrack[paneKey].targetRatio * 100) }}%</span>
+        </button>
+      </div>
 
       <!-- 拡大縮小率チューニングHUD -->
       <div
@@ -152,8 +155,30 @@
 
         <!-- 顔・バスト追従 & 自動ズーム チューニング -->
         <div class="face-tuning-section">
+          <div v-if="doubleAngle" class="zoom-tuning-label mb-1">
+            <span>追従設定対象</span>
+            <div class="face-tuning-toggles">
+              <button
+                type="button"
+                class="face-mini-btn"
+                :class="{ 'is-active': faceTrackPane === 'left' }"
+                @click.stop="setFaceTrackPane('left')"
+              >
+                左画面{{ paneTrack.left.enabled ? '●' : '' }}
+              </button>
+              <button
+                type="button"
+                class="face-mini-btn"
+                :class="{ 'is-active': faceTrackPane === 'right' }"
+                @click.stop="setFaceTrackPane('right')"
+              >
+                右画面{{ paneTrack.right.enabled ? '●' : '' }}
+              </button>
+            </div>
+          </div>
+
           <div class="zoom-tuning-label">
-            <span>自動追従</span>
+            <span>自動追従{{ doubleAngle ? (faceTrackPane === 'right' ? ' (右)' : ' (左)') : '' }}</span>
             <div class="face-tuning-toggles">
               <button
                 type="button"
@@ -254,28 +279,6 @@
               <span>上め (15%)</span>
               <span>標準 (45%)</span>
               <span>下め (55%)</span>
-            </div>
-          </div>
-
-          <div v-if="doubleAngle" class="zoom-tuning-label mt-1">
-            <span>追従エリア</span>
-            <div class="face-tuning-toggles">
-              <button
-                type="button"
-                class="face-mini-btn"
-                :class="{ 'is-active': faceTrackPane === 'left' }"
-                @click.stop="setFaceTrackPane('left')"
-              >
-                左画面
-              </button>
-              <button
-                type="button"
-                class="face-mini-btn"
-                :class="{ 'is-active': faceTrackPane === 'right' }"
-                @click.stop="setFaceTrackPane('right')"
-              >
-                右画面
-              </button>
             </div>
           </div>
 
@@ -496,6 +499,28 @@
               <span class="mode-badge">MIN</span>
             </button>
             
+            <!-- ダブルアングル時: 追従ボタンの操作対象ペイン切替 (L / R) -->
+            <div v-if="viewMode === 'vr' && doubleAngle" class="pane-select-group" title="追従ボタンの操作対象画面を切替">
+              <button
+                type="button"
+                class="ctrl-btn mode-toggle-btn pane-select-btn"
+                :class="{ 'is-active': faceTrackPane === 'left', 'is-tracking-on': paneTrack.left.enabled }"
+                @click.stop="setFaceTrackPane('left')"
+                title="左画面の追従設定を操作"
+              >
+                <span class="mode-badge">L</span>
+              </button>
+              <button
+                type="button"
+                class="ctrl-btn mode-toggle-btn pane-select-btn"
+                :class="{ 'is-active': faceTrackPane === 'right', 'is-tracking-on': paneTrack.right.enabled }"
+                @click.stop="setFaceTrackPane('right')"
+                title="右画面の追従設定を操作"
+              >
+                <span class="mode-badge">R</span>
+              </button>
+            </div>
+
             <!-- 顔自動追従 ON/OFF ボタン -->
             <button
               v-if="viewMode === 'vr'"
@@ -585,6 +610,53 @@ import { detectBestFace, detectBustByPose, detectBodyByPose } from '@/utils/face
 import { detectBestBust } from '@/utils/bustTracker';
 import { VisualRoiTracker } from '@/utils/roiTracker';
 
+function createPaneTrackConfig (defaultType = 'face') {
+  const ratioFace = 0.60;
+  const ratioBust = 0.45;
+  const ratioBody = 0.80;
+  const targetRatio = defaultType === 'body' ? ratioBody : (defaultType === 'bust' ? ratioBust : ratioFace);
+  return {
+    enabled: false,
+    targetType: defaultType,
+    targetRatio,
+    ratioFace,
+    ratioBust,
+    ratioBody,
+    detected: false,
+    bustMode: 'pose'
+  };
+}
+
+function createPaneRuntime () {
+  return {
+    lastDetectAt: 0,
+    lastOnnxAt: 0,
+    poseMissCount: 0,
+    poseSpikeCount: 0,
+    poseRecoverCount: 0,
+    instabilityScore: 0,
+    lastDelta: null,
+    recoverUntil: 0,
+    lastCorrectionAt: 0,
+    lastPoseAt: 0,
+    lastStepAt: 0,
+    pauseUntil: 0,
+    lastCenter: null,
+    smoothHeight: null,
+    zoomTriggerCount: 0,
+    targetAngles: null,
+    targetFov: null,
+    roiWorldPoint: null,
+    roiLastFov: null,
+    roiStepCount: 0,
+    roiAnchorAngles: null,
+    poseCorrectionActive: false,
+    roiCanvas: null,
+    roiCtx: null,
+    roiTracker: null
+  };
+}
+
 export default {
   props: {
     // fileId: { type: Number, default: null } // 廃止
@@ -626,48 +698,26 @@ export default {
       tuningMaxDist: 1200,
       activePane: 'left',
       isResizingSplit: false,
-      isFaceTracking: false,
-      faceTrackTargetType: 'face', // 'face' | 'bust' | 'body'
       bustUsePose: true,
       bustUseOnnx: false,
       bustVerticalOffset: 0.45,
       bustAutoOffset: true,
       faceTrackAutoZoom: true,
-      faceTrackTargetRatio: 0.60,
-      faceTrackRatioFace: 0.60,
-      faceTrackRatioBust: 0.45,
-      faceTrackRatioBody: 0.80,
       faceTrackSpeed: 1.8,
       faceTrackZoomSpeed: 0.8,
       faceTrackZoomDeadzone: 0.12,
       faceTrackPane: 'left',
-      faceTrackDetected: false,
       faceTrackBusy: false,
-      faceTrackLastDetectAt: 0,
-      faceTrackLastOnnxAt: 0,
-      faceTrackPoseMissCount: 0,
-      faceTrackPoseSpikeCount: 0,
-      faceTrackPoseRecoverCount: 0,
-      faceTrackInstabilityScore: 0,
-      faceTrackLastDelta: null,
-      faceTrackRecoverUntil: 0,
-      faceTrackLastCorrectionAt: 0,
-      faceTrackLastPoseAt: 0,
-      roiAnchorAngles: null,
-      poseCorrectionActive: false,
-      faceTrackBustMode: 'pose', // 'pose' | 'roi' | 'onnx' | 'recover'
-      faceTrackLastStepAt: 0,
-      faceTrackPauseUntil: 0,
-      faceTrackLastCenter: null,
-      faceTrackSmoothHeight: null,
-      faceTrackZoomTriggerCount: 0,
-      faceTrackTargetAngles: null,
-      faceTrackTargetFov: null,
       faceTrackCanvas: null,
       faceTrackCtx: null,
-      roiCanvas: null,
-      roiCtx: null,
-      roiTracker: null,
+      paneTrack: {
+        left: createPaneTrackConfig('face'),
+        right: createPaneTrackConfig('face')
+      },
+      paneRuntime: {
+        left: createPaneRuntime(),
+        right: createPaneRuntime()
+      },
       roiWorldPoint: null,
       roiLastFov: null,
       roiStepCount: 0,
@@ -711,6 +761,9 @@ export default {
       if (!enabled) {
         this.activePane = 'left';
         this.faceTrackPane = 'left';
+        this.paneTrack.right.enabled = false;
+        this.resetTrackingRuntimeState('right');
+        this.syncRearMeshForTracking();
         this.stopSplitResize();
       } else if (this.vr.cameraRight && this.vr.controlsRight) {
         const targetFov = this.isDistortionCorrected ? this.correctedFov : this.defaultFov;
@@ -744,6 +797,48 @@ export default {
     totalZoomLabel() {
       return `${this.totalZoomRatio.toFixed(2)}x`;
     },
+    selectedTrackPane() {
+      return this.doubleAngle && this.faceTrackPane === 'right' ? 'right' : 'left';
+    },
+    isFaceTracking: {
+      get() {
+        return this.paneTrack[this.selectedTrackPane].enabled;
+      },
+      set(val) {
+        this.paneTrack[this.selectedTrackPane].enabled = !!val;
+      }
+    },
+    faceTrackTargetType: {
+      get() {
+        return this.paneTrack[this.selectedTrackPane].targetType;
+      },
+      set(val) {
+        this.paneTrack[this.selectedTrackPane].targetType = val;
+      }
+    },
+    faceTrackTargetRatio: {
+      get() {
+        return this.paneTrack[this.selectedTrackPane].targetRatio;
+      },
+      set(val) {
+        this.paneTrack[this.selectedTrackPane].targetRatio = val;
+      }
+    },
+    faceTrackDetected() {
+      return this.paneTrack[this.selectedTrackPane].detected;
+    },
+    faceTrackBustMode() {
+      return this.paneTrack[this.selectedTrackPane].bustMode;
+    },
+    isAnyPaneTracking() {
+      return this.paneTrack.left.enabled || (this.doubleAngle && this.paneTrack.right.enabled);
+    },
+    activeTrackPanes() {
+      const list = [];
+      if (this.paneTrack.left.enabled) list.push('left');
+      if (this.doubleAngle && this.paneTrack.right.enabled) list.push('right');
+      return list;
+    },
     targetSizeLabel() {
       if (this.faceTrackTargetType === 'body') return '全身サイズ目標 (ズーム率)';
       if (this.faceTrackTargetType === 'bust') return 'バストサイズ目標 (ズーム率)';
@@ -755,12 +850,7 @@ export default {
       return '標準 (60%)';
     },
     faceTrackBadgeLabel() {
-      if (this.faceTrackTargetType === 'face') return '顔追従';
-      const prefix = this.faceTrackTargetType === 'body' ? '全身追従' : 'バスト追従';
-      if (this.faceTrackBustMode === 'roi') return `${prefix}(ROI)`;
-      if (this.faceTrackBustMode === 'onnx') return `${prefix}(ONNX)`;
-      if (this.faceTrackBustMode === 'recover') return `${prefix}(再探索)`;
-      return `${prefix}(骨格)`;
+      return this.getBadgeLabelForPane(this.selectedTrackPane);
     }
   },
   mounted() {
@@ -860,7 +950,8 @@ export default {
       this.vr.cameraRight.position.set(100, 0, 0);
       this.vr.cameraRight.lookAt(0, 0, 0);
       this.vr.detectCamera = new THREE.PerspectiveCamera(85, 4 / 3, 1, 20000);
-      this.roiTracker = new VisualRoiTracker();
+      this.paneRuntime.left.roiTracker = new VisualRoiTracker();
+      this.paneRuntime.right.roiTracker = new VisualRoiTracker();
     },
 
     setupOrbitControls(controls) {
@@ -1013,10 +1104,14 @@ export default {
       this.minFov = 15;
       this.maxFov = 100;
       this.isFovZoomMode = false;
-      this.faceTrackRatioFace = 0.60;
-      this.faceTrackRatioBust = 0.45;
-      this.faceTrackRatioBody = 0.80;
-      this.faceTrackTargetRatio = this.getDefaultRatioForType(this.faceTrackTargetType);
+      ;['left', 'right'].forEach(p => {
+        const cfg = this.paneTrack[p];
+        cfg.ratioFace = 0.60;
+        cfg.ratioBust = 0.45;
+        cfg.ratioBody = 0.80;
+        cfg.targetRatio = this.getDefaultRatioForType(cfg.targetType, p);
+        this.resetTrackingRuntimeState(p);
+      });
       this.faceTrackSpeed = 1.8;
       this.faceTrackZoomSpeed = 0.8;
       this.faceTrackZoomDeadzone = 0.12;
@@ -1024,73 +1119,97 @@ export default {
       this.bustUseOnnx = false;
       this.bustVerticalOffset = 0.45;
       this.bustAutoOffset = true;
-      if (this.roiTracker) this.roiTracker.reset();
-      this.roiWorldPoint = null;
-      this.roiLastFov = null;
-      this.roiStepCount = 0;
-      this.faceTrackSmoothHeight = null;
-      this.faceTrackZoomTriggerCount = 0;
-      this.faceTrackTargetAngles = null;
-      this.faceTrackTargetFov = null;
       this.onRecenter();
       this.updateControlsDistanceLimits();
       this.currentDistance = 100;
       this.needsUpdate = true;
     },
-    toggleFaceTracking() {
-      this.isFaceTracking = !this.isFaceTracking;
-      this.resetTrackingRuntimeState();
-      this.faceTrackPauseUntil = 0;
-      if (this.isFaceTracking) {
-        this.rearVisibleBeforeFaceTrack = this.isRearVisible;
+    syncRearMeshForTracking() {
+      if (this.isAnyPaneTracking) {
+        if (this.rearVisibleBeforeFaceTrack === null) {
+          this.rearVisibleBeforeFaceTrack = this.isRearVisible;
+        }
         if (this.isRearVisible) {
           this.setRearMeshVisible(false);
         }
-        this.needsUpdate = true;
       } else {
         if (this.rearVisibleBeforeFaceTrack === true) {
           this.setRearMeshVisible(true);
         }
         this.rearVisibleBeforeFaceTrack = null;
       }
+    },
+    toggleFaceTracking(pane = null) {
+      const targetPane = pane || this.selectedTrackPane;
+      const cfg = this.paneTrack[targetPane];
+      cfg.enabled = !cfg.enabled;
+      this.resetTrackingRuntimeState(targetPane);
+      this.paneRuntime[targetPane].pauseUntil = 0;
+      this.syncRearMeshForTracking();
+      if (cfg.enabled) {
+        this.needsUpdate = true;
+      }
       this.handleMouseMove();
     },
-    getDefaultRatioForType(type) {
-      if (type === 'body') return this.faceTrackRatioBody;
-      if (type === 'bust') return this.faceTrackRatioBust;
-      return this.faceTrackRatioFace;
+    getDefaultRatioForType(type, pane = null) {
+      const cfg = this.paneTrack[pane || this.selectedTrackPane];
+      if (type === 'body') return cfg.ratioBody;
+      if (type === 'bust') return cfg.ratioBust;
+      return cfg.ratioFace;
     },
     toggleTrackingMode(type) {
       const next = (type === 'bust' || type === 'body') ? type : 'face';
-      if (this.isFaceTracking && this.faceTrackTargetType === next) {
-        this.toggleFaceTracking();
+      const targetPane = this.selectedTrackPane;
+      const cfg = this.paneTrack[targetPane];
+      if (cfg.enabled && cfg.targetType === next) {
+        this.toggleFaceTracking(targetPane);
         return;
       }
-      if (this.faceTrackTargetType !== next) {
-        this.setFaceTrackTargetType(next);
+      if (cfg.targetType !== next) {
+        this.setFaceTrackTargetType(next, targetPane);
       }
-      if (!this.isFaceTracking) {
-        this.toggleFaceTracking();
+      if (!cfg.enabled) {
+        this.toggleFaceTracking(targetPane);
       }
+    },
+    onBadgeClick(paneKey) {
+      const target = paneKey === 'right' && this.doubleAngle ? 'right' : 'left';
+      if (this.isZoomTuningMode && this.faceTrackPane === target) {
+        this.isZoomTuningMode = false;
+      } else {
+        this.faceTrackPane = target;
+        this.isZoomTuningMode = true;
+      }
+      this.handleMouseMove();
+    },
+    getBadgeLabelForPane(paneKey) {
+      const cfg = this.paneTrack[paneKey] || this.paneTrack.left;
+      if (cfg.targetType === 'face') return '顔追従';
+      const prefix = cfg.targetType === 'body' ? '全身追従' : 'バスト追従';
+      if (cfg.bustMode === 'roi') return `${prefix}(ROI)`;
+      if (cfg.bustMode === 'onnx') return `${prefix}(ONNX)`;
+      if (cfg.bustMode === 'recover') return `${prefix}(再探索)`;
+      return `${prefix}(骨格)`;
     },
     setFaceTrackPane(pane) {
       this.faceTrackPane = pane === 'right' && this.doubleAngle ? 'right' : 'left';
-      this.resetTrackingRuntimeState();
       this.needsUpdate = true;
     },
-    setFaceTrackTargetType(type) {
+    setFaceTrackTargetType(type, pane = null) {
       const next = (type === 'bust' || type === 'body') ? type : 'face';
-      if (this.faceTrackTargetType === next) return;
-      if (this.faceTrackTargetType === 'bust') {
-        this.faceTrackRatioBust = this.faceTrackTargetRatio;
-      } else if (this.faceTrackTargetType === 'body') {
-        this.faceTrackRatioBody = this.faceTrackTargetRatio;
+      const targetPane = pane || this.selectedTrackPane;
+      const cfg = this.paneTrack[targetPane];
+      if (cfg.targetType === next) return;
+      if (cfg.targetType === 'bust') {
+        cfg.ratioBust = cfg.targetRatio;
+      } else if (cfg.targetType === 'body') {
+        cfg.ratioBody = cfg.targetRatio;
       } else {
-        this.faceTrackRatioFace = this.faceTrackTargetRatio;
+        cfg.ratioFace = cfg.targetRatio;
       }
-      this.faceTrackTargetRatio = this.getDefaultRatioForType(next);
-      this.faceTrackTargetType = next;
-      this.resetTrackingRuntimeState();
+      cfg.targetRatio = this.getDefaultRatioForType(next, targetPane);
+      cfg.targetType = next;
+      this.resetTrackingRuntimeState(targetPane);
       this.needsUpdate = true;
     },
     toggleBustEngine(engine) {
@@ -1099,40 +1218,42 @@ export default {
       } else {
         this.bustUseOnnx = !this.bustUseOnnx;
       }
-      this.resetTrackingRuntimeState();
+      this.resetTrackingRuntimeState('left');
+      this.resetTrackingRuntimeState('right');
       this.needsUpdate = true;
     },
-    resetTrackingRuntimeState() {
-      this.faceTrackDetected = false;
-      this.faceTrackLastCenter = null;
-      this.faceTrackSmoothHeight = null;
-      this.faceTrackZoomTriggerCount = 0;
-      this.faceTrackPoseMissCount = 0;
-      this.faceTrackPoseSpikeCount = 0;
-      this.faceTrackPoseRecoverCount = 0;
-      this.faceTrackInstabilityScore = 0;
-      this.faceTrackLastDelta = null;
-      this.faceTrackRecoverUntil = 0;
-      this.faceTrackLastCorrectionAt = 0;
-      this.faceTrackLastPoseAt = 0;
-      this.roiAnchorAngles = null;
-      this.poseCorrectionActive = false;
-      this.faceTrackBustMode = 'pose';
-      this.faceTrackTargetAngles = null;
-      this.faceTrackTargetFov = null;
-      this.faceTrackLastStepAt = performance.now();
-      if (this.roiTracker) this.roiTracker.reset();
-      this.roiWorldPoint = null;
-      this.roiLastFov = null;
-      this.roiStepCount = 0;
-      this.roiAnchorAngles = null;
-      this.poseCorrectionActive = false;
+    resetTrackingRuntimeState(pane = null) {
+      const targetPane = pane || this.selectedTrackPane;
+      const cfg = this.paneTrack[targetPane];
+      const rt = this.paneRuntime[targetPane];
+      cfg.detected = false;
+      cfg.bustMode = 'pose';
+      rt.lastCenter = null;
+      rt.smoothHeight = null;
+      rt.zoomTriggerCount = 0;
+      rt.poseMissCount = 0;
+      rt.poseSpikeCount = 0;
+      rt.poseRecoverCount = 0;
+      rt.instabilityScore = 0;
+      rt.lastDelta = null;
+      rt.recoverUntil = 0;
+      rt.lastCorrectionAt = 0;
+      rt.lastPoseAt = 0;
+      rt.targetAngles = null;
+      rt.targetFov = null;
+      rt.lastStepAt = performance.now();
+      if (rt.roiTracker) rt.roiTracker.reset();
+      rt.roiWorldPoint = null;
+      rt.roiLastFov = null;
+      rt.roiStepCount = 0;
+      rt.roiAnchorAngles = null;
+      rt.poseCorrectionActive = false;
     },
     /**
      * カメラが大きく動いたときの現在角度取得用ヘルパー
      */
-    getCurrentCameraSpherical() {
-      const { cam, ctrl } = this.getFaceTrackCameraAndControls();
+    getCurrentCameraSpherical(pane = null) {
+      const { cam, ctrl } = this.getFaceTrackCameraAndControls(pane || this.selectedTrackPane);
       if (!cam || !ctrl) return null;
       const offset = new THREE.Vector3().subVectors(cam.position, ctrl.target);
       const sph = new THREE.Spherical().setFromVector3(offset);
@@ -1144,10 +1265,10 @@ export default {
      * - カメラ水平: スライダー基準値 (デフォルト 45%)
      * - カメラ下向き最大: 50% (0.50、基準値+5%以上・上限55%) へ補間
      */
-    getEffectiveBustOffset() {
+    getEffectiveBustOffset(pane = null) {
       const base = Math.max(0.15, Math.min(0.55, Number(this.bustVerticalOffset) || 0.45));
       if (!this.bustAutoOffset) return base;
-      const cur = this.getCurrentCameraSpherical();
+      const cur = this.getCurrentCameraSpherical(pane);
       if (!cur) return base;
       // phi > PI/2: カメラ上向き（見上げ）→ 15%側へ縮小、phi < PI/2: カメラ下向き（見下ろし）→ 50%側へ拡大
       const pitchRad = cur.phi - Math.PI * 0.5;
@@ -1161,9 +1282,9 @@ export default {
     /**
      * 基準角度からカメラが大きく動いたか判定する（rad）
      */
-    hasCameraMovedSignificantly(refAngles, thresholdRad = 0.28) {
+    hasCameraMovedSignificantly(refAngles, thresholdRad = 0.28, pane = null) {
       if (!refAngles) return false;
-      const cur = this.getCurrentCameraSpherical();
+      const cur = this.getCurrentCameraSpherical(pane);
       if (!cur) return false;
       let dT = cur.theta - refAngles.theta;
       while (dT > Math.PI) dT -= Math.PI * 2;
@@ -1174,36 +1295,39 @@ export default {
     /**
      * カメラが大きく動いてロストした際のみ一時的にズームアウトし、骨格を再検出して補正する
      */
-    triggerBustZoomOutRecovery() {
+    triggerBustZoomOutRecovery(pane = null) {
+      const targetPane = pane || this.selectedTrackPane;
+      const cfg = this.paneTrack[targetPane];
+      const rt = this.paneRuntime[targetPane];
       const now = performance.now();
       // 頻繁なズームイン・ズームアウトを防ぐためクールダウン（4秒）を設ける
-      if (now - this.faceTrackLastCorrectionAt < 4000) {
+      if (now - rt.lastCorrectionAt < 4000) {
         return false;
       }
-      const { cam } = this.getFaceTrackCameraAndControls();
-      if (this.roiTracker) this.roiTracker.reset();
-      this.roiWorldPoint = null;
-      this.roiLastFov = null;
-      this.roiStepCount = 0;
-      this.faceTrackPoseMissCount = 0;
-      this.faceTrackPoseSpikeCount = 0;
-      this.faceTrackPoseRecoverCount = 0;
-      this.faceTrackInstabilityScore = 0;
-      this.faceTrackLastDelta = null;
-      this.faceTrackBustMode = 'recover';
-      this.poseCorrectionActive = true;
-      this.faceTrackDetected = false;
-      this.faceTrackTargetAngles = null;
-      this.faceTrackLastCenter = null;
-      this.faceTrackSmoothHeight = null;
-      this.faceTrackZoomTriggerCount = 0;
-      this.faceTrackLastCorrectionAt = now;
+      const { cam } = this.getFaceTrackCameraAndControls(targetPane);
+      if (rt.roiTracker) rt.roiTracker.reset();
+      rt.roiWorldPoint = null;
+      rt.roiLastFov = null;
+      rt.roiStepCount = 0;
+      rt.poseMissCount = 0;
+      rt.poseSpikeCount = 0;
+      rt.poseRecoverCount = 0;
+      rt.instabilityScore = 0;
+      rt.lastDelta = null;
+      cfg.bustMode = 'recover';
+      rt.poseCorrectionActive = true;
+      cfg.detected = false;
+      rt.targetAngles = null;
+      rt.lastCenter = null;
+      rt.smoothHeight = null;
+      rt.zoomTriggerCount = 0;
+      rt.lastCorrectionAt = now;
       const recoverFov = Math.min(this.maxFov, Math.max(this.correctedFov, 72));
       if (!cam || cam.fov < recoverFov - 3) {
-        this.faceTrackTargetFov = recoverFov;
-        this.faceTrackRecoverUntil = now + 750;
+        rt.targetFov = recoverFov;
+        rt.recoverUntil = now + 750;
       } else {
-        this.faceTrackRecoverUntil = now + 200;
+        rt.recoverUntil = now + 200;
       }
       this.needsUpdate = true;
       return true;
@@ -1268,17 +1392,18 @@ export default {
     /**
      * 前回 ROI の 3D 球面位置を現在の実カメラへ再投影し、カメラ移動・ズームを補償した予測 ROI を算出する
      */
-    predictRoiBoxOnRealCamera(realCam) {
-      if (!this.roiWorldPoint || !this.roiTracker || !this.roiTracker.roi || !realCam) return null;
-      const proj = this.roiWorldPoint.clone().project(realCam);
+    predictRoiBoxOnRealCamera(realCam, pane = 'left') {
+      const rt = this.paneRuntime[pane];
+      if (!rt || !rt.roiWorldPoint || !rt.roiTracker || !rt.roiTracker.roi || !realCam) return null;
+      const proj = rt.roiWorldPoint.clone().project(realCam);
       if (proj.z > 1) return null;
       const cx = (proj.x + 1) * 0.5;
       const cy = (1 - proj.y) * 0.5;
       if (cx < 0.04 || cx > 0.96 || cy < 0.04 || cy > 0.96) return null;
 
       let scale = 1.0;
-      if (this.roiLastFov && realCam.fov > 0) {
-        const prevTan = Math.tan((Math.max(5, this.roiLastFov) * Math.PI) / 360);
+      if (rt.roiLastFov && realCam.fov > 0) {
+        const prevTan = Math.tan((Math.max(5, rt.roiLastFov) * Math.PI) / 360);
         const curTan = Math.tan((Math.max(5, realCam.fov) * Math.PI) / 360);
         if (curTan > 1e-4) {
           scale = Math.max(0.75, Math.min(1.35, prevTan / curTan));
@@ -1287,55 +1412,77 @@ export default {
       return {
         cx,
         cy,
-        width: Math.max(0.08, Math.min(0.75, this.roiTracker.roi.width * scale)),
-        height: Math.max(0.08, Math.min(0.75, this.roiTracker.roi.height * scale))
+        width: Math.max(0.08, Math.min(0.75, rt.roiTracker.roi.width * scale)),
+        height: Math.max(0.08, Math.min(0.75, rt.roiTracker.roi.height * scale))
       };
     },
-    captureRealViewportToRoiCanvas(srcX, srcW, srcH) {
+    captureRealViewportToRoiCanvas(srcX, srcW, srcH, pane = 'left') {
       const vrCanvas = this.$refs.vrCanvas;
-      if (!vrCanvas || srcW <= 0 || srcH <= 0) return false;
+      const rt = this.paneRuntime[pane];
+      if (!vrCanvas || !rt || srcW <= 0 || srcH <= 0) return false;
       const outW = 160;
       const outH = Math.max(90, Math.min(160, Math.round((outW * srcH) / srcW)));
-      if (!this.roiCanvas) {
-        this.roiCanvas = document.createElement('canvas');
-        this.roiCtx = this.roiCanvas.getContext('2d', { willReadFrequently: true });
+      if (!rt.roiCanvas) {
+        rt.roiCanvas = document.createElement('canvas');
+        rt.roiCtx = rt.roiCanvas.getContext('2d', { willReadFrequently: true });
       }
-      if (this.roiCanvas.width !== outW || this.roiCanvas.height !== outH) {
-        this.roiCanvas.width = outW;
-        this.roiCanvas.height = outH;
+      if (rt.roiCanvas.width !== outW || rt.roiCanvas.height !== outH) {
+        rt.roiCanvas.width = outW;
+        rt.roiCanvas.height = outH;
       }
-      if (!this.roiCtx) return false;
+      if (!rt.roiCtx) return false;
       try {
-        this.roiCtx.drawImage(vrCanvas, srcX, 0, srcW, srcH, 0, 0, outW, outH);
+        rt.roiCtx.drawImage(vrCanvas, srcX, 0, srcW, srcH, 0, 0, outW, outH);
         return true;
       } catch (e) {
         return false;
       }
     },
-    getFaceTrackCameraAndControls() {
-      if (this.doubleAngle && this.faceTrackPane === 'right' && this.vr.cameraRight && this.vr.controlsRight) {
+    getFaceTrackCameraAndControls(pane = null) {
+      const targetPane = pane || this.selectedTrackPane;
+      if (this.doubleAngle && targetPane === 'right' && this.vr.cameraRight && this.vr.controlsRight) {
         return { cam: this.vr.cameraRight, ctrl: this.vr.controlsRight };
       }
       return { cam: this.vr.camera, ctrl: this.vr.controls };
+    },
+    pickNextTrackingPane(now) {
+      if (!this.isAnyPaneTracking || this.faceTrackBusy) return null;
+      const candidates = this.activeTrackPanes;
+      let chosen = null;
+      let oldestAt = Infinity;
+      for (let i = 0; i < candidates.length; i++) {
+        const p = candidates[i];
+        const cfg = this.paneTrack[p];
+        const rt = this.paneRuntime[p];
+        if (!cfg.enabled) continue;
+        if (now < rt.pauseUntil || now - rt.lastDetectAt < 150) continue;
+        const { cam } = this.getFaceTrackCameraAndControls(p);
+        if (cfg.bustMode === 'recover') {
+          const targetFov = typeof rt.targetFov === 'number' ? rt.targetFov : 75;
+          if (cam && now < rt.recoverUntil && cam.fov < targetFov - 4) {
+            continue;
+          }
+        }
+        if (rt.lastDetectAt < oldestAt) {
+          oldestAt = rt.lastDetectAt;
+          chosen = p;
+        }
+      }
+      return chosen;
     },
     /**
      * 広角(FOV 85°以上)の検出パスを本描画前に一時描画し、縮小キャンバスへ退避する
      */
     captureWideFovForDetection(w, h) {
-      if (!this.isFaceTracking || this.faceTrackBusy) return null;
       const now = performance.now();
-      if (now < this.faceTrackPauseUntil || now - this.faceTrackLastDetectAt < 150) return null;
-      const { cam, ctrl } = this.getFaceTrackCameraAndControls();
-      if (!cam || !ctrl) return null;
-      if (this.faceTrackBustMode === 'recover') {
-        const targetFov = typeof this.faceTrackTargetFov === 'number' ? this.faceTrackTargetFov : 75;
-        if (now < this.faceTrackRecoverUntil && cam.fov < targetFov - 4) {
-          return null;
-        }
-      }
+      const targetPane = this.pickNextTrackingPane(now);
+      if (!targetPane) return null;
       const vrCanvas = this.$refs.vrCanvas;
       const detectCam = this.vr.detectCamera;
       if (!vrCanvas || !detectCam || w <= 0 || h <= 0) return null;
+
+      const { cam, ctrl } = this.getFaceTrackCameraAndControls(targetPane);
+      if (!cam || !ctrl) return null;
 
       const detW = Math.min(320, w);
       const detH = Math.min(240, h);
@@ -1375,25 +1522,28 @@ export default {
       wideCamSnapshot.updateMatrixWorld(true);
       const orbitRadius = cam.position.distanceTo(ctrl.target);
 
-      return { now, wideCamSnapshot, orbitRadius };
+      return { now, pane: targetPane, wideCamSnapshot, orbitRadius };
     },
     runFaceOrBustDetection(captureCtx, realSrcX, realSrcW, realSrcH) {
       if (!captureCtx) return;
-      const { now, wideCamSnapshot, orbitRadius } = captureCtx;
+      const { now, pane, wideCamSnapshot, orbitRadius } = captureCtx;
+      const cfg = this.paneTrack[pane];
+      const rt = this.paneRuntime[pane];
+      if (!cfg || !rt || !cfg.enabled) return;
 
       // 本描画直後の実カメラ（最新 aspect/matrix）をスナップショットし、ROI 用 160x120 キャンバスへ取得
-      const { cam: realCam } = this.getFaceTrackCameraAndControls();
+      const { cam: realCam } = this.getFaceTrackCameraAndControls(pane);
       const realCamSnapshot = realCam ? realCam.clone() : null;
       if (realCamSnapshot) realCamSnapshot.updateMatrixWorld(true);
-      const hasRealRoiFrame = this.captureRealViewportToRoiCanvas(realSrcX, realSrcW, realSrcH);
+      const hasRealRoiFrame = this.captureRealViewportToRoiCanvas(realSrcX, realSrcW, realSrcH, pane);
 
       this.faceTrackBusy = true;
-      this.faceTrackLastDetectAt = now;
-      const requestedType = this.faceTrackTargetType;
+      rt.lastDetectAt = now;
+      const requestedType = cfg.targetType;
 
       const runDetection = async () => {
         if (requestedType === 'face') {
-          const res = await detectBestFace(this.faceTrackCanvas, this.faceTrackLastCenter);
+          const res = await detectBestFace(this.faceTrackCanvas, rt.lastCenter);
           return res ? { box: res, useRealCam: false } : null;
         }
 
@@ -1401,69 +1551,69 @@ export default {
         const usePoseEngine = requestedType === 'body' || this.bustUsePose;
         if (usePoseEngine) {
           const poseResult = requestedType === 'body'
-            ? await detectBodyByPose(this.faceTrackCanvas, this.faceTrackLastCenter)
+            ? await detectBodyByPose(this.faceTrackCanvas, rt.lastCenter)
             : await detectBustByPose(
                 this.faceTrackCanvas,
-                this.faceTrackLastCenter,
-                this.getEffectiveBustOffset()
+                rt.lastCenter,
+                this.getEffectiveBustOffset(pane)
               );
 
           // ROI モード中にカメラが大きく動いた場合、または 5秒に1回の定期補正タイミングでは一時的に骨格補正を ON にする
-          const largeCameraMove = this.faceTrackBustMode === 'roi' && this.hasCameraMovedSignificantly(this.roiAnchorAngles, 0.28);
-          const periodicPoseDue = this.faceTrackBustMode === 'roi' && (now - this.faceTrackLastPoseAt >= 5000);
+          const largeCameraMove = cfg.bustMode === 'roi' && this.hasCameraMovedSignificantly(rt.roiAnchorAngles, 0.28, pane);
+          const periodicPoseDue = cfg.bustMode === 'roi' && (now - rt.lastPoseAt >= 5000);
           if (largeCameraMove || periodicPoseDue) {
-            this.poseCorrectionActive = true;
+            rt.poseCorrectionActive = true;
           }
 
           if (poseResult) {
             // カメラが動いていなくても被写体が動いた場合を検出するため、現在のROIターゲット位置との差分も確認
             let roiWideShift = 0;
-            if (this.faceTrackBustMode === 'roi' && this.roiWorldPoint && wideCamSnapshot) {
-              const proj = this.roiWorldPoint.clone().project(wideCamSnapshot);
+            if (cfg.bustMode === 'roi' && rt.roiWorldPoint && wideCamSnapshot) {
+              const proj = rt.roiWorldPoint.clone().project(wideCamSnapshot);
               if (proj.z <= 1) {
                 const ru = (proj.x + 1) * 0.5;
                 const rv = (1 - proj.y) * 0.5;
                 roiWideShift = Math.hypot(poseResult.cx - ru, poseResult.cy - rv);
               }
             }
-            const subjectMovedSignificantly = this.faceTrackBustMode === 'roi' && roiWideShift >= 0.10;
+            const subjectMovedSignificantly = cfg.bustMode === 'roi' && roiWideShift >= 0.10;
 
             // ROI モード中（lastCenter が古い状態）はスパイク拒否せず、Pose 追従中の極端な1フレーム飛びのみ1回確認する
-            const jumpDist = (this.faceTrackBustMode === 'pose' && this.faceTrackLastCenter)
-              ? Math.hypot(poseResult.cx - this.faceTrackLastCenter.cx, poseResult.cy - this.faceTrackLastCenter.cy)
+            const jumpDist = (cfg.bustMode === 'pose' && rt.lastCenter)
+              ? Math.hypot(poseResult.cx - rt.lastCenter.cx, poseResult.cy - rt.lastCenter.cy)
               : 0;
             const isSpike = jumpDist > 0.28;
-            const isReliablePose = poseResult.score >= 0.40 && (!isSpike || this.faceTrackPoseSpikeCount >= 1);
+            const isReliablePose = poseResult.score >= 0.40 && (!isSpike || rt.poseSpikeCount >= 1);
 
             if (isSpike && !isReliablePose) {
-              this.faceTrackPoseSpikeCount += 1;
+              rt.poseSpikeCount += 1;
             } else {
-              this.faceTrackPoseSpikeCount = 0;
+              rt.poseSpikeCount = 0;
             }
 
             if (isReliablePose) {
-              this.faceTrackPoseRecoverCount += 1;
+              rt.poseRecoverCount += 1;
               // ROI モードからの復帰は、5秒定期補正・カメラ大移動・被写体移動、または安定骨格2回連続検出時に行う
-              const canUsePoseNow = this.faceTrackBustMode !== 'roi' ||
-                this.poseCorrectionActive ||
+              const canUsePoseNow = cfg.bustMode !== 'roi' ||
+                rt.poseCorrectionActive ||
                 periodicPoseDue ||
                 subjectMovedSignificantly ||
-                this.faceTrackPoseRecoverCount >= 2;
+                rt.poseRecoverCount >= 2;
 
               if (canUsePoseNow) {
-                if (this.faceTrackBustMode === 'recover') {
-                  this.faceTrackTargetFov = null;
+                if (cfg.bustMode === 'recover') {
+                  rt.targetFov = null;
                 }
-                this.faceTrackPoseMissCount = 0;
-                this.roiStepCount = 0;
-                this.poseCorrectionActive = false;
-                this.faceTrackLastPoseAt = now;
-                this.faceTrackBustMode = 'pose';
-                const curAngles = this.getCurrentCameraSpherical();
-                if (curAngles) this.roiAnchorAngles = curAngles;
+                rt.poseMissCount = 0;
+                rt.roiStepCount = 0;
+                rt.poseCorrectionActive = false;
+                rt.lastPoseAt = now;
+                cfg.bustMode = 'pose';
+                const curAngles = this.getCurrentCameraSpherical(pane);
+                if (curAngles) rt.roiAnchorAngles = curAngles;
 
                 // Step 2: 安定な骨格検出時のみ実カメラ側 ROI トラッカーを最新化
-                if (hasRealRoiFrame && this.roiTracker && realCamSnapshot) {
+                if (hasRealRoiFrame && rt.roiTracker && realCamSnapshot) {
                   const realBox = this.projectWideBoxToRealCamera(poseResult, wideCamSnapshot, realCamSnapshot);
                   if (
                     realBox &&
@@ -1478,60 +1628,60 @@ export default {
                       width: Math.max(0.10, realBox.width * 0.78),
                       height: Math.max(0.10, realBox.height * 0.78)
                     };
-                    if (this.roiTracker.init(this.roiCanvas, focusedBox)) {
-                      this.roiWorldPoint = this.screenToSpherePoint(poseResult.cx, poseResult.cy, wideCamSnapshot);
-                      this.roiLastFov = realCamSnapshot.fov;
+                    if (rt.roiTracker.init(rt.roiCanvas, focusedBox)) {
+                      rt.roiWorldPoint = this.screenToSpherePoint(poseResult.cx, poseResult.cy, wideCamSnapshot);
+                      rt.roiLastFov = realCamSnapshot.fov;
                     }
                   }
                 }
                 return { box: poseResult, useRealCam: false };
               }
             } else {
-              this.faceTrackPoseRecoverCount = 0;
+              rt.poseRecoverCount = 0;
             }
 
             // 骨格認識の精度低下・スパイク発生時はカメラをそちらへ動かさず、ROI モードで制御する
-            this.faceTrackPoseMissCount += 1;
+            rt.poseMissCount += 1;
           } else {
-            this.faceTrackPoseSpikeCount = 0;
-            this.faceTrackPoseRecoverCount = 0;
-            this.faceTrackPoseMissCount += 1;
+            rt.poseSpikeCount = 0;
+            rt.poseRecoverCount = 0;
+            rt.poseMissCount += 1;
           }
         }
 
         // 瞬間的な検出抜け・低信頼（1フレーム目）では直前の目標位置をホールドし、誤飛び移りを防ぐ
-        if (usePoseEngine && this.faceTrackPoseMissCount === 1 && ((this.roiTracker && this.roiTracker.initialized) || this.faceTrackTargetAngles)) {
+        if (usePoseEngine && rt.poseMissCount === 1 && ((rt.roiTracker && rt.roiTracker.initialized) || rt.targetAngles)) {
           return { hold: true };
         }
 
         // Step 3: 骨格が未検出の間は、すぐズームアウトせずに ROI モードで静かにカメラを制御する
-        if (usePoseEngine && hasRealRoiFrame && realCamSnapshot && this.roiTracker && this.roiTracker.initialized) {
-          if (this.faceTrackBustMode !== 'roi') {
-            this.faceTrackBustMode = 'roi';
-            const curAngles = this.getCurrentCameraSpherical();
-            if (curAngles) this.roiAnchorAngles = curAngles;
+        if (usePoseEngine && hasRealRoiFrame && realCamSnapshot && rt.roiTracker && rt.roiTracker.initialized) {
+          if (cfg.bustMode !== 'roi') {
+            cfg.bustMode = 'roi';
+            const curAngles = this.getCurrentCameraSpherical(pane);
+            if (curAngles) rt.roiAnchorAngles = curAngles;
           }
-          this.roiStepCount += 1;
-          const isWarmup = this.roiStepCount <= 2;
-          const predictedBox = this.predictRoiBoxOnRealCamera(realCamSnapshot);
+          rt.roiStepCount += 1;
+          const isWarmup = rt.roiStepCount <= 2;
+          const predictedBox = this.predictRoiBoxOnRealCamera(realCamSnapshot, pane);
           const roiRes = predictedBox
-            ? this.roiTracker.update(this.roiCanvas, predictedBox, isWarmup
+            ? rt.roiTracker.update(rt.roiCanvas, predictedBox, isWarmup
                 ? { radiusScale: 0.55, spatialWeight: 0.42, allowTemplateUpdate: false, maxJumpNorm: 0.05 }
                 : { radiusScale: 0.90, spatialWeight: 0.30, allowTemplateUpdate: true, maxJumpNorm: 0.08 })
-            : { lost: true, lostCount: (this.roiTracker.lostCount += 1), score: 0 };
+            : { lost: true, lostCount: (rt.roiTracker.lostCount += 1), score: 0 };
 
           if (roiRes && !roiRes.lost) {
-            this.roiWorldPoint = this.screenToSpherePoint(roiRes.cx, roiRes.cy, realCamSnapshot);
-            this.roiLastFov = realCamSnapshot.fov;
+            rt.roiWorldPoint = this.screenToSpherePoint(roiRes.cx, roiRes.cy, realCamSnapshot);
+            rt.roiLastFov = realCamSnapshot.fov;
             return { box: roiRes, useRealCam: true, isWarmup };
           }
 
           // ROI がロストしても即座にズームアウトせず現在位置で待機。
           // ただしカメラが大きく動いてロスト(4回)したか、被写体が大きく動いて連続ロストが続いた(6回)場合は軽くズームアウトして骨格を再検出する
           if (roiRes && roiRes.lost) {
-            const movedFar = this.poseCorrectionActive || this.hasCameraMovedSignificantly(this.roiAnchorAngles, 0.28);
+            const movedFar = rt.poseCorrectionActive || this.hasCameraMovedSignificantly(rt.roiAnchorAngles, 0.28, pane);
             if ((movedFar && roiRes.lostCount >= 4) || roiRes.lostCount >= 6) {
-              if (this.triggerBustZoomOutRecovery()) {
+              if (this.triggerBustZoomOutRecovery(pane)) {
                 return { recovered: true };
               }
             }
@@ -1542,12 +1692,12 @@ export default {
         // 案2: ONNX (バスト追従かつオプション有効時のみ)
         if (requestedType === 'bust' && this.bustUseOnnx) {
           const onnxInterval = this.bustUsePose ? 500 : 350;
-          const canRunOnnx = !this.bustUsePose || this.faceTrackPoseMissCount >= 2;
-          if (canRunOnnx && now - this.faceTrackLastOnnxAt >= onnxInterval) {
-            this.faceTrackLastOnnxAt = now;
-            const onnxResult = await detectBestBust(this.faceTrackCanvas, this.faceTrackLastCenter);
+          const canRunOnnx = !this.bustUsePose || rt.poseMissCount >= 2;
+          if (canRunOnnx && now - rt.lastOnnxAt >= onnxInterval) {
+            rt.lastOnnxAt = now;
+            const onnxResult = await detectBestBust(this.faceTrackCanvas, rt.lastCenter);
             if (onnxResult) {
-              this.faceTrackBustMode = 'onnx';
+              cfg.bustMode = 'onnx';
               return { box: onnxResult, useRealCam: false };
             }
           }
@@ -1557,24 +1707,24 @@ export default {
 
       runDetection()
         .then(result => {
-          if (!this.isFaceTracking || this.faceTrackTargetType !== requestedType) return;
+          if (!cfg.enabled || cfg.targetType !== requestedType) return;
           if (result && result.recovered) {
             return;
           }
           if (result && result.hold) {
-            this.faceTrackDetected = true;
+            cfg.detected = true;
             return;
           }
           if (!result || !result.box) {
-            this.faceTrackDetected = false;
+            cfg.detected = false;
             return;
           }
           const face = result.box;
           const sourceCam = result.useRealCam ? realCamSnapshot : wideCamSnapshot;
 
-          this.faceTrackDetected = true;
+          cfg.detected = true;
           if (!result.useRealCam) {
-            this.faceTrackLastCenter = { cx: face.cx, cy: face.cy };
+            rt.lastCenter = { cx: face.cx, cy: face.cy };
           }
 
           const rawErrX = face.cx - 0.5;
@@ -1585,35 +1735,35 @@ export default {
             if (exactTarget) {
               // 逆向き振動時のみブレンド率を下げて滑らかに抑え、目標更新自体は止めない（デッドロック防止）
               let jitterDamping = 1.0;
-              if ((requestedType === 'bust' || requestedType === 'body') && this.faceTrackTargetAngles) {
-                let dT = exactTarget.theta - this.faceTrackTargetAngles.theta;
+              if ((requestedType === 'bust' || requestedType === 'body') && rt.targetAngles) {
+                let dT = exactTarget.theta - rt.targetAngles.theta;
                 while (dT > Math.PI) dT -= Math.PI * 2;
                 while (dT < -Math.PI) dT += Math.PI * 2;
-                const dP = exactTarget.phi - this.faceTrackTargetAngles.phi;
+                const dP = exactTarget.phi - rt.targetAngles.phi;
                 const stepAng = Math.hypot(dT, dP);
 
-                if (this.faceTrackLastDelta) {
-                  const dot = dT * this.faceTrackLastDelta.dT + dP * this.faceTrackLastDelta.dP;
+                if (rt.lastDelta) {
+                  const dot = dT * rt.lastDelta.dT + dP * rt.lastDelta.dP;
                   if (dot < 0 && stepAng > 0.03) {
                     jitterDamping = 0.45;
                   }
                 }
-                this.faceTrackLastDelta = { dT, dP };
+                rt.lastDelta = { dT, dP };
               }
 
               // ROI 初動は急発進を抑えるためブレンド率を低く抑える
               const baseBlend = result.useRealCam ? (result.isWarmup ? 0.28 : 0.45) : 0.65;
               const blend = baseBlend * jitterDamping;
-              if (this.faceTrackTargetAngles) {
-                let dT = exactTarget.theta - this.faceTrackTargetAngles.theta;
+              if (rt.targetAngles) {
+                let dT = exactTarget.theta - rt.targetAngles.theta;
                 while (dT > Math.PI) dT -= Math.PI * 2;
                 while (dT < -Math.PI) dT += Math.PI * 2;
-                this.faceTrackTargetAngles = {
-                  theta: this.faceTrackTargetAngles.theta + dT * blend,
-                  phi: Math.max(0.15, Math.min(Math.PI - 0.15, this.faceTrackTargetAngles.phi + (exactTarget.phi - this.faceTrackTargetAngles.phi) * blend))
+                rt.targetAngles = {
+                  theta: rt.targetAngles.theta + dT * blend,
+                  phi: Math.max(0.15, Math.min(Math.PI - 0.15, rt.targetAngles.phi + (exactTarget.phi - rt.targetAngles.phi) * blend))
                 };
               } else {
-                this.faceTrackTargetAngles = exactTarget;
+                rt.targetAngles = exactTarget;
               }
             }
           }
@@ -1621,7 +1771,7 @@ export default {
           // ROI 追従中はサイズ揺れによるズーム暴れを防ぐため自動ズーム更新をホールド
           if (!result.useRealCam && this.faceTrackAutoZoom && face.height > 0.02) {
             // 広角検出時は実カメラFOVでの見かけサイズへ換算してから平滑化
-            const { cam: liveCam } = this.getFaceTrackCameraAndControls();
+            const { cam: liveCam } = this.getFaceTrackCameraAndControls(pane);
             const liveFov = liveCam ? liveCam.fov : this.currentFov;
             const liveAspect = liveCam ? Math.max(0.4, liveCam.aspect || 1) : 1;
             const srcAspect = Math.max(0.4, sourceCam.aspect || 1);
@@ -1638,25 +1788,25 @@ export default {
               apparentSize = Math.max(apparentHeight, apparentWidth);
             }
 
-            this.faceTrackSmoothHeight = this.faceTrackSmoothHeight == null
+            rt.smoothHeight = rt.smoothHeight == null
               ? apparentSize
-              : this.faceTrackSmoothHeight * 0.72 + apparentSize * 0.28;
+              : rt.smoothHeight * 0.72 + apparentSize * 0.28;
 
-            const targetRatio = Math.max(0.15, Math.min(0.90, Number(this.faceTrackTargetRatio) || 0.45));
+            const targetRatio = Math.max(0.15, Math.min(0.90, Number(cfg.targetRatio) || 0.45));
             const deadzone = Math.max(0.03, Math.min(0.25, Number(this.faceTrackZoomDeadzone) || 0.12));
-            const sizeDiff = Math.abs(this.faceTrackSmoothHeight - targetRatio);
+            const sizeDiff = Math.abs(rt.smoothHeight - targetRatio);
 
             if (sizeDiff >= deadzone) {
-              this.faceTrackZoomTriggerCount += 1;
-              if (this.faceTrackZoomTriggerCount >= 3) {
-                const desiredTan = liveTan * (this.faceTrackSmoothHeight / targetRatio);
+              rt.zoomTriggerCount += 1;
+              if (rt.zoomTriggerCount >= 3) {
+                const desiredTan = liveTan * (rt.smoothHeight / targetRatio);
                 const desiredFov = (2 * Math.atan(desiredTan) * 180) / Math.PI;
-                this.faceTrackTargetFov = Math.max(this.minFov, Math.min(this.maxFov, desiredFov));
+                rt.targetFov = Math.max(this.minFov, Math.min(this.maxFov, desiredFov));
               }
             } else {
-              this.faceTrackZoomTriggerCount = 0;
+              rt.zoomTriggerCount = 0;
               if (sizeDiff < deadzone * 0.65) {
-                this.faceTrackTargetFov = null;
+                rt.targetFov = null;
               }
             }
           }
@@ -1664,32 +1814,35 @@ export default {
         })
         .catch(err => {
           console.error('[Vr180Player] tracking error:', err);
-          this.faceTrackDetected = false;
+          cfg.detected = false;
         })
         .finally(() => {
           this.faceTrackBusy = false;
         });
     },
-    applyFaceTrackingStep() {
-      if (!this.isFaceTracking) return;
-      const now = performance.now();
-      const dt = this.faceTrackLastStepAt > 0
-        ? Math.min(0.05, Math.max(0.005, (now - this.faceTrackLastStepAt) / 1000))
-        : 0.016;
-      this.faceTrackLastStepAt = now;
+    applyFaceTrackingStepForPane(pane) {
+      const cfg = this.paneTrack[pane];
+      const rt = this.paneRuntime[pane];
+      if (!cfg || !rt || !cfg.enabled) return;
 
-      if (now < this.faceTrackPauseUntil) return;
-      const { cam, ctrl } = this.getFaceTrackCameraAndControls();
+      const now = performance.now();
+      const dt = rt.lastStepAt > 0
+        ? Math.min(0.05, Math.max(0.005, (now - rt.lastStepAt) / 1000))
+        : 0.016;
+      rt.lastStepAt = now;
+
+      if (now < rt.pauseUntil) return;
+      const { cam, ctrl } = this.getFaceTrackCameraAndControls(pane);
       if (!cam || !ctrl) return;
 
-      if (this.faceTrackTargetAngles) {
+      if (rt.targetAngles) {
         const offset = new THREE.Vector3().subVectors(cam.position, ctrl.target);
         const spherical = new THREE.Spherical().setFromVector3(offset);
 
-        let dTheta = this.faceTrackTargetAngles.theta - spherical.theta;
+        let dTheta = rt.targetAngles.theta - spherical.theta;
         while (dTheta > Math.PI) dTheta -= Math.PI * 2;
         while (dTheta < -Math.PI) dTheta += Math.PI * 2;
-        const dPhi = this.faceTrackTargetAngles.phi - spherical.phi;
+        const dPhi = rt.targetAngles.phi - spherical.phi;
 
         const angDist = Math.hypot(dTheta, dPhi);
         if (angDist > 0.001) {
@@ -1718,15 +1871,15 @@ export default {
         }
       }
 
-      if ((this.faceTrackAutoZoom || this.faceTrackBustMode === 'recover') && typeof this.faceTrackTargetFov === 'number') {
-        const diffFov = this.faceTrackTargetFov - cam.fov;
+      if ((this.faceTrackAutoZoom || cfg.bustMode === 'recover') && typeof rt.targetFov === 'number') {
+        const diffFov = rt.targetFov - cam.fov;
         const fovDist = Math.abs(diffFov);
         if (fovDist > 0.15) {
           // ズームも距離に応じた緩やかな加減速＋最大変化速度制限
           const uFov = Math.min(1, fovDist / 25);
           const adaptiveZoomGain = 0.28 + 1.15 * Math.pow(uFov, 1.3);
           const baseZoomSpeed = Math.max(0.2, Math.min(3.0, Number(this.faceTrackZoomSpeed) || 0.8));
-          const zoomSpeed = this.faceTrackBustMode === 'recover' ? Math.max(1.5, baseZoomSpeed) : baseZoomSpeed;
+          const zoomSpeed = cfg.bustMode === 'recover' ? Math.max(1.5, baseZoomSpeed) : baseZoomSpeed;
           const fovAlpha = 1 - Math.exp(-zoomSpeed * adaptiveZoomGain * dt);
           const maxFovStep = (4 + zoomSpeed * 8) * dt;
           const stepFov = Math.sign(diffFov) * Math.min(Math.abs(diffFov * fovAlpha), maxFovStep);
@@ -1738,6 +1891,12 @@ export default {
           }
           this.needsUpdate = true;
         }
+      }
+    },
+    applyFaceTrackingStep() {
+      this.applyFaceTrackingStepForPane('left');
+      if (this.doubleAngle) {
+        this.applyFaceTrackingStepForPane('right');
       }
     },
 
@@ -1905,10 +2064,11 @@ export default {
         const dy = event.clientY - this.dragStartY;
         if (dx * dx + dy * dy > 25) {
           this.mouseMoved = true; // 5px以上動いたらドラッグと判定
-          if (this.isFaceTracking && (!this.doubleAngle || this.activePane === this.faceTrackPane)) {
-            this.faceTrackPauseUntil = performance.now() + 1000;
-            this.faceTrackTargetAngles = null;
-            this.faceTrackTargetFov = null;
+          const dragPane = this.doubleAngle ? this.activePane : 'left';
+          if (this.paneTrack[dragPane] && this.paneTrack[dragPane].enabled) {
+            this.paneRuntime[dragPane].pauseUntil = performance.now() + 1000;
+            this.paneRuntime[dragPane].targetAngles = null;
+            this.paneRuntime[dragPane].targetFov = null;
           }
         }
       }
@@ -2265,7 +2425,7 @@ export default {
 
       // シンプルな実装：動画が動いている時だけレンダリング
       if (isVideoPlaying || this.needsUpdate) {
-        if (this.isFaceTracking) {
+        if (this.isAnyPaneTracking) {
           this.applyFaceTrackingStep();
         }
         if (this.vr.controls) this.vr.controls.update();
@@ -2286,8 +2446,8 @@ export default {
         const h = size.y;
 
         if (w > 0 && h > 0) {
-          // 1. 広角(FOV 85°以上)の検出パスを本描画前に取得
-          const wideCaptureCtx = (this.isFaceTracking && isVideoPlaying)
+          // 1. 広角(FOV 85°以上)の検出パスを本描画前に取得（ダブルアングル時は左右交互に実行）
+          const wideCaptureCtx = (this.isAnyPaneTracking && isVideoPlaying)
             ? this.captureWideFovForDetection(w, h)
             : null;
 
@@ -2326,7 +2486,7 @@ export default {
 
             // 2. 本描画完了後、広角検出＋実ビューポートROIトラッカーを実行
             if (wideCaptureCtx) {
-              if (this.faceTrackPane === 'right') {
+              if (wideCaptureCtx.pane === 'right') {
                 this.runFaceOrBustDetection(wideCaptureCtx, rightX, rightW, h);
               } else {
                 this.runFaceOrBustDetection(wideCaptureCtx, 0, leftW, h);
@@ -2882,11 +3042,17 @@ export default {
   height: 64px;
 }
 
-.face-track-badge {
+.face-track-badges {
   position: absolute;
   top: 10px;
   left: 10px;
   z-index: 120;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.face-track-badge {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -2899,6 +3065,25 @@ export default {
   font-weight: 600;
   cursor: pointer;
   backdrop-filter: blur(4px);
+}
+
+.pane-select-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: rgba(15, 23, 30, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 5px;
+  padding: 1px 2px;
+}
+
+.pane-select-btn .mode-badge {
+  font-size: 10px;
+  padding: 1px 5px;
+}
+
+.pane-select-btn.is-tracking-on .mode-badge {
+  box-shadow: inset 0 -2px 0 #22c55e;
 }
 
 .face-track-badge.is-locked {
