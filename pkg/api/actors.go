@@ -520,6 +520,9 @@ func (i ActorResource) deleteActor(req *restful.Request, resp *restful.Response)
 		if len(deletedSceneList) > 0 {
 			tasks.DeleteIndexScenes(&deletedSceneList)
 		}
+		if deletedFiles > 0 || deletedScenes > 0 {
+			actor.CountActorTags()
+		}
 	}
 
 	if mode != "files_only" {
@@ -530,6 +533,8 @@ func (i ActorResource) deleteActor(req *restful.Request, resp *restful.Response)
 		db.Where("internal_table = 'actors' and internal_db_id = ?", uint(id)).Delete(&models.ExternalReferenceLink{})
 		db.Where("id = ?", uint(id)).Delete(&models.Actor{})
 		customapi.RemoveRecentCollectionActorID(uint(id))
+	} else {
+		_ = actor.GetIfExistByPKWithSceneAvg(uint(id))
 	}
 
 	resp.WriteHeaderAndEntity(http.StatusOK, map[string]interface{}{

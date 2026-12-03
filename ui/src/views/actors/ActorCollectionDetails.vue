@@ -1054,7 +1054,9 @@ export default {
         }
       }
       try {
-        const res = await ky.delete(`/api/actor/delete/${this.actor.id}?mode=${mode}`).json()
+        const res = await ky.delete(`/api/actor/delete/${this.actor.id}?mode=${mode}`, {
+          timeout: 60000
+        }).json()
         const ds = res && typeof res.deleted_scenes === 'number' ? res.deleted_scenes : 0
         const df = res && typeof res.deleted_files === 'number' ? res.deleted_files : 0
         const ss = res && typeof res.skipped_scenes === 'number' ? res.skipped_scenes : 0
@@ -1067,6 +1069,10 @@ export default {
           if (ss > 0 || ff > 0) msg += '）'
           this.$buefy.toast.open({ message: msg, type: ff > 0 ? 'is-warning' : 'is-success', duration: 5000 })
           this.showDeleteActorModal = false
+          if (res && res.actor && res.actor.id) {
+            this.$store.commit('overlay/updateActorCollectionActor', res.actor)
+            this.$store.commit('actorList/updateActor', res.actor)
+          }
           await this.loadActorScenes()
           this.$store.dispatch('actorList/load', { offset: 0 })
         } else if (mode === 'with_scenes') {
