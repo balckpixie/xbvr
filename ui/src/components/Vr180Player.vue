@@ -1004,13 +1004,20 @@ export default {
     startSplitResize(event) {
       if (event && event.button !== undefined && event.button !== 0) return;
       if (!this.$refs.vrInteractionLayer) return;
+      this.stopSplitResize();
       this.isResizingSplit = true;
-      window.addEventListener('pointermove', this.onSplitResizeMove);
-      window.addEventListener('pointerup', this.stopSplitResize);
-      window.addEventListener('pointercancel', this.stopSplitResize);
+      window.addEventListener('pointermove', this.onSplitResizeMove, true);
+      window.addEventListener('pointerup', this.stopSplitResize, true);
+      window.addEventListener('pointercancel', this.stopSplitResize, true);
+      window.addEventListener('mouseup', this.stopSplitResize, true);
+      window.addEventListener('blur', this.stopSplitResize);
     },
     onSplitResizeMove(event) {
       if (!this.isResizingSplit) return;
+      if (event && typeof event.buttons === 'number' && (event.buttons & 1) === 0) {
+        this.stopSplitResize();
+        return;
+      }
       const layer = this.$refs.vrInteractionLayer;
       if (!layer) return;
       const rect = layer.getBoundingClientRect();
@@ -1024,9 +1031,11 @@ export default {
       if (this.isResizingSplit) {
         this.isResizingSplit = false;
       }
-      window.removeEventListener('pointermove', this.onSplitResizeMove);
-      window.removeEventListener('pointerup', this.stopSplitResize);
-      window.removeEventListener('pointercancel', this.stopSplitResize);
+      window.removeEventListener('pointermove', this.onSplitResizeMove, true);
+      window.removeEventListener('pointerup', this.stopSplitResize, true);
+      window.removeEventListener('pointercancel', this.stopSplitResize, true);
+      window.removeEventListener('mouseup', this.stopSplitResize, true);
+      window.removeEventListener('blur', this.stopSplitResize);
     },
     resetSplitRatio() {
       this.$emit('update:doubleAngleLeftRatio', 30);
