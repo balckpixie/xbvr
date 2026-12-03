@@ -587,6 +587,7 @@ export default {
       faceTrackLastDetectAt: 0,
       faceTrackLastOnnxAt: 0,
       faceTrackPoseMissCount: 0,
+      faceTrackPoseSpikeCount: 0,
       faceTrackBustMode: 'pose', // 'pose' | 'roi' | 'onnx' | 'recover'
       faceTrackLastStepAt: 0,
       faceTrackPauseUntil: 0,
@@ -990,6 +991,7 @@ export default {
       this.faceTrackSmoothHeight = null;
       this.faceTrackZoomTriggerCount = 0;
       this.faceTrackPoseMissCount = 0;
+      this.faceTrackPoseSpikeCount = 0;
       this.faceTrackBustMode = 'pose';
       this.faceTrackTargetAngles = null;
       this.faceTrackTargetFov = null;
@@ -1191,38 +1193,57 @@ export default {
             this.bustVerticalOffset
           );
           if (poseResult) {
-            this.faceTrackPoseMissCount = 0;
-            this.roiStepCount = 0;
-            this.faceTrackBustMode = 'pose';
-            // Step 2: 安定な骨格検出時のみ実カメラ側 ROI トラッカーを最新化（見切れ直前の不安定フレームでは上書きしない）
-            if (hasRealRoiFrame && this.roiTracker && realCamSnapshot && poseResult.score >= 0.48) {
-              const realBox = this.projectWideBoxToRealCamera(poseResult, wideCamSnapshot, realCamSnapshot);
-              if (
-                realBox &&
-                realBox.cx >= 0.15 && realBox.cx <= 0.85 &&
-                realBox.cy >= 0.15 && realBox.cy <= 0.85 &&
-                realBox.width >= 0.10 && realBox.height >= 0.10 &&
-                realBox.width <= 0.72 && realBox.height <= 0.72
-              ) {
-                const focusedBox = {
-                  cx: realBox.cx,
-                  cy: realBox.cy,
-                  width: Math.max(0.10, realBox.width * 0.78),
-                  height: Math.max(0.10, realBox.height * 0.78)
-                };
-                if (this.roiTracker.init(this.roiCanvas, focusedBox)) {
-                  this.roiWorldPoint = this.screenToSpherePoint(poseResult.cx, poseResult.cy, wideCamSnapshot);
-                  this.roiLastFov = realCamSnapshot.fov;
+            const jumpDist = this.faceTrackLastCenter
+              ? Math.hypot(poseResult.cx - this.faceTrackLastCenter.cx, poseResult.cy - this.faceTrackLastCenter.cy)
+              : 0;
+            const isSpike = this.faceTrackLastCenter && jumpDist > 0.22;
+            const isReliablePose = poseResult.score >= 0.52 && (!isSpike || this.faceTrackPoseSpikeCount >= 2);
+
+            if (isSpike && !isReliablePose) {
+              this.faceTrackPoseSpikeCount += 1;
+            } else {
+              this.faceTrackPoseSpikeCount = 0;
+            }
+
+            if (isReliablePose) {
+              this.faceTrackPoseMissCount = 0;
+              this.roiStepCount = 0;
+              this.faceTrackBustMode = 'pose';
+              // Step 2: 安定な骨格検出時のみ実カメラ側 ROI トラッカーを最新化
+              if (hasRealRoiFrame && this.roiTracker && realCamSnapshot) {
+                const realBox = this.projectWideBoxToRealCamera(poseResult, wideCamSnapshot, realCamSnapshot);
+                if (
+                  realBox &&
+                  realBox.cx >= 0.15 && realBox.cx <= 0.85 &&
+                  realBox.cy >= 0.15 && realBox.cy <= 0.85 &&
+                  realBox.width >= 0.10 && realBox.height >= 0.10 &&
+                  realBox.width <= 0.72 && realBox.height <= 0.72
+                ) {
+                  const focusedBox = {
+                    cx: realBox.cx,
+                    cy: realBox.cy,
+                    width: Math.max(0.10, realBox.width * 0.78),
+                    height: Math.max(0.10, realBox.height * 0.78)
+                  };
+                  if (this.roiTracker.init(this.roiCanvas, focusedBox)) {
+                    this.roiWorldPoint = this.screenToSpherePoint(poseResult.cx, poseResult.cy, wideCamSnapshot);
+                    this.roiLastFov = realCamSnapshot.fov;
+                  }
                 }
               }
+              return { box: poseResult, useRealCam: false };
             }
-            return { box: poseResult, useRealCam: false };
+
+            // 骨格認識の精度低下・スパイク発生時はカメラをそちらへ動かさず、ROI へ早期移行または待機する
+            this.faceTrackPoseMissCount += 1;
+          } else {
+            this.faceTrackPoseSpikeCount = 0;
+            this.faceTrackPoseMissCount += 1;
           }
-          this.faceTrackPoseMissCount += 1;
         }
 
-        // 瞬間的な骨格検出抜け（1フレーム目）では直前の目標位置をホールドし、ROI への誤切り替えを防ぐ
-        if (this.bustUsePose && this.faceTrackPoseMissCount === 1 && this.roiTracker && this.roiTracker.initialized) {
+        // 瞬間的な検出抜け・低信頼（1フレーム目）では直前の目標位置をホールドし、ROI/他候補への誤飛び移りを防ぐ
+        if (this.bustUsePose && this.faceTrackPoseMissCount === 1 && (this.roiTracker && this.roiTracker.initialized || this.faceTrackTargetAngles)) {
           return { hold: true };
         }
 
