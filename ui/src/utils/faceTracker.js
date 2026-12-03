@@ -388,31 +388,31 @@ export async function detectBustByPose (canvas, lastCenter = null, verticalOffse
       ? Math.hypot(hx - sx, hy - sy) / shoulderW
       : 1.5
 
-    // 前かがみ度合い (0.0〜1.0): 通常姿勢で肩が腰より手前にある / 胴体・顔が下方向に圧縮されている場合を検出
+    // 前かがみ度合い (0.0〜1.0): 通常姿勢(50°未満)では補正を行わず、50°以上の前かがみ時のみ有効化する
     let forwardLean = 0
     if (!isInverted && !isHorizontalLying) {
       const shZ = ((lSh.z ?? 0) + (rSh.z ?? 0)) * 0.5
+      const aspectRatio = canvas.height / Math.max(1, canvas.width)
       if (hipVis >= 0.30) {
         const hipZ = ((lHip.z ?? 0) + (rHip.z ?? 0)) * 0.5
-        const zLeanNorm = (hipZ - shZ) / Math.max(0.08, shoulderW)
-        const zScore = Math.max(0, Math.min(1, (zLeanNorm - 0.18) / 0.60))
-        const torsoCompScore = Math.max(0, Math.min(1, (1.25 - torsoToShoulderRatio) / 0.65))
-        let headDropScore = 0
-        if (nose && noseVis >= 0.35) {
-          const headHeightNorm = (sy - nose.y) / shoulderW
-          headDropScore = Math.max(0, Math.min(1, (0.45 - headHeightNorm) / 0.40))
+        const dz = hipZ - shZ
+        const torso2dWidthUnit = Math.hypot(hx - sx, (hy - sy) * aspectRatio)
+        const leanAngleDeg = dz > 0
+          ? (Math.atan2(dz, Math.max(1e-4, torso2dWidthUnit)) * 180) / Math.PI
+          : 0
+        // 50°以上前かがみかつ2D胴体長がある程度圧縮されている場合のみ前かがみと判定
+        if (leanAngleDeg >= 50 && torsoToShoulderRatio < 1.38) {
+          forwardLean = Math.max(0, Math.min(1, (leanAngleDeg - 50) / 28))
         }
-        // z差（肩が腰より手前）または、胴体圧縮＋頭下がりの組み合わせで前かがみを判定
-        forwardLean = Math.max(
-          zScore,
-          Math.min(1, torsoCompScore * 0.55 + headDropScore * 0.65)
-        )
       } else if (nose && noseVis >= 0.35) {
+        // 腰が見えない場合は、顔が肩の高さ付近まで下がりかつ頭が大きく手前に出ている深い前かがみ(50°相当以上)のみ対象
         const headHeightNorm = (sy - nose.y) / shoulderW
-        const headDropScore = Math.max(0, Math.min(1, (0.40 - headHeightNorm) / 0.40))
         const headForwardZ = (shZ - (nose.z ?? shZ)) / Math.max(0.08, shoulderW)
-        const headZScore = Math.max(0, Math.min(1, (headForwardZ - 0.10) / 0.45))
-        forwardLean = Math.max(headDropScore * 0.85, Math.min(1, headDropScore * 0.5 + headZScore * 0.5))
+        if (headHeightNorm <= 0.14 && headForwardZ >= 0.32) {
+          const dropPart = Math.max(0, Math.min(1, (0.14 - headHeightNorm) / 0.30))
+          const zPart = Math.max(0, Math.min(1, (headForwardZ - 0.32) / 0.45))
+          forwardLean = Math.min(1, dropPart * 0.5 + zPart * 0.5)
+        }
       }
     }
 
