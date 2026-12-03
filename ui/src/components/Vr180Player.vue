@@ -221,7 +221,18 @@
           <div v-if="faceTrackTargetType === 'bust'" class="zoom-tuning-row mt-1">
             <div class="zoom-tuning-label">
               <span>胸位置オフセット (上下)</span>
-              <span class="zoom-tuning-val">{{ Math.round(bustVerticalOffset * 100) }}%</span>
+              <div class="face-tuning-toggles">
+                <button
+                  type="button"
+                  class="face-mini-btn"
+                  :class="{ 'is-active': bustAutoOffset }"
+                  @click.stop="bustAutoOffset = !bustAutoOffset"
+                  title="カメラの上向き/下向きに応じて胸位置オフセットを自動補正"
+                >
+                  自動補正 {{ bustAutoOffset ? 'ON' : 'OFF' }}
+                </button>
+                <span class="zoom-tuning-val">{{ Math.round(bustVerticalOffset * 100) }}%</span>
+              </div>
             </div>
             <input
               type="range"
@@ -603,6 +614,7 @@ export default {
       bustUsePose: true,
       bustUseOnnx: false,
       bustVerticalOffset: 0.45,
+      bustAutoOffset: true,
       faceTrackAutoZoom: true,
       faceTrackTargetRatio: 0.35,
       faceTrackRatioFace: 0.35,
@@ -981,6 +993,7 @@ export default {
       this.bustUsePose = true;
       this.bustUseOnnx = false;
       this.bustVerticalOffset = 0.45;
+      this.bustAutoOffset = true;
       if (this.roiTracker) this.roiTracker.reset();
       this.roiWorldPoint = null;
       this.roiLastFov = null;
@@ -1088,6 +1101,19 @@ export default {
       const offset = new THREE.Vector3().subVectors(cam.position, ctrl.target);
       const sph = new THREE.Spherical().setFromVector3(offset);
       return { theta: sph.theta, phi: sph.phi };
+    },
+    /**
+     * カメラの上向き／下向き角度（pitch）に応じた実効バスト縦位置オフセットを算出する
+     */
+    getEffectiveBustOffset() {
+      const base = Math.max(0.15, Math.min(0.55, Number(this.bustVerticalOffset) || 0.45));
+      if (!this.bustAutoOffset) return base;
+      const cur = this.getCurrentCameraSpherical();
+      if (!cur) return base;
+      // phi > PI/2: カメラ上向き（見上げ）→ 上めへ補正、phi < PI/2: カメラ下向き（見下ろし）→ 下めへ補正
+      const pitchRad = cur.phi - Math.PI * 0.5;
+      const pitchNorm = Math.max(-1, Math.min(1, pitchRad / 0.55));
+      return Math.max(0.15, Math.min(0.55, base - pitchNorm * 0.10));
     },
     /**
      * 基準角度からカメラが大きく動いたか判定する（rad）
@@ -1333,7 +1359,7 @@ export default {
           const poseResult = await detectBustByPose(
             this.faceTrackCanvas,
             this.faceTrackLastCenter,
-            this.bustVerticalOffset
+            this.getEffectiveBustOffset()
           );
 
           // ROI モード中にカメラが大きく動いた場合、または 5秒に1回の定期補正タイミングでは一時的に骨格補正を ON にする
