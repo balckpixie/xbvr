@@ -117,6 +117,46 @@ export async function detectBestFace (canvas, lastCenter = null) {
   return best
 }
 
+function evaluatePosePriority (lm, cx, cy, areaWidth, areaHeight, shVis, hipVis, shoulderW, lastCenter) {
+  // 第一優先: 顔ランドマーク（鼻・両目・口）が画面内に映っている人物
+  const faceIndices = [0, 2, 5, 9, 10]
+  let visibleFacePts = 0
+  let faceVisSum = 0
+  for (let f = 0; f < faceIndices.length; f++) {
+    const fp = lm[faceIndices[f]]
+    if (!fp) continue
+    const fVis = fp.visibility ?? 0
+    if (fVis >= 0.40 && fp.x >= 0 && fp.x <= 1 && fp.y >= 0 && fp.y <= 1) {
+      visibleFacePts++
+      faceVisSum += fVis
+    }
+  }
+  const facePriority = visibleFacePts >= 2
+    ? 2.5 + (faceVisSum / faceIndices.length) * 1.2
+    : (visibleFacePts === 1 ? 0.6 : 0)
+
+  // 第二優先: カメラに向かって体が正面を向いている人物（左肩が画像右側・右肩が画像左側、水平幅が広く奥行き差が小さい）
+  const lSh = lm[11]
+  const rSh = lm[12]
+  const isFacingCamera = lSh.x > rSh.x
+  const horizRatio = Math.abs(lSh.x - rSh.x) / shoulderW
+  const zDiff = Math.abs((lSh.z ?? 0) - (rSh.z ?? 0))
+  const zFront = Math.max(0, 1 - zDiff * 2.5)
+  const frontPriority = (isFacingCamera ? 1.4 : -1.2) + horizRatio * 0.8 + zFront * 0.5 + (hipVis >= 0.35 ? 0.6 : 0)
+
+  let rank = facePriority + frontPriority + shVis + Math.sqrt(areaWidth * areaHeight) * 0.9
+  if (lastCenter) {
+    const dist = Math.hypot(cx - lastCenter.cx, cy - lastCenter.cy)
+    rank -= dist * 1.6
+  }
+
+  return {
+    rank,
+    hasFace: visibleFacePts >= 2,
+    isFacingCamera
+  }
+}
+
 export async function detectBustByPose (canvas, lastCenter = null, verticalOffsetRatio = 0.30) {
   if (!canvas || canvas.width === 0 || canvas.height === 0) return null
   const landmarker = await getPoseLandmarker()
@@ -180,46 +220,105 @@ export async function detectBustByPose (canvas, lastCenter = null, verticalOffse
     const bustWidth = Math.min(1, shoulderW * 0.85)
     bustHeight = Math.min(1, bustHeight)
 
-    // 第一優先: 顔ランドマーク（鼻・両目・口）が画面内に映っている人物
-    const faceIndices = [0, 2, 5, 9, 10]
-    let visibleFacePts = 0
-    let faceVisSum = 0
-    for (let f = 0; f < faceIndices.length; f++) {
-      const fp = lm[faceIndices[f]]
-      if (!fp) continue
-      const fVis = fp.visibility ?? 0
-      if (fVis >= 0.40 && fp.x >= 0 && fp.x <= 1 && fp.y >= 0 && fp.y <= 1) {
-        visibleFacePts++
-        faceVisSum += fVis
-      }
-    }
-    const facePriority = visibleFacePts >= 2
-      ? 2.5 + (faceVisSum / faceIndices.length) * 1.2
-      : (visibleFacePts === 1 ? 0.6 : 0)
+    const evalRes = evaluatePosePriority(lm, cx, cy, bustWidth, bustHeight, shVis, hipVis, shoulderW, lastCenter)
 
-    // 第二優先: カメラに向かって体が正面を向いている人物（左肩が画像右側・右肩が画像左側、水平幅が広く奥行き差が小さい）
-    const isFacingCamera = lSh.x > rSh.x
-    const horizRatio = Math.abs(lSh.x - rSh.x) / shoulderW
-    const zDiff = Math.abs((lSh.z ?? 0) - (rSh.z ?? 0))
-    const zFront = Math.max(0, 1 - zDiff * 2.5)
-    const frontPriority = (isFacingCamera ? 1.4 : -1.2) + horizRatio * 0.8 + zFront * 0.5 + (hipVis >= 0.35 ? 0.6 : 0)
-
-    let rank = facePriority + frontPriority + shVis + Math.sqrt(bustWidth * bustHeight) * 0.9
-    if (lastCenter) {
-      const dist = Math.hypot(cx - lastCenter.cx, cy - lastCenter.cy)
-      rank -= dist * 1.6
-    }
-
-    if (rank > bestRank) {
-      bestRank = rank
+    if (evalRes.rank > bestRank) {
+      bestRank = evalRes.rank
       best = {
         cx,
         cy,
         width: bustWidth,
         height: bustHeight,
         score: shVis,
-        hasFace: visibleFacePts >= 2,
-        isFacingCamera,
+        hasFace: evalRes.hasFace,
+        isFacingCamera: evalRes.isFacingCamera,
+        source: 'pose'
+      }
+    }
+  }
+
+  return best
+}
+
+export async function detectBodyByPose (canvas, lastCenter = null) {
+  if (!canvas || canvas.width === 0 || canvas.height === 0) return null
+  const landmarker = await getPoseLandmarker()
+  const result = landmarker.detect(canvas)
+  const poses = result && Array.isArray(result.landmarks) ? result.landmarks : []
+  if (poses.length === 0) return null
+
+  let best = null
+  let bestRank = -Infinity
+
+  for (let i = 0; i < poses.length; i++) {
+    const lm = poses[i]
+    if (!lm || lm.length < 25) continue
+
+    const lSh = lm[11]
+    const rSh = lm[12]
+    if (!lSh || !rSh) continue
+
+    const shVis = Math.min(lSh.visibility ?? 1, rSh.visibility ?? 1)
+    if (shVis < 0.30) continue
+
+    const inBounds = (p) => p.x >= -0.15 && p.x <= 1.15 && p.y >= -0.15 && p.y <= 1.15
+    if (!inBounds(lSh) || !inBounds(rSh)) continue
+
+    const shoulderW = Math.hypot(lSh.x - rSh.x, lSh.y - rSh.y)
+    if (shoulderW < 0.025) continue
+
+    const lHip = lm[23]
+    const rHip = lm[24]
+    const hipVis = lHip && rHip ? Math.min(lHip.visibility ?? 0, rHip.visibility ?? 0) : 0
+
+    let minX = Infinity
+    let maxX = -Infinity
+    let minY = Infinity
+    let maxY = -Infinity
+    let validPts = 0
+
+    for (let k = 0; k < lm.length; k++) {
+      const p = lm[k]
+      if (!p) continue
+      const vis = p.visibility ?? 0
+      if (vis < 0.25) continue
+      if (p.x < -0.2 || p.x > 1.2 || p.y < -0.2 || p.y > 1.2) continue
+      if (p.x < minX) minX = p.x
+      if (p.x > maxX) maxX = p.x
+      if (p.y < minY) minY = p.y
+      if (p.y > maxY) maxY = p.y
+      validPts++
+    }
+
+    if (validPts < 4) continue
+
+    // 頭頂・足元・左右の余白を加えて全身が画面に収まるバウンディングボックスを作る
+    const headMargin = shoulderW * 0.65
+    const footMargin = shoulderW * 0.28
+    const sideMargin = shoulderW * 0.25
+
+    minX = Math.max(0, minX - sideMargin)
+    maxX = Math.min(1, maxX + sideMargin)
+    minY = Math.max(0, minY - headMargin)
+    maxY = Math.min(1, maxY + footMargin)
+
+    const bodyWidth = Math.max(0.08, maxX - minX)
+    const bodyHeight = Math.max(0.15, maxY - minY)
+    const cx = Math.max(0, Math.min(1, (minX + maxX) * 0.5))
+    const cy = Math.max(0, Math.min(1, (minY + maxY) * 0.5))
+
+    const evalRes = evaluatePosePriority(lm, cx, cy, bodyWidth, bodyHeight, shVis, hipVis, shoulderW, lastCenter)
+
+    if (evalRes.rank > bestRank) {
+      bestRank = evalRes.rank
+      best = {
+        cx,
+        cy,
+        width: bodyWidth,
+        height: bodyHeight,
+        score: shVis,
+        hasFace: evalRes.hasFace,
+        isFacingCamera: evalRes.isFacingCamera,
         source: 'pose'
       }
     }
