@@ -552,6 +552,7 @@ export default {
       dragStartX: 0,
       dragStartY: 0,
       isRearVisible: true, // 初期状態は表示
+      rearVisibleBeforeFaceTrack: null,
       viewMode: 'vr', // 'vr' | 'flat'
       mouseMoved: false,
       uiVisible: true,  // UIの表示状態
@@ -968,7 +969,16 @@ export default {
       this.resetTrackingRuntimeState();
       this.faceTrackPauseUntil = 0;
       if (this.isFaceTracking) {
+        this.rearVisibleBeforeFaceTrack = this.isRearVisible;
+        if (this.isRearVisible) {
+          this.setRearMeshVisible(false);
+        }
         this.needsUpdate = true;
+      } else {
+        if (this.rearVisibleBeforeFaceTrack === true) {
+          this.setRearMeshVisible(true);
+        }
+        this.rearVisibleBeforeFaceTrack = null;
       }
       this.handleMouseMove();
     },
@@ -1864,24 +1874,21 @@ export default {
     //   this.isRearVisible = !this.isRearVisible;
     //   this.vr.rearMesh.visible = this.isRearVisible;
     // },
-    toggleRearMesh() {
+    setRearMeshVisible(visible) {
       if (!this.vr.rearMesh) return;
-      
-      this.isRearVisible = !this.isRearVisible;
+      this.isRearVisible = !!visible;
       this.vr.rearMesh.visible = this.isRearVisible;
-
-      // 負荷対策：非表示のときは、背面メッシュからマテリアルを外す
-      // これにより、GPUは背面メッシュのためのテクスチャサンプリングを行わなくなります
-      // if (this.isRearVisible) {
-      //   this.vr.rearMesh.material = this.vr.commonMaterial; // 保持しておいたマテリアルを再割り当て
-      // } else {
-      //   this.vr.rearMesh.material = new THREE.MeshBasicMaterial({ color: 0x000000 }); // 軽量な黒マテリアルに差し替え
-      // }
       if (this.isRearVisible) {
         this.vr.scene.add(this.vr.rearMesh);
       } else {
         this.vr.scene.remove(this.vr.rearMesh);
       }
+      this.needsUpdate = true;
+    },
+    toggleRearMesh() {
+      if (!this.vr.rearMesh) return;
+      this.rearVisibleBeforeFaceTrack = null;
+      this.setRearMeshVisible(!this.isRearVisible);
     },
     onRecenter() {
       if (this.vr.controls && this.vr.camera) {
