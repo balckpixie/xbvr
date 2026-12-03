@@ -220,9 +220,9 @@ export async function detectBustByPose (canvas, lastCenter = null, verticalOffse
   const poses = result && Array.isArray(result.landmarks) ? result.landmarks : []
   if (poses.length === 0) return null
 
-  const resolveOffset = (isInverted) => {
+  const resolveOffset = (isInverted, poseMeta) => {
     const raw = typeof verticalOffsetRatio === 'function'
-      ? verticalOffsetRatio(isInverted)
+      ? verticalOffsetRatio(isInverted, poseMeta)
       : verticalOffsetRatio
     return Math.max(0.10, Math.min(0.55, Number(raw) || 0.30))
   }
@@ -288,7 +288,15 @@ export async function detectBustByPose (canvas, lastCenter = null, verticalOffse
       isInverted = nose.y > sy + shoulderW * 0.12
     }
 
-    const vOffset = resolveOffset(isInverted)
+    const isHorizontalLying = hipVis >= 0.30 && Math.abs(hx - sx) > Math.abs(hy - sy) * 1.15
+    const torsoToShoulderRatio = hipVis >= 0.30
+      ? Math.hypot(hx - sx, hy - sy) / shoulderW
+      : 1.5
+    const vOffset = resolveOffset(isInverted, {
+      isInverted,
+      isHorizontalLying,
+      torsoToShoulderRatio
+    })
 
     let cx, cy, bustHeight
     if (hipVis >= 0.30) {

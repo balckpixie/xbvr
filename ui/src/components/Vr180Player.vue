@@ -1519,24 +1519,50 @@ export default {
       return { theta: sph.theta, phi: sph.phi };
     },
     /**
-     * カメラの上向き／下向き角度（pitch）に応じた実効バスト縦位置オフセットを算出する
-     * - 通常姿勢: 上向き最大 15% / 水平 基準値 / 下向き最大 50% (上限55%)
-     * - 逆立ち姿勢 (isInverted=true): 上向き・下向きの補正方向を反転
+     * カメラの上向き／下向き角度と被写体位置（正面 vs 下側寝姿勢）に応じた実効バスト縦位置オフセットを算出する
+     * - 被写体が正面 (phi >= 78°): 上向き最大 15% / 水平 基準値 / 下向き最大 50% (逆立ち時は反転)
+     * - 被写体が下側で寝ている (phi < 78° または横向き寝): 下向き固定拡大を抑え、胴体投影比・横向き度に応じた寝姿勢補正を適用
      */
-    getEffectiveBustOffset(pane = null, isInverted = false) {
+    getEffectiveBustOffset(pane = null, isInverted = false, poseMeta = null) {
       const base = Math.max(0.15, Math.min(0.55, Number(this.bustVerticalOffset) || 0.45));
       if (!this.bustAutoOffset) return base;
       const cur = this.getCurrentCameraSpherical(pane);
       if (!cur) return base;
-      // phi > PI/2: カメラ上向き（見上げ）、phi < PI/2: カメラ下向き（見下ろし）
+
+      // 1. 正面姿勢向けロジック (phi = 90° が水平)
       const pitchRad = cur.phi - Math.PI * 0.5;
       const rawPitchNorm = Math.max(-1, Math.min(1, pitchRad / 0.55));
       const pitchNorm = isInverted ? -rawPitchNorm : rawPitchNorm;
+      let frontOffset = base;
       if (pitchNorm >= 0) {
-        return Math.max(0.15, base - (base - 0.15) * pitchNorm);
+        frontOffset = Math.max(0.15, base - (base - 0.15) * pitchNorm);
+      } else {
+        const targetDown = Math.min(0.55, Math.max(0.50, base + 0.05));
+        frontOffset = Math.min(0.55, base + (targetDown - base) * (-pitchNorm));
       }
-      const targetDown = Math.min(0.55, Math.max(0.50, base + 0.05));
-      return Math.min(0.55, base + (targetDown - base) * (-pitchNorm));
+
+      // 2. 下側・寝姿勢判定 (カメラが水平より約12°以上下向き、または胴体が横向き)
+      const isHorizontalLying = !!(poseMeta && poseMeta.isHorizontalLying);
+      const phiDeg = (cur.phi * 180) / Math.PI;
+      const belowBlend = isHorizontalLying
+        ? 1
+        : Math.max(0, Math.min(1, (78 - phiDeg) / 12)); // 78°->0, 66°->1 で滑らかに切替
+      if (belowBlend <= 0) {
+        return frontOffset;
+      }
+
+      // 寝姿勢ロジック: 横向き寝は基準値維持、仰向け/うつ伏せで奥行き圧縮されているほど上め(基準の76%〜100%)に補正
+      let lyingOffset = base;
+      if (!isHorizontalLying) {
+        const torsoRatio = (poseMeta && typeof poseMeta.torsoToShoulderRatio === 'number')
+          ? poseMeta.torsoToShoulderRatio
+          : 1.3;
+        const comp = Math.max(0, Math.min(1, (1.35 - torsoRatio) / 0.75));
+        const minLying = Math.max(0.28, base * 0.76);
+        lyingOffset = base - (base - minLying) * comp;
+      }
+
+      return Math.max(0.15, Math.min(0.55, frontOffset * (1 - belowBlend) + lyingOffset * belowBlend));
     },
     /**
      * 基準角度からカメラが大きく動いたか判定する（rad）
@@ -1843,7 +1869,7 @@ export default {
             poseResult = await detectBustByPose(
               this.faceTrackCanvas,
               rt.lastCenter,
-              (isInverted) => this.getEffectiveBustOffset(pane, isInverted)
+              (isInverted, poseMeta) => this.getEffectiveBustOffset(pane, isInverted, poseMeta)
             );
           }
 
