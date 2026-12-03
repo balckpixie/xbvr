@@ -178,7 +178,7 @@ export default {
       const rf = f.rating_filters || {}
       const rfe = f.rating_filter_enabled || {}
       ratingCriteria.forEach(item => {
-        if (rfe[item.key] === false) return
+        if (rfe[item.key] !== true) return
         const vals = Array.isArray(rf[item.key]) ? rf[item.key] : [0, 1, 2, 3, 4, 5]
         if (vals.length < 6) {
           let text = '未選択'
@@ -369,14 +369,14 @@ export default {
         rating_preference: [0, 1, 2, 3, 4, 5]
       })
       this.$set(f, 'rating_filter_enabled', {
-        star_rating: true,
-        scene_rating: true,
-        rating_face: true,
-        rating_bust: true,
-        rating_style: true,
-        rating_vibe: true,
-        rating_erotic: true,
-        rating_preference: true
+        star_rating: false,
+        scene_rating: false,
+        rating_face: false,
+        rating_bust: false,
+        rating_style: false,
+        rating_vibe: false,
+        rating_erotic: false,
+        rating_preference: false
       })
       this.reloadFilters(true)
     }

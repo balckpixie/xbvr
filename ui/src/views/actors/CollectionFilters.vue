@@ -218,17 +218,28 @@
         >
           <div class="amz-rating-head">
             <span class="amz-rating-label">{{ item.label }}</span>
-            <button
-              type="button"
-              role="switch"
-              :aria-checked="isRatingFilterEnabled(item.key)"
-              :title="isRatingFilterEnabled(item.key) ? 'フィルタ有効' : 'フィルタ無効'"
-              class="amz-rating-switch"
-              :class="{ 'is-on': isRatingFilterEnabled(item.key) }"
-              @click="toggleRatingFilterEnabled(item.key)"
-            >
-              <span class="amz-rating-switch-knob"></span>
-            </button>
+            <div class="amz-rating-head-actions">
+              <button
+                type="button"
+                class="amz-rating-clear-btn"
+                :disabled="getRatingFilterValues(item.key).length === 0"
+                title="選択をクリア"
+                @click="clearRatingFilter(item.key)"
+              >
+                クリア
+              </button>
+              <button
+                type="button"
+                role="switch"
+                :aria-checked="isRatingFilterEnabled(item.key)"
+                :title="isRatingFilterEnabled(item.key) ? 'フィルタ有効' : 'フィルタ無効'"
+                class="amz-rating-switch"
+                :class="{ 'is-on': isRatingFilterEnabled(item.key) }"
+                @click="toggleRatingFilterEnabled(item.key)"
+              >
+                <span class="amz-rating-switch-knob"></span>
+              </button>
+            </div>
           </div>
           <div class="amz-rating-row-controls">
             <button
@@ -520,9 +531,19 @@ export default {
     isRatingFilterEnabled (key) {
       const en = this.$store.state.actorList.filters.rating_filter_enabled
       if (!en || typeof en[key] !== 'boolean') {
-        return true
+        return false
       }
       return en[key]
+    },
+    clearRatingFilter (key) {
+      const f = this.$store.state.actorList.filters
+      if (!f.rating_filters) {
+        this.$set(f, 'rating_filters', {})
+      }
+      this.$set(f.rating_filters, key, [])
+      if (this.isRatingFilterEnabled(key)) {
+        this.reloadList()
+      }
     },
     toggleRatingFilterEnabled (key) {
       const f = this.$store.state.actorList.filters
@@ -744,14 +765,14 @@ export default {
         rating_preference: [0, 1, 2, 3, 4, 5]
       })
       this.$set(f, 'rating_filter_enabled', {
-        star_rating: true,
-        scene_rating: true,
-        rating_face: true,
-        rating_bust: true,
-        rating_style: true,
-        rating_vibe: true,
-        rating_erotic: true,
-        rating_preference: true
+        star_rating: false,
+        scene_rating: false,
+        rating_face: false,
+        rating_bust: false,
+        rating_style: false,
+        rating_vibe: false,
+        rating_erotic: false,
+        rating_preference: false
       })
       this.reloadList(true)
     },
@@ -1704,6 +1725,35 @@ export default {
   margin-bottom: 0.24rem;
 }
 
+.amz-rating-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.amz-rating-clear-btn {
+  background: transparent;
+  border: 1px solid #2b3b4c;
+  border-radius: 4px;
+  color: #94a3b8;
+  font-size: 0.64rem;
+  font-weight: 600;
+  line-height: 1.2;
+  padding: 0.1rem 0.35rem;
+  cursor: pointer;
+  transition: color 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
+}
+
+.amz-rating-clear-btn:hover:not(:disabled) {
+  color: #ffffff;
+  border-color: #00a8e1;
+}
+
+.amz-rating-clear-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
 .amz-rating-label {
   font-size: 0.74rem;
   font-weight: 600;
@@ -1731,7 +1781,7 @@ export default {
 }
 
 .amz-rating-switch.is-on {
-  background: #1d8cf8;
+  background: #00a8e1;
 }
 
 .amz-rating-switch-knob {
@@ -1755,9 +1805,9 @@ export default {
   height: 26px;
   flex-shrink: 0;
   border-radius: 999px;
-  border: 1px solid #2b3242;
-  background: #141923;
-  color: #7c8aa1;
+  border: 1px solid #2b3b4c;
+  background: #0f171e;
+  color: #94a3b8;
   font-size: 0.78rem;
   font-weight: 700;
   line-height: 1;
@@ -1768,14 +1818,14 @@ export default {
 
 .amz-unrated-btn:hover {
   border-color: #475569;
-  color: #cbd5e1;
+  color: #ffffff;
 }
 
 .amz-unrated-btn.is-selected {
-  background: #1d74d6;
-  border-color: #3b96ff;
+  background: #00a8e1;
+  border-color: #00a8e1;
   color: #ffffff;
-  box-shadow: 0 0 6px rgba(59, 150, 255, 0.35);
+  box-shadow: 0 1px 4px rgba(0, 168, 225, 0.35);
 }
 
 .amz-unrated-btn.is-disabled {
@@ -1791,8 +1841,8 @@ export default {
   grid-template-columns: repeat(5, 1fr);
   align-items: center;
   border-radius: 999px;
-  border: 1px solid #2b3242;
-  background: #141923;
+  border: 1px solid #2b3b4c;
+  background: #0f171e;
   user-select: none;
   touch-action: none;
   cursor: pointer;
@@ -1808,9 +1858,9 @@ export default {
   top: 1px;
   bottom: 1px;
   border-radius: 999px;
-  background: linear-gradient(180deg, rgba(245, 158, 11, 0.32) 0%, rgba(217, 119, 6, 0.24) 100%);
-  border: 1px solid #f59e0b;
-  box-shadow: 0 0 8px rgba(245, 158, 11, 0.3);
+  background: linear-gradient(180deg, rgba(0, 168, 225, 0.34) 0%, rgba(0, 132, 184, 0.24) 100%);
+  border: 1px solid #00a8e1;
+  box-shadow: 0 0 8px rgba(0, 168, 225, 0.3);
   pointer-events: none;
   transition: left 0.08s ease, width 0.08s ease;
 }
@@ -1826,14 +1876,14 @@ export default {
   font-size: 0.76rem;
   font-weight: 700;
   line-height: 1;
-  color: #a88746;
+  color: #64748b;
   white-space: nowrap;
   pointer-events: none;
   transition: color 0.12s ease;
 }
 
 .amz-star-step.is-selected {
-  color: #fde68a;
-  text-shadow: 0 0 4px rgba(251, 191, 36, 0.3);
+  color: #ffffff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
 }
 </style>

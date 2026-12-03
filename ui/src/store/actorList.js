@@ -43,7 +43,7 @@ function cloneDefaultRatingFilters (override) {
 function cloneDefaultRatingFilterEnabled (override) {
   const out = {}
   ratingFilterKeys.forEach(k => {
-    out[k] = override && typeof override[k] === 'boolean' ? override[k] : true
+    out[k] = override && typeof override[k] === 'boolean' ? override[k] : false
   })
   return out
 }
