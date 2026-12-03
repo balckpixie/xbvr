@@ -215,6 +215,66 @@
               <span>アップ (75%)</span>
             </div>
           </div>
+
+          <div class="zoom-tuning-row mt-1">
+            <div class="zoom-tuning-label">
+              <span>追従スピード (位置)</span>
+              <span class="zoom-tuning-val">{{ Number(faceTrackSpeed).toFixed(1) }}</span>
+            </div>
+            <input
+              type="range"
+              class="zoom-tuning-slider"
+              min="0.5"
+              max="5.0"
+              step="0.1"
+              v-model.number="faceTrackSpeed"
+            />
+            <div class="face-ratio-hints">
+              <span>ゆったり</span>
+              <span>標準 (1.8)</span>
+              <span>速め</span>
+            </div>
+          </div>
+
+          <div class="zoom-tuning-row mt-1">
+            <div class="zoom-tuning-label">
+              <span>ズームスピード</span>
+              <span class="zoom-tuning-val">{{ Number(faceTrackZoomSpeed).toFixed(1) }}</span>
+            </div>
+            <input
+              type="range"
+              class="zoom-tuning-slider"
+              min="0.2"
+              max="3.0"
+              step="0.1"
+              v-model.number="faceTrackZoomSpeed"
+            />
+            <div class="face-ratio-hints">
+              <span>ゆっくり</span>
+              <span>標準 (0.8)</span>
+              <span>速め</span>
+            </div>
+          </div>
+
+          <div class="zoom-tuning-row mt-1">
+            <div class="zoom-tuning-label">
+              <span>ズーム不感帯 (安定度)</span>
+              <span class="zoom-tuning-val">±{{ Math.round(faceTrackZoomDeadzone * 100) }}%</span>
+            </div>
+            <input
+              type="range"
+              class="zoom-tuning-slider"
+              min="0.03"
+              max="0.25"
+              step="0.01"
+              v-model.number="faceTrackZoomDeadzone"
+            />
+            <div class="face-ratio-hints">
+              <span>高感度 (3%)</span>
+              <span>標準 (12%)</span>
+              <span>安定 (25%)</span>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -448,12 +508,18 @@ export default {
       isFaceTracking: false,
       faceTrackAutoZoom: true,
       faceTrackTargetRatio: 0.35,
+      faceTrackSpeed: 1.8,
+      faceTrackZoomSpeed: 0.8,
+      faceTrackZoomDeadzone: 0.12,
       faceTrackPane: 'left',
       faceTrackDetected: false,
       faceTrackBusy: false,
       faceTrackLastDetectAt: 0,
+      faceTrackLastStepAt: 0,
       faceTrackPauseUntil: 0,
       faceTrackLastCenter: null,
+      faceTrackSmoothHeight: null,
+      faceTrackZoomTriggerCount: 0,
       faceTrackTargetAngles: null,
       faceTrackTargetFov: null,
       faceTrackCanvas: null,
@@ -780,6 +846,11 @@ export default {
       this.maxFov = 100;
       this.isFovZoomMode = false;
       this.faceTrackTargetRatio = 0.35;
+      this.faceTrackSpeed = 1.8;
+      this.faceTrackZoomSpeed = 0.8;
+      this.faceTrackZoomDeadzone = 0.12;
+      this.faceTrackSmoothHeight = null;
+      this.faceTrackZoomTriggerCount = 0;
       this.faceTrackTargetAngles = null;
       this.faceTrackTargetFov = null;
       this.onRecenter();
@@ -791,8 +862,11 @@ export default {
       this.isFaceTracking = !this.isFaceTracking;
       this.faceTrackDetected = false;
       this.faceTrackLastCenter = null;
+      this.faceTrackSmoothHeight = null;
+      this.faceTrackZoomTriggerCount = 0;
       this.faceTrackTargetAngles = null;
       this.faceTrackTargetFov = null;
+      this.faceTrackLastStepAt = performance.now();
       this.faceTrackPauseUntil = 0;
       if (this.isFaceTracking) {
         this.needsUpdate = true;
@@ -803,8 +877,11 @@ export default {
       this.faceTrackPane = pane === 'right' && this.doubleAngle ? 'right' : 'left';
       this.faceTrackDetected = false;
       this.faceTrackLastCenter = null;
+      this.faceTrackSmoothHeight = null;
+      this.faceTrackZoomTriggerCount = 0;
       this.faceTrackTargetAngles = null;
       this.faceTrackTargetFov = null;
+      this.faceTrackLastStepAt = performance.now();
       this.needsUpdate = true;
     },
     getFaceTrackCameraAndControls() {
@@ -866,16 +943,45 @@ export default {
           const vFovRad = (snapshotFov * Math.PI) / 180;
           const hFovRad = 2 * Math.atan(Math.tan(vFovRad / 2) * snapshotAspect);
 
-          const targetTheta = snapshotSpherical.theta - errX * hFovRad;
-          const targetPhi = Math.max(0.15, Math.min(Math.PI - 0.15, snapshotSpherical.phi - errY * vFovRad));
-          this.faceTrackTargetAngles = { theta: targetTheta, phi: targetPhi };
+          const rawTargetTheta = snapshotSpherical.theta - errX * hFovRad;
+          const rawTargetPhi = Math.max(0.15, Math.min(Math.PI - 0.15, snapshotSpherical.phi - errY * vFovRad));
+
+          // 検出ノイズによる目標の跳ねを抑えるため、前回目標と緩やかにブレンド
+          if (this.faceTrackTargetAngles) {
+            let dT = rawTargetTheta - this.faceTrackTargetAngles.theta;
+            while (dT > Math.PI) dT -= Math.PI * 2;
+            while (dT < -Math.PI) dT += Math.PI * 2;
+            this.faceTrackTargetAngles = {
+              theta: this.faceTrackTargetAngles.theta + dT * 0.65,
+              phi: Math.max(0.15, Math.min(Math.PI - 0.15, this.faceTrackTargetAngles.phi + (rawTargetPhi - this.faceTrackTargetAngles.phi) * 0.65))
+            };
+          } else {
+            this.faceTrackTargetAngles = { theta: rawTargetTheta, phi: rawTargetPhi };
+          }
 
           if (this.faceTrackAutoZoom && face.height > 0.02) {
+            // 顔サイズを移動平均(EMA)で平滑化し、単発の枠ブレによるズーム頻発を抑制
+            this.faceTrackSmoothHeight = this.faceTrackSmoothHeight == null
+              ? face.height
+              : this.faceTrackSmoothHeight * 0.72 + face.height * 0.28;
+
             const targetRatio = Math.max(0.15, Math.min(0.75, Number(this.faceTrackTargetRatio) || 0.35));
-            if (Math.abs(face.height - targetRatio) >= 0.03) {
-              const desiredTan = Math.tan(vFovRad / 2) * (face.height / targetRatio);
-              const desiredFov = (2 * Math.atan(desiredTan) * 180) / Math.PI;
-              this.faceTrackTargetFov = Math.max(this.minFov, Math.min(this.maxFov, desiredFov));
+            const deadzone = Math.max(0.03, Math.min(0.25, Number(this.faceTrackZoomDeadzone) || 0.12));
+            const sizeDiff = Math.abs(this.faceTrackSmoothHeight - targetRatio);
+
+            if (sizeDiff >= deadzone) {
+              this.faceTrackZoomTriggerCount += 1;
+              // 3回連続（約450ms）で不感帯を超えた場合のみズーム目標を更新
+              if (this.faceTrackZoomTriggerCount >= 3) {
+                const desiredTan = Math.tan(vFovRad / 2) * (this.faceTrackSmoothHeight / targetRatio);
+                const desiredFov = (2 * Math.atan(desiredTan) * 180) / Math.PI;
+                this.faceTrackTargetFov = Math.max(this.minFov, Math.min(this.maxFov, desiredFov));
+              }
+            } else {
+              this.faceTrackZoomTriggerCount = 0;
+              if (sizeDiff < deadzone * 0.65) {
+                this.faceTrackTargetFov = null;
+              }
             }
           }
           this.needsUpdate = true;
@@ -889,7 +995,13 @@ export default {
     },
     applyFaceTrackingStep() {
       if (!this.isFaceTracking) return;
-      if (performance.now() < this.faceTrackPauseUntil) return;
+      const now = performance.now();
+      const dt = this.faceTrackLastStepAt > 0
+        ? Math.min(0.05, Math.max(0.005, (now - this.faceTrackLastStepAt) / 1000))
+        : 0.016;
+      this.faceTrackLastStepAt = now;
+
+      if (now < this.faceTrackPauseUntil) return;
       const { cam, ctrl } = this.getFaceTrackCameraAndControls();
       if (!cam || !ctrl) return;
 
@@ -902,9 +1014,26 @@ export default {
         while (dTheta < -Math.PI) dTheta += Math.PI * 2;
         const dPhi = this.faceTrackTargetAngles.phi - spherical.phi;
 
-        if (Math.abs(dTheta) > 0.001 || Math.abs(dPhi) > 0.001) {
-          spherical.theta += dTheta * 0.12;
-          spherical.phi = Math.max(0.15, Math.min(Math.PI - 0.15, spherical.phi + dPhi * 0.12));
+        const angDist = Math.hypot(dTheta, dPhi);
+        if (angDist > 0.001) {
+          // 距離に応じた非線形ゲイン：近いときはごく穏やか、離れるほど自然に追いつく
+          const u = Math.min(1, angDist / 0.45);
+          const adaptiveGain = 0.30 + 1.45 * Math.pow(u, 1.35);
+          const speed = Math.max(0.5, Math.min(5.0, Number(this.faceTrackSpeed) || 1.8));
+          const alpha = 1 - Math.exp(-speed * adaptiveGain * dt);
+
+          let stepTheta = dTheta * alpha;
+          let stepPhi = dPhi * alpha;
+          const stepNorm = Math.hypot(stepTheta, stepPhi);
+          const maxStep = (0.35 + speed * 0.45) * dt;
+          if (stepNorm > maxStep && stepNorm > 0) {
+            const scale = maxStep / stepNorm;
+            stepTheta *= scale;
+            stepPhi *= scale;
+          }
+
+          spherical.theta += stepTheta;
+          spherical.phi = Math.max(0.15, Math.min(Math.PI - 0.15, spherical.phi + stepPhi));
           offset.setFromSpherical(spherical);
           cam.position.copy(ctrl.target).add(offset);
           cam.lookAt(ctrl.target);
@@ -914,8 +1043,17 @@ export default {
 
       if (this.faceTrackAutoZoom && typeof this.faceTrackTargetFov === 'number') {
         const diffFov = this.faceTrackTargetFov - cam.fov;
-        if (Math.abs(diffFov) > 0.1) {
-          cam.fov = Math.max(this.minFov, Math.min(this.maxFov, cam.fov + diffFov * 0.08));
+        const fovDist = Math.abs(diffFov);
+        if (fovDist > 0.15) {
+          // ズームも距離に応じた緩やかな加減速＋最大変化速度制限
+          const uFov = Math.min(1, fovDist / 25);
+          const adaptiveZoomGain = 0.28 + 1.15 * Math.pow(uFov, 1.3);
+          const zoomSpeed = Math.max(0.2, Math.min(3.0, Number(this.faceTrackZoomSpeed) || 0.8));
+          const fovAlpha = 1 - Math.exp(-zoomSpeed * adaptiveZoomGain * dt);
+          const maxFovStep = (4 + zoomSpeed * 8) * dt;
+          const stepFov = Math.sign(diffFov) * Math.min(Math.abs(diffFov * fovAlpha), maxFovStep);
+
+          cam.fov = Math.max(this.minFov, Math.min(this.maxFov, cam.fov + stepFov));
           cam.updateProjectionMatrix();
           if (cam === this.getActiveCamera()) {
             this.currentFov = cam.fov;
