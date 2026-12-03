@@ -588,9 +588,13 @@ export default {
       faceTrackLastOnnxAt: 0,
       faceTrackPoseMissCount: 0,
       faceTrackPoseSpikeCount: 0,
+      faceTrackPoseRecoverCount: 0,
       faceTrackInstabilityScore: 0,
       faceTrackLastDelta: null,
       faceTrackRecoverUntil: 0,
+      faceTrackLastCorrectionAt: 0,
+      roiAnchorAngles: null,
+      poseCorrectionActive: false,
       faceTrackBustMode: 'pose', // 'pose' | 'roi' | 'onnx' | 'recover'
       faceTrackLastStepAt: 0,
       faceTrackPauseUntil: 0,
@@ -995,9 +999,13 @@ export default {
       this.faceTrackZoomTriggerCount = 0;
       this.faceTrackPoseMissCount = 0;
       this.faceTrackPoseSpikeCount = 0;
+      this.faceTrackPoseRecoverCount = 0;
       this.faceTrackInstabilityScore = 0;
       this.faceTrackLastDelta = null;
       this.faceTrackRecoverUntil = 0;
+      this.faceTrackLastCorrectionAt = 0;
+      this.roiAnchorAngles = null;
+      this.poseCorrectionActive = false;
       this.faceTrackBustMode = 'pose';
       this.faceTrackTargetAngles = null;
       this.faceTrackTargetFov = null;
@@ -1006,11 +1014,41 @@ export default {
       this.roiWorldPoint = null;
       this.roiLastFov = null;
       this.roiStepCount = 0;
+      this.roiAnchorAngles = null;
+      this.poseCorrectionActive = false;
     },
     /**
-     * 骨格・ROI追従が激しく振動／不安定化した際に一旦ズームアウトして広角で再検出へ復帰させる
+     * カメラが大きく動いたときの現在角度取得用ヘルパー
+     */
+    getCurrentCameraSpherical() {
+      const { cam, ctrl } = this.getFaceTrackCameraAndControls();
+      if (!cam || !ctrl) return null;
+      const offset = new THREE.Vector3().subVectors(cam.position, ctrl.target);
+      const sph = new THREE.Spherical().setFromVector3(offset);
+      return { theta: sph.theta, phi: sph.phi };
+    },
+    /**
+     * 基準角度からカメラが大きく動いたか判定する（rad）
+     */
+    hasCameraMovedSignificantly(refAngles, thresholdRad = 0.28) {
+      if (!refAngles) return false;
+      const cur = this.getCurrentCameraSpherical();
+      if (!cur) return false;
+      let dT = cur.theta - refAngles.theta;
+      while (dT > Math.PI) dT -= Math.PI * 2;
+      while (dT < -Math.PI) dT += Math.PI * 2;
+      const dP = cur.phi - refAngles.phi;
+      return Math.hypot(dT, dP) >= thresholdRad;
+    },
+    /**
+     * カメラが大きく動いてロストした際のみ一時的にズームアウトし、骨格を再検出して補正する
      */
     triggerBustZoomOutRecovery() {
+      const now = performance.now();
+      // 頻繁なズームイン・ズームアウトを防ぐためクールダウン（4秒）を設ける
+      if (now - this.faceTrackLastCorrectionAt < 4000) {
+        return false;
+      }
       const { cam } = this.getFaceTrackCameraAndControls();
       if (this.roiTracker) this.roiTracker.reset();
       this.roiWorldPoint = null;
@@ -1018,22 +1056,26 @@ export default {
       this.roiStepCount = 0;
       this.faceTrackPoseMissCount = 0;
       this.faceTrackPoseSpikeCount = 0;
+      this.faceTrackPoseRecoverCount = 0;
       this.faceTrackInstabilityScore = 0;
       this.faceTrackLastDelta = null;
       this.faceTrackBustMode = 'recover';
+      this.poseCorrectionActive = true;
       this.faceTrackDetected = false;
       this.faceTrackTargetAngles = null;
       this.faceTrackLastCenter = null;
       this.faceTrackSmoothHeight = null;
       this.faceTrackZoomTriggerCount = 0;
-      const recoverFov = Math.min(this.maxFov, Math.max(this.correctedFov, 78));
+      this.faceTrackLastCorrectionAt = now;
+      const recoverFov = Math.min(this.maxFov, Math.max(this.correctedFov, 72));
       if (!cam || cam.fov < recoverFov - 3) {
         this.faceTrackTargetFov = recoverFov;
-        this.faceTrackRecoverUntil = performance.now() + 850;
+        this.faceTrackRecoverUntil = now + 750;
       } else {
-        this.faceTrackRecoverUntil = performance.now() + 250;
+        this.faceTrackRecoverUntil = now + 200;
       }
       this.needsUpdate = true;
+      return true;
     },
     /**
      * 検出画像上の正規化座標 (cx, cy) を 3D 球体スクリーン(半径1000)上のワールド座標へ逆投影する
@@ -1224,13 +1266,20 @@ export default {
           return res ? { box: res, useRealCam: false } : null;
         }
 
-        // Step 1: 広角パス上で MediaPipe PoseLandmarker を実行
+        // Step 1: 広角パス上で MediaPipe PoseLandmarker を常時実行しておく
         if (this.bustUsePose) {
           const poseResult = await detectBustByPose(
             this.faceTrackCanvas,
             this.faceTrackLastCenter,
             this.bustVerticalOffset
           );
+
+          // ROI モード中にカメラが大きく動いた場合は、一時的に骨格補正機能を ON にする
+          const largeCameraMove = this.faceTrackBustMode === 'roi' && this.hasCameraMovedSignificantly(this.roiAnchorAngles, 0.28);
+          if (largeCameraMove) {
+            this.poseCorrectionActive = true;
+          }
+
           if (poseResult) {
             const jumpDist = this.faceTrackLastCenter
               ? Math.hypot(poseResult.cx - this.faceTrackLastCenter.cx, poseResult.cy - this.faceTrackLastCenter.cy)
@@ -1245,56 +1294,69 @@ export default {
             }
 
             if (isReliablePose) {
-              this.faceTrackPoseMissCount = 0;
-              this.roiStepCount = 0;
-              this.faceTrackBustMode = 'pose';
-              // Step 2: 安定な骨格検出時のみ実カメラ側 ROI トラッカーを最新化
-              if (hasRealRoiFrame && this.roiTracker && realCamSnapshot) {
-                const realBox = this.projectWideBoxToRealCamera(poseResult, wideCamSnapshot, realCamSnapshot);
-                if (
-                  realBox &&
-                  realBox.cx >= 0.15 && realBox.cx <= 0.85 &&
-                  realBox.cy >= 0.15 && realBox.cy <= 0.85 &&
-                  realBox.width >= 0.10 && realBox.height >= 0.10 &&
-                  realBox.width <= 0.72 && realBox.height <= 0.72
-                ) {
-                  const focusedBox = {
-                    cx: realBox.cx,
-                    cy: realBox.cy,
-                    width: Math.max(0.10, realBox.width * 0.78),
-                    height: Math.max(0.10, realBox.height * 0.78)
-                  };
-                  if (this.roiTracker.init(this.roiCanvas, focusedBox)) {
-                    this.roiWorldPoint = this.screenToSpherePoint(poseResult.cx, poseResult.cy, wideCamSnapshot);
-                    this.roiLastFov = realCamSnapshot.fov;
+              this.faceTrackPoseRecoverCount += 1;
+              // ROI モードからの復帰は、カメラが大きく動いて一時補正がONのときか、安定骨格が2回連続で検出されたときに行う
+              const canUsePoseNow = this.faceTrackBustMode !== 'roi' ||
+                this.poseCorrectionActive ||
+                this.faceTrackPoseRecoverCount >= 2;
+
+              if (canUsePoseNow) {
+                this.faceTrackPoseMissCount = 0;
+                this.roiStepCount = 0;
+                this.poseCorrectionActive = false;
+                this.faceTrackBustMode = 'pose';
+                const curAngles = this.getCurrentCameraSpherical();
+                if (curAngles) this.roiAnchorAngles = curAngles;
+
+                // Step 2: 安定な骨格検出時のみ実カメラ側 ROI トラッカーを最新化
+                if (hasRealRoiFrame && this.roiTracker && realCamSnapshot) {
+                  const realBox = this.projectWideBoxToRealCamera(poseResult, wideCamSnapshot, realCamSnapshot);
+                  if (
+                    realBox &&
+                    realBox.cx >= 0.15 && realBox.cx <= 0.85 &&
+                    realBox.cy >= 0.15 && realBox.cy <= 0.85 &&
+                    realBox.width >= 0.10 && realBox.height >= 0.10 &&
+                    realBox.width <= 0.72 && realBox.height <= 0.72
+                  ) {
+                    const focusedBox = {
+                      cx: realBox.cx,
+                      cy: realBox.cy,
+                      width: Math.max(0.10, realBox.width * 0.78),
+                      height: Math.max(0.10, realBox.height * 0.78)
+                    };
+                    if (this.roiTracker.init(this.roiCanvas, focusedBox)) {
+                      this.roiWorldPoint = this.screenToSpherePoint(poseResult.cx, poseResult.cy, wideCamSnapshot);
+                      this.roiLastFov = realCamSnapshot.fov;
+                    }
                   }
                 }
+                return { box: poseResult, useRealCam: false };
               }
-              return { box: poseResult, useRealCam: false };
+            } else {
+              this.faceTrackPoseRecoverCount = 0;
             }
 
-            // 骨格認識の精度低下・スパイク発生時はカメラをそちらへ動かさず、ROI へ早期移行または待機する
+            // 骨格認識の精度低下・スパイク発生時はカメラをそちらへ動かさず、ROI モードで制御する
             this.faceTrackPoseMissCount += 1;
-            this.faceTrackInstabilityScore = Math.min(5, this.faceTrackInstabilityScore + (isSpike ? 1.1 : 0.7));
           } else {
             this.faceTrackPoseSpikeCount = 0;
+            this.faceTrackPoseRecoverCount = 0;
             this.faceTrackPoseMissCount += 1;
-            this.faceTrackInstabilityScore = Math.min(5, this.faceTrackInstabilityScore + 0.55);
-          }
-
-          if (this.faceTrackInstabilityScore >= 2.8 && (!this.roiTracker || !this.roiTracker.initialized)) {
-            this.triggerBustZoomOutRecovery();
-            return { recovered: true };
           }
         }
 
-        // 瞬間的な検出抜け・低信頼（1フレーム目）では直前の目標位置をホールドし、ROI/他候補への誤飛び移りを防ぐ
+        // 瞬間的な検出抜け・低信頼（1フレーム目）では直前の目標位置をホールドし、誤飛び移りを防ぐ
         if (this.bustUsePose && this.faceTrackPoseMissCount === 1 && ((this.roiTracker && this.roiTracker.initialized) || this.faceTrackTargetAngles)) {
           return { hold: true };
         }
 
-        // Step 3: 骨格を連続で見失った場合は 3D カメラ動き補償付き高速 ROI トラッカーで追従
+        // Step 3: 骨格が未検出の間は、すぐズームアウトせずに ROI モードで静かにカメラを制御する
         if (this.bustUsePose && hasRealRoiFrame && realCamSnapshot && this.roiTracker && this.roiTracker.initialized) {
+          if (this.faceTrackBustMode !== 'roi') {
+            this.faceTrackBustMode = 'roi';
+            const curAngles = this.getCurrentCameraSpherical();
+            if (curAngles) this.roiAnchorAngles = curAngles;
+          }
           this.roiStepCount += 1;
           const isWarmup = this.roiStepCount <= 5;
           const predictedBox = this.predictRoiBoxOnRealCamera(realCamSnapshot);
@@ -1305,15 +1367,21 @@ export default {
             : { lost: true, lostCount: (this.roiTracker.lostCount += 1), score: 0 };
 
           if (roiRes && !roiRes.lost) {
-            this.faceTrackBustMode = 'roi';
             this.roiWorldPoint = this.screenToSpherePoint(roiRes.cx, roiRes.cy, realCamSnapshot);
             this.roiLastFov = realCamSnapshot.fov;
             return { box: roiRes, useRealCam: true, isWarmup };
           }
-          // Step 4: ROI トラッカーもロストしたらフェイルセーフで自動ズームアウトし Step 1 へ復帰
-          if (roiRes && roiRes.lost && roiRes.lostCount >= 3) {
-            this.triggerBustZoomOutRecovery();
-            return { recovered: true };
+
+          // ROI がロストしても即座にズームアウトせず現在位置で待機。
+          // ただしカメラが大きく動いて一時補正がON、かつ連続ロストが深い場合のみ軽くズームアウトして骨格を再検出する
+          if (roiRes && roiRes.lost) {
+            const movedFar = this.poseCorrectionActive || this.hasCameraMovedSignificantly(this.roiAnchorAngles, 0.28);
+            if (movedFar && roiRes.lostCount >= 4) {
+              if (this.triggerBustZoomOutRecovery()) {
+                return { recovered: true };
+              }
+            }
+            return { hold: true };
           }
         }
 
@@ -1361,7 +1429,7 @@ export default {
           if (Math.abs(rawErrX) >= errThreshold || Math.abs(rawErrY) >= errThreshold) {
             const exactTarget = this.screenToTargetSpherical(face.cx, face.cy, sourceCam, orbitRadius);
             if (exactTarget) {
-              // カメラアングルの激しい振動・急変を監視し、不安定時は一旦ズームアウトして再検出する
+              // 激しい振動・急変時はカメラ移動を抑止し、本当に大きく動いたときのみ一時補正を発動する
               if (requestedType === 'bust' && this.faceTrackTargetAngles) {
                 let dT = exactTarget.theta - this.faceTrackTargetAngles.theta;
                 while (dT > Math.PI) dT -= Math.PI * 2;
@@ -1370,19 +1438,28 @@ export default {
                 const stepAng = Math.hypot(dT, dP);
 
                 let instab = this.faceTrackInstabilityScore * 0.72;
+                let isJitter = false;
                 if (stepAng > 0.14) {
                   instab += 1.3;
+                  isJitter = true;
                 } else if (this.faceTrackLastDelta) {
                   const dot = dT * this.faceTrackLastDelta.dT + dP * this.faceTrackLastDelta.dP;
                   if (dot < 0 && stepAng > 0.03) {
                     instab += 1.25;
+                    isJitter = true;
                   }
                 }
                 this.faceTrackInstabilityScore = Math.min(5, instab);
                 this.faceTrackLastDelta = { dT, dP };
 
+                // 振動中はカメラを動かさずに現在角度で待機（頻繁なズームアウトはしない）
                 if (this.faceTrackInstabilityScore >= 2.6) {
-                  this.triggerBustZoomOutRecovery();
+                  if (this.hasCameraMovedSignificantly(this.roiAnchorAngles, 0.28) && this.triggerBustZoomOutRecovery()) {
+                    return;
+                  }
+                  return;
+                }
+                if (isJitter) {
                   return;
                 }
               }
