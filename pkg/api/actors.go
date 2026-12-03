@@ -12,6 +12,7 @@ import (
 	"github.com/emicklei/go-restful/v3"
 	"github.com/xbapps/xbvr/pkg/models"
 	"github.com/xbapps/xbvr/pkg/scrape"
+	"github.com/xbapps/xbvr/pkg/tasks"
 )
 
 type ResponseGetActors struct {
@@ -442,21 +443,83 @@ func (i ActorResource) editActor(req *restful.Request, resp *restful.Response) {
 
 func (i ActorResource) deleteActor(req *restful.Request, resp *restful.Response) {
 	id, err := strconv.Atoi(req.PathParameter("id"))
-	if err != nil {
+	if err != nil || id <= 0 {
 		log.Error(err)
+		resp.WriteErrorString(http.StatusBadRequest, "invalid actor id")
 		return
 	}
+
+	deleteScenes := req.QueryParameter("delete_scenes") == "true"
 
 	var actor models.Actor
 	db, _ := models.GetDB()
 	defer db.Close()
 
+	db.First(&actor, uint(id))
+
+	deletedScenes := 0
+	skippedScenes := 0
+	deletedFiles := 0
+	failedFiles := 0
+
+	if deleteScenes {
+		var scenes []models.Scene
+		db.Joins("JOIN scene_cast sc ON sc.scene_id = scenes.id").
+			Where("sc.actor_id = ?", uint(id)).
+			Find(&scenes)
+
+		var deletedSceneList []models.Scene
+		for _, scene := range scenes {
+			var otherActorCount int
+			db.Table("scene_cast sc").
+				Joins("JOIN actors a ON a.id = sc.actor_id").
+				Where("sc.scene_id = ? AND sc.actor_id <> ? AND a.name NOT LIKE 'aka:%'", scene.ID, uint(id)).
+				Count(&otherActorCount)
+
+			if otherActorCount > 0 {
+				skippedScenes++
+				continue
+			}
+
+			files, _ := scene.GetFiles()
+			fileDeleteFailed := false
+			for _, file := range files {
+				if _, err := removeFileByFileIdWithErr(file.ID); err != nil {
+					log.Errorf("deleteActor: failed to delete file %d for scene %d: %v", file.ID, scene.ID, err)
+					fileDeleteFailed = true
+					failedFiles++
+					continue
+				}
+				removeHeresphereDeleteRequest(file.ID)
+				deletedFiles++
+			}
+
+			if !fileDeleteFailed {
+				db.Exec("delete from scene_cast where scene_id = ?", scene.ID)
+				db.Delete(&scene)
+				deletedSceneList = append(deletedSceneList, scene)
+				deletedScenes++
+			}
+		}
+
+		if len(deletedSceneList) > 0 {
+			tasks.DeleteIndexScenes(&deletedSceneList)
+		}
+	}
+
+	db.Exec(`delete from scene_cast where actor_id=?`, id)
 	db.Exec(`delete from actor_akas where actor_id=?`, id)
 	db.Where("actor_id = ?", uint(id)).Delete(&models.ActionActor{})
 	db.Where("internal_table = 'actors' and internal_db_id = ?", uint(id)).Delete(&models.ExternalReferenceLink{})
 	db.Where("id = ?", uint(id)).Delete(&models.Actor{})
 
-	resp.WriteHeaderAndEntity(http.StatusOK, actor)
+	resp.WriteHeaderAndEntity(http.StatusOK, map[string]interface{}{
+		"actor":          actor,
+		"deleted_scenes": deletedScenes,
+		"skipped_scenes": skippedScenes,
+		"deleted_files":  deletedFiles,
+		"failed_files":   failedFiles,
+	})
 }
 
 func checkStringFieldChanged(field_name string, newValue *string, actorField *string, actorId uint) {

@@ -288,12 +288,11 @@
                             <actor-edit-image-button :actor="actor" />
                             <button
                               type="button"
-                              class="button is-small is-dark actor-enrich-btn"
-                              :class="{ 'is-loading': enrichingActor }"
-                              title="DMM API + JAVDatabase からカップ・3サイズ等を補完"
-                              @click="enrichCurrentActor"
+                              class="button is-small is-dark actor-delete-btn"
+                              title="このActorを削除"
+                              @click="deleteCurrentActor"
                             >
-                              <b-icon pack="mdi" icon="auto-fix" size="is-small" />
+                              <b-icon pack="mdi" icon="delete-outline" size="is-small" />
                             </button>
                           </div>
                         </div>
@@ -312,6 +311,15 @@
                             T{{ actor.height > 0 ? actor.height : '-' }}
                           </span>
                         </span>
+                        <button
+                          type="button"
+                          class="button is-small is-dark actor-enrich-btn"
+                          :class="{ 'is-loading': enrichingActor }"
+                          title="DMM API + JAVDatabase からカップ・3サイズ等を補完"
+                          @click="enrichCurrentActor"
+                        >
+                          <b-icon pack="mdi" icon="auto-fix" size="is-small" />
+                        </button>
                       </div>
 
                       <div
@@ -635,6 +643,71 @@
       </aside>
     </div>
 
+    <div v-if="showDeleteActorModal" class="modal is-active delete-actor-modal">
+      <div class="modal-background" @click="closeDeleteActorModal"></div>
+      <div class="modal-card delete-actor-card">
+        <header class="modal-card-head delete-actor-head">
+          <p class="modal-card-title has-text-white is-size-6 has-text-weight-bold">
+            <b-icon pack="mdi" icon="alert-circle-outline" size="is-small" type="is-danger" class="mr-2" />
+            Actorの削除
+          </p>
+          <button type="button" class="delete" aria-label="close" :disabled="deletingActor" @click="closeDeleteActorModal"></button>
+        </header>
+        <section class="modal-card-body delete-actor-body">
+          <p class="mb-3 has-text-light is-size-6">
+            <strong>{{ actor && actor.name }}</strong> を削除します。削除方法を選択してください。
+          </p>
+
+          <div
+            class="delete-mode-option"
+            :class="{ 'is-selected': deleteActorMode === 'actor_only' }"
+            @click="!deletingActor && (deleteActorMode = 'actor_only')"
+          >
+            <b-radio v-model="deleteActorMode" native-value="actor_only" :disabled="deletingActor" type="is-danger">
+              <span class="has-text-weight-semibold has-text-white">女優データのみ削除</span>
+            </b-radio>
+            <p class="delete-mode-desc">
+              女優データのみを削除します。紐づいているシーンや動画ファイルは残ります。
+            </p>
+          </div>
+
+          <div
+            class="delete-mode-option"
+            :class="{ 'is-selected': deleteActorMode === 'with_scenes' }"
+            @click="!deletingActor && (deleteActorMode = 'with_scenes')"
+          >
+            <b-radio v-model="deleteActorMode" native-value="with_scenes" :disabled="deletingActor" type="is-danger">
+              <span class="has-text-weight-semibold has-text-white">女優データと紐づくシーン（動画含む）もすべて削除</span>
+            </b-radio>
+            <p class="delete-mode-desc">
+              この女優のみに紐づくシーンと動画ファイルをすべて削除します。他の女優も紐づいているシーンは削除されません。
+            </p>
+            <p v-if="deleteActorSceneSummary.total > 0" class="delete-mode-summary">
+              対象シーン: {{ deleteActorSceneSummary.total }}件（削除対象: {{ deleteActorSceneSummary.deletable }}件 / 他女優ありのため除外: {{ deleteActorSceneSummary.skipped }}件）
+            </p>
+          </div>
+
+          <p class="is-size-7 has-text-danger-light mt-3">
+            ※ この操作は元に戻せません。
+          </p>
+        </section>
+        <footer class="modal-card-foot delete-actor-foot">
+          <button type="button" class="button is-dark" :disabled="deletingActor" @click="closeDeleteActorModal">
+            キャンセル
+          </button>
+          <button
+            type="button"
+            class="button is-danger"
+            :class="{ 'is-loading': deletingActor }"
+            :disabled="deletingActor"
+            @click="confirmDeleteActor"
+          >
+            削除する
+          </button>
+        </footer>
+      </div>
+    </div>
+
     <button class="modal-close is-large" aria-label="close" @click="close"></button>
   </div>
 </template>
@@ -707,7 +780,10 @@ export default {
       compactHeaderHeight: 84,
       lastCollapseTimestamp: 0,
       actorHeaderObserver: null,
-      enrichingActor: false
+      enrichingActor: false,
+      showDeleteActorModal: false,
+      deleteActorMode: 'actor_only',
+      deletingActor: false
     }
   },
   computed: {
@@ -788,6 +864,25 @@ export default {
     },
     favouriteSceneCount () {
       return this.detailedScenes.filter(sc => sc.favourite).length
+    },
+    deleteActorSceneSummary () {
+      const total = this.detailedScenes.length
+      if (!this.actor || total === 0) {
+        return { total: 0, deletable: 0, skipped: 0 }
+      }
+      let deletable = 0
+      let skipped = 0
+      this.detailedScenes.forEach(sc => {
+        const otherActors = Array.isArray(sc.cast)
+          ? sc.cast.filter(c => c.id !== this.actor.id && !(c.name || '').startsWith('aka:'))
+          : []
+        if (otherActors.length > 0) {
+          skipped += 1
+        } else {
+          deletable += 1
+        }
+      })
+      return { total, deletable, skipped }
     },
     isActorHeaderOverlay () {
       return this.isActorHeaderCollapsed && (this.isActorHeaderHovered || this.isHeaderTransitioningOut)
@@ -918,6 +1013,47 @@ export default {
         this.$buefy.toast.open({ message: 'プロフィール補完に失敗しました', type: 'is-danger' })
       } finally {
         this.enrichingActor = false
+      }
+    },
+    deleteCurrentActor () {
+      if (!this.actor || !this.actor.id) return
+      this.deleteActorMode = 'actor_only'
+      this.showDeleteActorModal = true
+    },
+    closeDeleteActorModal () {
+      if (this.deletingActor) return
+      this.showDeleteActorModal = false
+    },
+    async confirmDeleteActor () {
+      if (!this.actor || !this.actor.id || this.deletingActor) return
+      const deleteScenes = this.deleteActorMode === 'with_scenes'
+      const actorName = this.actor.name
+      this.deletingActor = true
+      if (deleteScenes) {
+        this.stopAndResetPlayer()
+      }
+      try {
+        const res = await ky.delete(`/api/actor/delete/${this.actor.id}?delete_scenes=${deleteScenes}`).json()
+        if (deleteScenes) {
+          const ds = res && typeof res.deleted_scenes === 'number' ? res.deleted_scenes : 0
+          const df = res && typeof res.deleted_files === 'number' ? res.deleted_files : 0
+          const ss = res && typeof res.skipped_scenes === 'number' ? res.skipped_scenes : 0
+          const ff = res && typeof res.failed_files === 'number' ? res.failed_files : 0
+          let msg = `${actorName} を削除しました（シーン ${ds}件・動画 ${df}件を削除`
+          if (ss > 0) msg += `、他女優あり ${ss}件を除外`
+          if (ff > 0) msg += `、ファイル削除失敗 ${ff}件`
+          msg += '）'
+          this.$buefy.toast.open({ message: msg, type: ff > 0 ? 'is-warning' : 'is-success', duration: 5000 })
+        } else {
+          this.$buefy.toast.open({ message: `${actorName} を削除しました`, type: 'is-success' })
+        }
+        this.showDeleteActorModal = false
+        this.$store.commit('overlay/hideActorCollection')
+        this.$store.dispatch('actorList/load', { offset: 0 })
+      } catch (e) {
+        this.$buefy.toast.open({ message: 'Actorの削除に失敗しました', type: 'is-danger' })
+      } finally {
+        this.deletingActor = false
       }
     },
     stopAndResetPlayer () {
@@ -2600,5 +2736,84 @@ export default {
 .actor-rail-item.is-active .actor-rail-name {
   color: #ffffff;
   font-weight: 700;
+}
+
+.actor-stats-row .actor-enrich-btn {
+  height: 24px;
+  padding: 0 7px;
+  border-color: #3f4451;
+}
+
+.actor-delete-btn:hover {
+  background: #dc2626 !important;
+  border-color: #ef4444 !important;
+  color: #ffffff !important;
+}
+
+.delete-actor-modal {
+  z-index: 60 !important;
+}
+
+.delete-actor-card {
+  width: 520px;
+  max-width: 92vw;
+  background: #1b1e26;
+  border: 1px solid #353945;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.delete-actor-head {
+  background: #14171f;
+  border-bottom: 1px solid #2c303b;
+  padding: 14px 18px;
+}
+
+.delete-actor-body {
+  background: #1b1e26;
+  padding: 18px;
+}
+
+.delete-actor-foot {
+  background: #14171f;
+  border-top: 1px solid #2c303b;
+  padding: 12px 18px;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.delete-mode-option {
+  border: 1px solid #323746;
+  background: #232732;
+  border-radius: 8px;
+  padding: 12px 14px;
+  margin-bottom: 10px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.delete-mode-option:hover {
+  border-color: #4b5563;
+}
+
+.delete-mode-option.is-selected {
+  border-color: #ef4444;
+  background: rgba(239, 68, 68, 0.1);
+}
+
+.delete-mode-desc {
+  margin-top: 6px;
+  margin-left: 24px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #cbd5e1;
+}
+
+.delete-mode-summary {
+  margin-top: 6px;
+  margin-left: 24px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #fca5a5;
 }
 </style>
