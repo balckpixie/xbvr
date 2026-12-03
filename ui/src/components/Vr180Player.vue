@@ -370,7 +370,7 @@ export default {
     updateControlsDistanceLimits() {
       if (!this.vr.controls) return;
       this.vr.controls.minDistance = this.isDistortionCorrected ? 150 : 83;
-      this.vr.controls.maxDistance = 1200;
+      this.vr.controls.maxDistance = this.isDistortionCorrected ? 1500 : 1200;
     },
 
     initVRMesh() {
