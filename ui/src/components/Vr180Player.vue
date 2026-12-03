@@ -593,6 +593,7 @@ export default {
       faceTrackLastDelta: null,
       faceTrackRecoverUntil: 0,
       faceTrackLastCorrectionAt: 0,
+      faceTrackLastPoseAt: 0,
       roiAnchorAngles: null,
       poseCorrectionActive: false,
       faceTrackBustMode: 'pose', // 'pose' | 'roi' | 'onnx' | 'recover'
@@ -1004,6 +1005,7 @@ export default {
       this.faceTrackLastDelta = null;
       this.faceTrackRecoverUntil = 0;
       this.faceTrackLastCorrectionAt = 0;
+      this.faceTrackLastPoseAt = 0;
       this.roiAnchorAngles = null;
       this.poseCorrectionActive = false;
       this.faceTrackBustMode = 'pose';
@@ -1274,9 +1276,10 @@ export default {
             this.bustVerticalOffset
           );
 
-          // ROI モード中にカメラが大きく動いた場合は、一時的に骨格補正機能を ON にする
+          // ROI モード中にカメラが大きく動いた場合、または 5秒に1回の定期補正タイミングでは一時的に骨格補正を ON にする
           const largeCameraMove = this.faceTrackBustMode === 'roi' && this.hasCameraMovedSignificantly(this.roiAnchorAngles, 0.28);
-          if (largeCameraMove) {
+          const periodicPoseDue = this.faceTrackBustMode === 'roi' && (now - this.faceTrackLastPoseAt >= 5000);
+          if (largeCameraMove || periodicPoseDue) {
             this.poseCorrectionActive = true;
           }
 
@@ -1285,7 +1288,8 @@ export default {
               ? Math.hypot(poseResult.cx - this.faceTrackLastCenter.cx, poseResult.cy - this.faceTrackLastCenter.cy)
               : 0;
             const isSpike = this.faceTrackLastCenter && jumpDist > 0.22;
-            const isReliablePose = poseResult.score >= 0.52 && (!isSpike || this.faceTrackPoseSpikeCount >= 2);
+            const minScore = periodicPoseDue ? 0.45 : 0.52;
+            const isReliablePose = poseResult.score >= minScore && (!isSpike || this.faceTrackPoseSpikeCount >= 2);
 
             if (isSpike && !isReliablePose) {
               this.faceTrackPoseSpikeCount += 1;
@@ -1295,15 +1299,17 @@ export default {
 
             if (isReliablePose) {
               this.faceTrackPoseRecoverCount += 1;
-              // ROI モードからの復帰は、カメラが大きく動いて一時補正がONのときか、安定骨格が2回連続で検出されたときに行う
+              // ROI モードからの復帰は、5秒定期補正・カメラ大移動時、または安定骨格が2回連続で検出されたときに行う
               const canUsePoseNow = this.faceTrackBustMode !== 'roi' ||
                 this.poseCorrectionActive ||
+                periodicPoseDue ||
                 this.faceTrackPoseRecoverCount >= 2;
 
               if (canUsePoseNow) {
                 this.faceTrackPoseMissCount = 0;
                 this.roiStepCount = 0;
                 this.poseCorrectionActive = false;
+                this.faceTrackLastPoseAt = now;
                 this.faceTrackBustMode = 'pose';
                 const curAngles = this.getCurrentCameraSpherical();
                 if (curAngles) this.roiAnchorAngles = curAngles;
