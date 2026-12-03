@@ -227,14 +227,14 @@
               type="range"
               class="zoom-tuning-slider"
               min="0.15"
-              max="0.45"
+              max="0.55"
               step="0.01"
               v-model.number="bustVerticalOffset"
             />
             <div class="face-ratio-hints">
               <span>上め (15%)</span>
-              <span>標準 (30%)</span>
-              <span>下め (45%)</span>
+              <span>標準 (45%)</span>
+              <span>下め (55%)</span>
             </div>
           </div>
 
@@ -275,7 +275,7 @@
             />
             <div class="face-ratio-hints">
               <span>広め (15%)</span>
-              <span>標準 (35%)</span>
+              <span>{{ faceTrackTargetType === 'bust' ? '標準 (45%)' : '標準 (35%)' }}</span>
               <span>アップ (75%)</span>
             </div>
           </div>
@@ -481,11 +481,22 @@
             <button
               v-if="viewMode === 'vr'"
               class="ctrl-btn"
-              :class="{ 'is-active': isFaceTracking }"
-              @click.stop="toggleFaceTracking"
-              :title="isFaceTracking ? '顔自動追従 ON (クリックでOFF)' : '顔自動追従 OFF (クリックでON)'"
+              :class="{ 'is-active': isFaceTracking && faceTrackTargetType === 'face' }"
+              @click.stop="toggleTrackingMode('face')"
+              :title="isFaceTracking && faceTrackTargetType === 'face' ? '顔自動追従 ON (クリックでOFF)' : '顔自動追従 OFF (クリックでON)'"
             >
               <span class="material-icons">face</span>
+            </button>
+
+            <!-- バスト自動追従 ON/OFF ボタン -->
+            <button
+              v-if="viewMode === 'vr'"
+              class="ctrl-btn mode-toggle-btn"
+              :class="{ 'is-active': isFaceTracking && faceTrackTargetType === 'bust' }"
+              @click.stop="toggleTrackingMode('bust')"
+              :title="isFaceTracking && faceTrackTargetType === 'bust' ? 'バスト自動追従 ON (クリックでOFF)' : 'バスト自動追従 OFF (クリックでON)'"
+            >
+              <span class="mode-badge">BUST</span>
             </button>
 
             <!-- 拡大縮小率チューニングモード切替 + 現在倍率表示 -->
@@ -576,9 +587,11 @@ export default {
       faceTrackTargetType: 'face', // 'face' | 'bust'
       bustUsePose: true,
       bustUseOnnx: false,
-      bustVerticalOffset: 0.30,
+      bustVerticalOffset: 0.45,
       faceTrackAutoZoom: true,
       faceTrackTargetRatio: 0.35,
+      faceTrackRatioFace: 0.35,
+      faceTrackRatioBust: 0.45,
       faceTrackSpeed: 1.8,
       faceTrackZoomSpeed: 0.8,
       faceTrackZoomDeadzone: 0.12,
@@ -944,13 +957,15 @@ export default {
       this.minFov = 15;
       this.maxFov = 100;
       this.isFovZoomMode = false;
-      this.faceTrackTargetRatio = 0.35;
+      this.faceTrackRatioFace = 0.35;
+      this.faceTrackRatioBust = 0.45;
+      this.faceTrackTargetRatio = this.faceTrackTargetType === 'bust' ? 0.45 : 0.35;
       this.faceTrackSpeed = 1.8;
       this.faceTrackZoomSpeed = 0.8;
       this.faceTrackZoomDeadzone = 0.12;
       this.bustUsePose = true;
       this.bustUseOnnx = false;
-      this.bustVerticalOffset = 0.30;
+      this.bustVerticalOffset = 0.45;
       if (this.roiTracker) this.roiTracker.reset();
       this.roiWorldPoint = null;
       this.roiLastFov = null;
@@ -982,6 +997,19 @@ export default {
       }
       this.handleMouseMove();
     },
+    toggleTrackingMode(type) {
+      const next = type === 'bust' ? 'bust' : 'face';
+      if (this.isFaceTracking && this.faceTrackTargetType === next) {
+        this.toggleFaceTracking();
+        return;
+      }
+      if (this.faceTrackTargetType !== next) {
+        this.setFaceTrackTargetType(next);
+      }
+      if (!this.isFaceTracking) {
+        this.toggleFaceTracking();
+      }
+    },
     setFaceTrackPane(pane) {
       this.faceTrackPane = pane === 'right' && this.doubleAngle ? 'right' : 'left';
       this.resetTrackingRuntimeState();
@@ -990,6 +1018,13 @@ export default {
     setFaceTrackTargetType(type) {
       const next = type === 'bust' ? 'bust' : 'face';
       if (this.faceTrackTargetType === next) return;
+      if (this.faceTrackTargetType === 'bust') {
+        this.faceTrackRatioBust = this.faceTrackTargetRatio;
+        this.faceTrackTargetRatio = this.faceTrackRatioFace;
+      } else {
+        this.faceTrackRatioFace = this.faceTrackTargetRatio;
+        this.faceTrackTargetRatio = this.faceTrackRatioBust;
+      }
       this.faceTrackTargetType = next;
       this.resetTrackingRuntimeState();
       this.needsUpdate = true;
@@ -2487,6 +2522,10 @@ export default {
   color: #00e5ff; /* アクティブ時はシアンブルー */
   transform: scale(1.1); /* 少しだけ大きくする */
   transition: all 0.2s ease;
+}
+
+.ctrl-btn.is-active .mode-badge {
+  border-color: #00e5ff;
 }
 
 .ctrl-btn:hover {
