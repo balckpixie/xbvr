@@ -212,7 +212,7 @@
 
           <div class="tuning-seg-row">
             <span class="tuning-sub-caption">追従ターゲット</span>
-            <div class="tuning-seg-group tuning-seg-4">
+            <div class="tuning-seg-group tuning-seg-5">
               <button
                 type="button"
                 class="face-mini-btn tuning-target-btn"
@@ -221,6 +221,19 @@
               >
                 <span class="material-icons tuning-target-icon">face</span>
                 <span>顔</span>
+              </button>
+              <button
+                type="button"
+                class="face-mini-btn tuning-target-btn"
+                :class="{ 'is-active': faceTrackTargetType === 'mouth' }"
+                @click.stop="setFaceTrackTargetType('mouth')"
+              >
+                <svg class="tuning-target-svg" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                  <path d="M3.5 12.0 Q7.5 6.8 12.0 8.8 Q16.5 6.8 20.5 12.0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M3.5 12.0 Q12.0 18.8 20.5 12.0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M5.2 12.0 Q9.0 11.2 12.0 12.2 Q15.0 11.2 18.8 12.0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+                </svg>
+                <span>口</span>
               </button>
               <button
                 type="button"
@@ -569,6 +582,27 @@
               <span class="material-icons">face</span>
             </button>
 
+            <!-- 口自動追従 ON/OFF ボタン -->
+            <button
+              v-if="viewMode === 'vr'"
+              class="ctrl-btn"
+              :class="{ 'is-active': isFaceTracking && faceTrackTargetType === 'mouth' }"
+              @click.stop="toggleTrackingMode('mouth')"
+              :title="isFaceTracking && faceTrackTargetType === 'mouth' ? '口自動追従 ON (クリックでOFF)' : '口自動追従 OFF (クリックでON)'"
+            >
+              <svg
+                class="bust-icon-svg"
+                viewBox="0 0 24 24"
+                width="24"
+                height="24"
+                aria-hidden="true"
+              >
+                <path d="M3.5 12.0 Q7.5 6.8 12.0 8.8 Q16.5 6.8 20.5 12.0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+                <path d="M3.5 12.0 Q12.0 18.8 20.5 12.0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+                <path d="M5.2 12.0 Q9.0 11.2 12.0 12.2 Q15.0 11.2 18.8 12.0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+              </svg>
+            </button>
+
             <!-- バスト自動追従 ON/OFF ボタン -->
             <button
               v-if="viewMode === 'vr'"
@@ -665,7 +699,7 @@
 <script>
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
-import { detectBestFace, detectBustByPose, detectBodyByPose, detectVzoneByPose } from '@/utils/faceTracker';
+import { detectBestFace, detectBestMouth, detectBustByPose, detectBodyByPose, detectVzoneByPose } from '@/utils/faceTracker';
 import { detectBestBust } from '@/utils/bustTracker';
 import { VisualRoiTracker } from '@/utils/roiTracker';
 
@@ -683,17 +717,23 @@ const POSE_DEBUG_CONNECTIONS = [
 
 function createPaneTrackConfig (defaultType = 'face') {
   const ratioFace = 0.60;
+  const ratioMouth = 0.35;
   const ratioBust = 0.45;
   const ratioVzone = 0.45;
   const ratioBody = 0.80;
   const targetRatio = defaultType === 'body'
     ? ratioBody
-    : (defaultType === 'bust' ? ratioBust : (defaultType === 'vzone' ? ratioVzone : ratioFace));
+    : (defaultType === 'bust'
+        ? ratioBust
+        : (defaultType === 'vzone'
+            ? ratioVzone
+            : (defaultType === 'mouth' ? ratioMouth : ratioFace)));
   return {
     enabled: false,
     targetType: defaultType,
     targetRatio,
     ratioFace,
+    ratioMouth,
     ratioBust,
     ratioVzone,
     ratioBody,
@@ -921,12 +961,14 @@ export default {
       if (this.faceTrackTargetType === 'body') return '全身サイズ目標 (ズーム率)';
       if (this.faceTrackTargetType === 'vzone') return 'Vゾーンサイズ目標 (ズーム率)';
       if (this.faceTrackTargetType === 'bust') return 'バストサイズ目標 (ズーム率)';
+      if (this.faceTrackTargetType === 'mouth') return '口サイズ目標 (ズーム率)';
       return '顔サイズ目標 (ズーム率)';
     },
     targetRatioStandardLabel() {
       if (this.faceTrackTargetType === 'body') return '標準 (80%)';
       if (this.faceTrackTargetType === 'vzone') return '標準 (45%)';
       if (this.faceTrackTargetType === 'bust') return '標準 (45%)';
+      if (this.faceTrackTargetType === 'mouth') return '標準 (35%)';
       return '標準 (60%)';
     },
     faceTrackBadgeLabel() {
@@ -1196,6 +1238,7 @@ export default {
       ;['left', 'right'].forEach(p => {
         const cfg = this.paneTrack[p];
         cfg.ratioFace = 0.60;
+        cfg.ratioMouth = 0.35;
         cfg.ratioBust = 0.45;
         cfg.ratioVzone = 0.45;
         cfg.ratioBody = 0.80;
@@ -1246,10 +1289,11 @@ export default {
       if (type === 'body') return cfg.ratioBody;
       if (type === 'vzone') return cfg.ratioVzone;
       if (type === 'bust') return cfg.ratioBust;
+      if (type === 'mouth') return cfg.ratioMouth;
       return cfg.ratioFace;
     },
     toggleTrackingMode(type) {
-      const next = (type === 'bust' || type === 'vzone' || type === 'body') ? type : 'face';
+      const next = (type === 'mouth' || type === 'bust' || type === 'vzone' || type === 'body') ? type : 'face';
       const targetPane = this.selectedTrackPane;
       const cfg = this.paneTrack[targetPane];
       if (cfg.enabled && cfg.targetType === next) {
@@ -1276,6 +1320,7 @@ export default {
     getBadgeLabelForPane(paneKey) {
       const cfg = this.paneTrack[paneKey] || this.paneTrack.left;
       if (cfg.targetType === 'face') return '顔追従';
+      if (cfg.targetType === 'mouth') return '口追従';
       const prefix = cfg.targetType === 'body'
         ? '全身追従'
         : (cfg.targetType === 'vzone' ? 'Vゾーン追従' : 'バスト追従');
@@ -1290,7 +1335,7 @@ export default {
       this.needsUpdate = true;
     },
     setFaceTrackTargetType(type, pane = null) {
-      const next = (type === 'bust' || type === 'vzone' || type === 'body') ? type : 'face';
+      const next = (type === 'mouth' || type === 'bust' || type === 'vzone' || type === 'body') ? type : 'face';
       const targetPane = pane || this.selectedTrackPane;
       const cfg = this.paneTrack[targetPane];
       if (cfg.targetType === next) return;
@@ -1300,6 +1345,8 @@ export default {
         cfg.ratioVzone = cfg.targetRatio;
       } else if (cfg.targetType === 'body') {
         cfg.ratioBody = cfg.targetRatio;
+      } else if (cfg.targetType === 'mouth') {
+        cfg.ratioMouth = cfg.targetRatio;
       } else {
         cfg.ratioFace = cfg.targetRatio;
       }
@@ -1810,8 +1857,8 @@ export default {
       const detW = Math.min(320, w);
       const detH = Math.min(240, h);
       const cfg = this.paneTrack[targetPane];
-      // 顔追従時は顔が大きく鮮明に映るよう過剰な広角化(85°)を避け、骨格系のみ85°広角パスを使う
-      const minDetectFov = (cfg && cfg.targetType === 'face') ? 62 : 85;
+      // 顔・口追従時は顔が大きく鮮明に映るよう過剰な広角化(85°)を避け、骨格系のみ85°広角パスを使う
+      const minDetectFov = (cfg && (cfg.targetType === 'face' || cfg.targetType === 'mouth')) ? 62 : 85;
       const detectFov = Math.max(cam.fov, minDetectFov);
       const detectAspect = detW / detH;
 
@@ -1877,8 +1924,10 @@ export default {
           }
           return null;
         }
-        if (requestedType === 'face') {
-          const res = await detectBestFace(this.faceTrackCanvas, rt.lastCenter);
+        if (requestedType === 'face' || requestedType === 'mouth') {
+          const res = requestedType === 'mouth'
+            ? await detectBestMouth(this.faceTrackCanvas, rt.lastCenter)
+            : await detectBestFace(this.faceTrackCanvas, rt.lastCenter);
           if (this.isPoseDebug) {
             const debugPoseRes = await detectBodyByPose(this.faceTrackCanvas, null);
             if (debugPoseRes) {
@@ -2175,8 +2224,9 @@ export default {
 
             const targetRatio = Math.max(0.15, Math.min(0.90, Number(cfg.targetRatio) || 0.45));
             const baseDeadzone = Math.max(0.03, Math.min(0.25, Number(this.faceTrackZoomDeadzone) || 0.12));
-            const deadzone = requestedType === 'face' ? Math.min(baseDeadzone, 0.08) : baseDeadzone;
-            const triggerNeeded = requestedType === 'face' ? 2 : 3;
+            const isFaceOrMouth = requestedType === 'face' || requestedType === 'mouth';
+            const deadzone = isFaceOrMouth ? Math.min(baseDeadzone, 0.08) : baseDeadzone;
+            const triggerNeeded = isFaceOrMouth ? 2 : 3;
             const sizeDiff = Math.abs(rt.smoothHeight - targetRatio);
 
             if (sizeDiff >= deadzone) {
@@ -3357,7 +3407,7 @@ export default {
   top: 10px;
   right: 10px;
   z-index: 120;
-  width: 312px;
+  width: 328px;
   max-width: calc(100% - 20px);
   max-height: calc(100% - 86px);
   overflow-y: auto;
@@ -3667,6 +3717,10 @@ export default {
 
 .tuning-seg-4 {
   grid-template-columns: repeat(4, 1fr);
+}
+
+.tuning-seg-5 {
+  grid-template-columns: repeat(5, 1fr);
 }
 
 .tuning-seg-group .face-mini-btn {

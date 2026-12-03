@@ -78,7 +78,7 @@ export async function getPoseLandmarker () {
   return posePromise
 }
 
-export async function detectBestFace (canvas, lastCenter = null) {
+async function selectBestFaceDetection (canvas, lastCenter = null) {
   if (!canvas || canvas.width === 0 || canvas.height === 0) return null
   const detector = await getFaceDetector()
   const result = detector.detect(canvas)
@@ -101,7 +101,7 @@ export async function detectBestFace (canvas, lastCenter = null) {
     const cy = (box.originY + box.height * 0.5) / h
     const score = (det.categories && det.categories[0] && det.categories[0].score) || 0.5
 
-    // 面積と信頼度をベースに、前回の顔位置に近い候補を優先する
+    // 面積と信頼度をベースに、前回の位置に近い候補を優先する
     let rank = score + Math.sqrt(nw * nh) * 1.2
     if (lastCenter) {
       const dist = Math.hypot(cx - lastCenter.cx, cy - lastCenter.cy)
@@ -110,11 +110,81 @@ export async function detectBestFace (canvas, lastCenter = null) {
 
     if (rank > bestRank) {
       bestRank = rank
-      best = { cx, cy, width: nw, height: nh, score, source: 'face' }
+      best = { det, box, nw, nh, cx, cy, score }
     }
   }
 
   return best
+}
+
+export async function detectBestFace (canvas, lastCenter = null) {
+  const best = await selectBestFaceDetection(canvas, lastCenter)
+  if (!best) return null
+  return {
+    cx: best.cx,
+    cy: best.cy,
+    width: best.nw,
+    height: best.nh,
+    score: best.score,
+    source: 'face'
+  }
+}
+
+export async function detectBestMouth (canvas, lastCenter = null) {
+  const best = await selectBestFaceDetection(canvas, lastCenter)
+  if (best) {
+    const kps = Array.isArray(best.det.keypoints) ? best.det.keypoints : []
+    // BlazeFace 6 keypoints: [rightEye, leftEye, noseTip, mouthCenter, rightEar, leftEar]
+    const mouthKp = kps[3]
+    const hasValidMouthKp = mouthKp &&
+      Number.isFinite(mouthKp.x) && Number.isFinite(mouthKp.y) &&
+      mouthKp.x >= 0 && mouthKp.x <= 1 && mouthKp.y >= 0 && mouthKp.y <= 1
+    const cx = hasValidMouthKp ? mouthKp.x : best.cx
+    const cy = hasValidMouthKp
+      ? mouthKp.y
+      : Math.max(0, Math.min(1, (best.box.originY + best.box.height * 0.72) / canvas.height))
+
+    return {
+      cx,
+      cy,
+      width: Math.max(0.04, best.nw * 0.58),
+      height: Math.max(0.04, best.nh * 0.40),
+      score: best.score,
+      source: 'mouth'
+    }
+  }
+
+  // FaceDetectorで拾えない超クローズアップ等は PoseLandmarker の口ランドマーク(9, 10)で補完
+  const landmarker = await getPoseLandmarker()
+  const poseRes = landmarker.detect(canvas)
+  const poses = poseRes && Array.isArray(poseRes.landmarks) ? poseRes.landmarks : []
+  let bestMouth = null
+  let bestRank = -Infinity
+
+  for (let i = 0; i < poses.length; i++) {
+    const lm = poses[i]
+    if (!lm || lm.length < 11) continue
+    const mL = lm[9]
+    const mR = lm[10]
+    if (!mL || !mR) continue
+    const vis = Math.min(mL.visibility ?? 0, mR.visibility ?? 0)
+    if (vis < 0.40) continue
+    const cx = (mL.x + mR.x) * 0.5
+    const cy = (mL.y + mR.y) * 0.5
+    if (cx < 0 || cx > 1 || cy < 0 || cy > 1) continue
+    const mouthW = Math.hypot(mL.x - mR.x, mL.y - mR.y)
+    let rank = vis + mouthW
+    if (lastCenter) {
+      rank -= Math.hypot(cx - lastCenter.cx, cy - lastCenter.cy) * 1.8
+    }
+    if (rank > bestRank) {
+      bestRank = rank
+      const w = Math.max(0.05, Math.min(0.85, mouthW * 1.8))
+      bestMouth = { cx, cy, width: w, height: w * 0.75, score: vis, landmarks: lm, source: 'mouth' }
+    }
+  }
+
+  return bestMouth
 }
 
 function evaluatePosePriority (lm, cx, cy, areaWidth, areaHeight, shVis, hipVis, shoulderW, lastCenter, hipW = 0) {
