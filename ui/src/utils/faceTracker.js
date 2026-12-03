@@ -386,31 +386,42 @@ export async function detectVzoneByPose (canvas, lastCenter = null) {
     const rSh = lm[12]
     const shVis = lSh && rSh ? Math.min(lSh.visibility ?? 0, rSh.visibility ?? 0) : 0
 
-    let downX = 0
-    let downY = 1
+    let cx = hx
+    let cy = hy + hipW * 0.14
     let thighLen = hipW * 1.1
+
     if (kneeVis >= 0.30) {
       const kx = (lKnee.x + rKnee.x) * 0.5
       const ky = (lKnee.y + rKnee.y) * 0.5
       const len = Math.hypot(kx - hx, ky - hy)
       if (len > 0.02) {
-        downX = (kx - hx) / len
-        downY = (ky - hy) / len
+        const legDirX = (kx - hx) / len
+        const legDirY = (ky - hy) / len
         thighLen = len
+        if (legDirY < 0) {
+          // 両足が付け根から上方向に向いているときは、お尻・Vゾーン側（下方向）へ補正する
+          const upFactor = -legDirY
+          cx = hx + legDirX * hipW * 0.06
+          cy = hy + hipW * (0.14 + 0.22 * upFactor)
+        } else {
+          cx = hx + legDirX * hipW * 0.14
+          cy = hy + legDirY * hipW * 0.14
+        }
       }
     } else if (shVis >= 0.30) {
       const sx = (lSh.x + rSh.x) * 0.5
       const sy = (lSh.y + rSh.y) * 0.5
       const len = Math.hypot(hx - sx, hy - sy)
       if (len > 0.02) {
-        downX = (hx - sx) / len
-        downY = (hy - sy) / len
+        const downX = (hx - sx) / len
+        const downY = (hy - sy) / len
+        cx = hx + downX * hipW * 0.14
+        cy = hy + downY * hipW * 0.14
       }
     }
 
-    // 両腰中点から股・恥骨側へわずかに寄せた位置を中心にする
-    const cx = Math.max(0, Math.min(1, hx + downX * hipW * 0.14))
-    const cy = Math.max(0, Math.min(1, hy + downY * hipW * 0.14))
+    cx = Math.max(0, Math.min(1, cx))
+    cy = Math.max(0, Math.min(1, cy))
     const vWidth = Math.max(0.06, Math.min(0.85, hipW * 1.55))
     const vHeight = Math.max(0.06, Math.min(0.85, Math.max(hipW * 1.15, thighLen * 0.45)))
 

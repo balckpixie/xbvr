@@ -1379,7 +1379,8 @@ export default {
     drawPoseDebugForViewport(ctx, pane, cam, vpX, vpW, vpH) {
       const cfg = this.paneTrack[pane];
       const rt = this.paneRuntime[pane];
-      if (!cfg || !rt || !cfg.enabled || !rt.debugPose || !cam) return;
+      if (!cfg || !rt || (!cfg.enabled && !this.isPoseDebug) || !rt.debugPose || !cam) return;
+      cam.updateMatrixWorld(true);
       const dbg = rt.debugPose;
       const now = performance.now();
       if (now - dbg.updatedAt > 2500) return;
@@ -1684,7 +1685,14 @@ export default {
       return { cam: this.vr.camera, ctrl: this.vr.controls };
     },
     pickNextTrackingPane(now) {
-      if (!this.isAnyPaneTracking || this.faceTrackBusy) return null;
+      if (this.faceTrackBusy) return null;
+      if (!this.isAnyPaneTracking) {
+        if (!this.isPoseDebug) return null;
+        const p = this.doubleAngle ? this.selectedTrackPane : 'left';
+        const rt = this.paneRuntime[p];
+        if (!rt || now - rt.lastDetectAt < 180) return null;
+        return p;
+      }
       const candidates = this.activeTrackPanes;
       let chosen = null;
       let oldestAt = Infinity;
@@ -1767,7 +1775,7 @@ export default {
       const { now, pane, wideCamSnapshot, orbitRadius } = captureCtx;
       const cfg = this.paneTrack[pane];
       const rt = this.paneRuntime[pane];
-      if (!cfg || !rt || !cfg.enabled) return;
+      if (!cfg || !rt || (!cfg.enabled && !this.isPoseDebug)) return;
 
       // 本描画直後の実カメラ（最新 aspect/matrix）をスナップショットし、ROI 用 160x120 キャンバスへ取得
       const { cam: realCam } = this.getFaceTrackCameraAndControls(pane);
@@ -1778,10 +1786,25 @@ export default {
       this.faceTrackBusy = true;
       rt.lastDetectAt = now;
       const requestedType = cfg.targetType;
+      const debugOnly = !cfg.enabled;
 
       const runDetection = async () => {
+        if (debugOnly) {
+          const debugPoseRes = await detectBodyByPose(this.faceTrackCanvas, rt.lastCenter);
+          if (debugPoseRes && this.isPoseDebug) {
+            this.updateDebugPoseFromBox(pane, debugPoseRes, wideCamSnapshot, 'debug');
+            this.needsUpdate = true;
+          }
+          return null;
+        }
         if (requestedType === 'face') {
           const res = await detectBestFace(this.faceTrackCanvas, rt.lastCenter);
+          if (this.isPoseDebug) {
+            const debugPoseRes = await detectBodyByPose(this.faceTrackCanvas, null);
+            if (debugPoseRes) {
+              this.updateDebugPoseFromBox(pane, debugPoseRes, wideCamSnapshot, 'debug');
+            }
+          }
           return res ? { box: res, useRealCam: false } : null;
         }
 
@@ -2757,7 +2780,7 @@ export default {
 
         if (w > 0 && h > 0) {
           // 1. 広角(FOV 85°以上)の検出パスを本描画前に取得（ダブルアングル時は左右交互に実行）
-          const wideCaptureCtx = (this.isAnyPaneTracking && isVideoPlaying)
+          const wideCaptureCtx = ((this.isAnyPaneTracking && isVideoPlaying) || (this.isPoseDebug && (isVideoPlaying || this.needsUpdate)))
             ? this.captureWideFovForDetection(w, h)
             : null;
 
@@ -3014,7 +3037,7 @@ export default {
   width: 100%;
   height: 100%;
   pointer-events: none;
-  z-index: 4;
+  z-index: 6;
 }
 
 /* UIのコンテナ: 透明部分はクリックを透過させる */
