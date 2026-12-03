@@ -110,49 +110,15 @@
 
                 <!-- Player ビュー -->
                 <div v-show="activeMedia === 1" class="player-tab-panel">
-                  <div
-                    ref="playerContainerRef"
-                    class="player-container"
-                    :class="{ 'is-double-angle': isDoubleAngle, 'is-resizing': isResizingDoubleAngle }"
-                  >
-                    <div
-                      class="player-slot"
-                      :style="isDoubleAngle ? { flex: '0 0 auto', width: `calc(${doubleAngleLeftRatio}% - 5px)` } : null"
-                    >
+                  <div class="player-container">
+                    <div class="player-slot">
                       <Vr180Player
                         v-if="activeMedia === 1 && currentPlayingFile"
                         ref="vrPlayer"
                         :file="currentPlayingFile"
+                        :double-angle="isDoubleAngle"
+                        :double-angle-left-ratio.sync="doubleAngleLeftRatio"
                         @ended="onPlayerEnded"
-                        @sync-play="t => syncPeerPlayer('right', { action: 'play', time: t })"
-                        @sync-pause="t => syncPeerPlayer('right', { action: 'pause', time: t })"
-                        @sync-seek="t => syncPeerPlayer('right', { action: 'seek', time: t })"
-                        @time-update="onLeftPlayerTimeUpdate"
-                      />
-                      <div v-else class="player-empty-state">
-                        <b-icon pack="mdi" icon="play-circle-outline" size="is-large" class="mb-2" />
-                        <span>Select a video file from the right list to play.</span>
-                      </div>
-                    </div>
-                    <div
-                      v-if="isDoubleAngle"
-                      class="double-angle-splitter"
-                      title="ドラッグして左右の幅比率を変更（ダブルクリックで30:70に戻す）"
-                      @pointerdown.prevent="startDoubleAngleResize"
-                      @dblclick="resetDoubleAngleRatio"
-                    >
-                      <span class="double-angle-splitter-handle"></span>
-                    </div>
-                    <div v-if="isDoubleAngle" class="player-slot" :style="{ flex: '1 1 0%' }">
-                      <Vr180Player
-                        v-if="activeMedia === 1 && currentPlayingFile"
-                        ref="vrPlayerRight"
-                        :file="currentPlayingFile"
-                        disable-autoplay
-                        @metadata-loaded="syncRightPlayerInitial"
-                        @sync-play="t => syncPeerPlayer('left', { action: 'play', time: t })"
-                        @sync-pause="t => syncPeerPlayer('left', { action: 'pause', time: t })"
-                        @sync-seek="t => syncPeerPlayer('left', { action: 'seek', time: t })"
                       />
                       <div v-else class="player-empty-state">
                         <b-icon pack="mdi" icon="play-circle-outline" size="is-large" class="mb-2" />
@@ -814,9 +780,7 @@ export default {
       hideRightPane: false,
       isDoubleAngle: false,
       doubleAngleLeftRatio: 30,
-      isResizingDoubleAngle: false,
       prevHideRightPaneBeforeDouble: null,
-      lastDriftSyncAt: 0,
       onlyWithVideos: false,
       loadingScenes: false,
       detailedScenes: [],
@@ -998,7 +962,6 @@ export default {
       this.actorHeaderObserver.disconnect()
       this.actorHeaderObserver = null
     }
-    this.stopDoubleAngleResize()
   },
   methods: {
     recordRecentCollectionActor (actor) {
@@ -1136,17 +1099,16 @@ export default {
       }
     },
     stopAndResetPlayer () {
-      ;[this.$refs.vrPlayer, this.$refs.vrPlayerRight].forEach(player => {
-        if (player && player.$refs && player.$refs.vrVideo) {
-          try {
-            player.$refs.vrVideo.pause()
-            player.$refs.vrVideo.removeAttribute('src')
-            player.$refs.vrVideo.load()
-          } catch (e) {
-            // ignore
-          }
+      const player = this.$refs.vrPlayer
+      if (player && player.$refs && player.$refs.vrVideo) {
+        try {
+          player.$refs.vrVideo.pause()
+          player.$refs.vrVideo.removeAttribute('src')
+          player.$refs.vrVideo.load()
+        } catch (e) {
+          // ignore
         }
-      })
+      }
       this.currentPlayingFile = null
       this.currentPlayingScene = null
       this.playQueue = []
@@ -1160,86 +1122,11 @@ export default {
         this.isDoubleAngle = true
         this.activeMedia = 1
       } else {
-        this.stopDoubleAngleResize()
         this.isDoubleAngle = false
         if (this.prevHideRightPaneBeforeDouble !== null) {
           this.hideRightPane = this.prevHideRightPaneBeforeDouble
           this.prevHideRightPaneBeforeDouble = null
         }
-      }
-    },
-    startDoubleAngleResize (event) {
-      if (event && event.button !== undefined && event.button !== 0) return
-      if (!this.$refs.playerContainerRef) return
-      this.isResizingDoubleAngle = true
-      window.addEventListener('pointermove', this.onDoubleAngleResizeMove)
-      window.addEventListener('pointerup', this.stopDoubleAngleResize)
-      window.addEventListener('pointercancel', this.stopDoubleAngleResize)
-    },
-    onDoubleAngleResizeMove (event) {
-      if (!this.isResizingDoubleAngle) return
-      const container = this.$refs.playerContainerRef
-      if (!container) return
-      const rect = container.getBoundingClientRect()
-      if (rect.width <= 0) return
-      const pct = ((event.clientX - rect.left) / rect.width) * 100
-      this.doubleAngleLeftRatio = Math.min(85, Math.max(15, Math.round(pct * 10) / 10))
-    },
-    stopDoubleAngleResize () {
-      if (this.isResizingDoubleAngle) {
-        this.isResizingDoubleAngle = false
-      }
-      window.removeEventListener('pointermove', this.onDoubleAngleResizeMove)
-      window.removeEventListener('pointerup', this.stopDoubleAngleResize)
-      window.removeEventListener('pointercancel', this.stopDoubleAngleResize)
-    },
-    resetDoubleAngleRatio () {
-      this.doubleAngleLeftRatio = 30
-    },
-    syncRightPlayerInitial () {
-      const left = this.$refs.vrPlayer
-      const right = this.$refs.vrPlayerRight
-      if (!left || !right || !left.$refs || !left.$refs.vrVideo) return
-      const leftVideo = left.$refs.vrVideo
-      right.syncPlayback({
-        time: leftVideo.currentTime,
-        paused: leftVideo.paused
-      })
-    },
-    syncPeerPlayer (targetSide, payload) {
-      if (!this.isDoubleAngle) return
-      const target = targetSide === 'right' ? this.$refs.vrPlayerRight : this.$refs.vrPlayer
-      if (target && typeof target.syncPlayback === 'function') {
-        target.syncPlayback(payload)
-      }
-    },
-    onLeftPlayerTimeUpdate () {
-      if (!this.isDoubleAngle) return
-      const left = this.$refs.vrPlayer
-      const right = this.$refs.vrPlayerRight
-      if (!left || !right || !left.$refs || !right.$refs) return
-      const lv = left.$refs.vrVideo
-      const rv = right.$refs.vrVideo
-      if (!lv || !rv || lv.paused || rv.paused || lv.seeking || rv.seeking || lv.readyState < 3 || rv.readyState < 3) {
-        if (rv && rv.playbackRate !== 1.0) {
-          rv.playbackRate = 1.0
-        }
-        return
-      }
-      const diff = lv.currentTime - rv.currentTime
-      if (Math.abs(diff) > 2.5) {
-        // 極端に大きくズレた場合のみシークで復帰（クールダウン付き）
-        const now = Date.now()
-        if (now - this.lastDriftSyncAt >= 2000) {
-          this.lastDriftSyncAt = now
-          right.syncPlayback({ time: lv.currentTime })
-        }
-      } else if (diff > 0.15) {
-        if (rv.playbackRate !== 1.08) rv.playbackRate = 1.08
-      } else if (diff < -0.15) {
-        if (rv.playbackRate !== 0.92) rv.playbackRate = 0.92
-      } else {
-        if (rv.playbackRate !== 1.0) rv.playbackRate = 1.0
       }
     },
     updateActorHeaderHeight () {
@@ -1506,20 +1393,19 @@ export default {
 
       if (startSeconds !== null && startSeconds !== undefined) {
         this.$nextTick(() => {
-          const players = [this.$refs.vrPlayer, this.$refs.vrPlayerRight].filter(Boolean)
-          players.forEach(player => {
-            if (isSameFile && wasPlayerActive) {
-              player.seekTo(startSeconds)
-            } else {
-              const videoEl = player.$refs && player.$refs.vrVideo
-              if (videoEl) {
-                const onLoaded = () => {
-                  player.seekTo(startSeconds)
-                }
-                videoEl.addEventListener('loadedmetadata', onLoaded, { once: true })
+          const player = this.$refs.vrPlayer
+          if (!player) return
+          if (isSameFile && wasPlayerActive) {
+            player.seekTo(startSeconds)
+          } else {
+            const videoEl = player.$refs && player.$refs.vrVideo
+            if (videoEl) {
+              const onLoaded = () => {
+                player.seekTo(startSeconds)
               }
+              videoEl.addEventListener('loadedmetadata', onLoaded, { once: true })
             }
-          })
+          }
         })
       }
     },

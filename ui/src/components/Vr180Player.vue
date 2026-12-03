@@ -11,6 +11,40 @@
       >
       <canvas v-show="viewMode === 'vr'" ref="vrCanvas" class="vr-canvas"></canvas>
 
+      <!-- シングル/ダブルアングル用の独立操作オーバーレイ + スプリットバー -->
+      <div
+        v-show="viewMode === 'vr'"
+        ref="vrInteractionLayer"
+        class="vr-interaction-layer"
+        :class="{ 'is-double-angle': doubleAngle, 'is-resizing': isResizingSplit }"
+      >
+        <div
+          ref="leftPaneOverlay"
+          class="vr-pane-overlay"
+          :style="doubleAngle ? { flex: '0 0 auto', width: `calc(${doubleAngleLeftRatio}% - 5px)` } : { flex: '1 1 100%' }"
+          @pointerdown="setActivePane('left')"
+        ></div>
+        <div
+          v-show="doubleAngle"
+          class="vr-split-bar"
+          title="ドラッグして左右の幅比率を変更（ダブルクリックで30:70に戻す）"
+          @mousedown.stop
+          @mouseup.stop
+          @pointerdown.stop.prevent="startSplitResize"
+          @pointerup.stop
+          @dblclick.stop="resetSplitRatio"
+        >
+          <span class="vr-split-bar-handle"></span>
+        </div>
+        <div
+          v-show="doubleAngle"
+          ref="rightPaneOverlay"
+          class="vr-pane-overlay"
+          style="flex: 1 1 0%;"
+          @pointerdown="setActivePane('right')"
+        ></div>
+      </div>
+
       <video
         v-show="viewMode === 'flat'"
         ref="vrVideo"
@@ -278,7 +312,9 @@ export default {
   props: {
     // fileId: { type: Number, default: null } // 廃止
     file: { type: Object, default: null },      // 新設: Details.vue 等から渡されるオブジェクト
-    disableAutoplay: { type: Boolean, default: false }
+    disableAutoplay: { type: Boolean, default: false },
+    doubleAngle: { type: Boolean, default: false },
+    doubleAngleLeftRatio: { type: Number, default: 30 }
   },
   data() {
     return {
@@ -308,13 +344,17 @@ export default {
       currentFov: 50,
       isZoomTuningMode: false,
       currentDistance: 100,
-      tuningMinDist: 100,
+      tuningMinDist: 10,
       tuningMaxDist: 1200,
+      activePane: 'left',
+      isResizingSplit: false,
       vr: { 
         renderer: null, 
         scene: null, 
         camera: null, 
-        controls: null, 
+        controls: null,
+        cameraRight: null,
+        controlsRight: null,
         animationId: null,
         videoTexture: null // テクスチャ更新用に保持
       },
@@ -342,6 +382,25 @@ export default {
           this.updateVideoSource(newFile);
         }
       }
+    },
+    doubleAngle(enabled) {
+      if (!enabled) {
+        this.activePane = 'left';
+        this.stopSplitResize();
+      } else if (this.vr.cameraRight && this.vr.controlsRight) {
+        const targetFov = this.isDistortionCorrected ? this.correctedFov : this.defaultFov;
+        this.vr.cameraRight.fov = targetFov;
+        this.vr.cameraRight.position.set(100, 0, 0);
+        this.vr.cameraRight.lookAt(0, 0, 0);
+        this.vr.cameraRight.updateProjectionMatrix();
+        this.vr.controlsRight.target.set(0, 0, 0);
+        this.vr.controlsRight.update();
+      }
+      this.needsUpdate = true;
+      this.$nextTick(() => this.handleResize());
+    },
+    doubleAngleLeftRatio() {
+      this.needsUpdate = true;
     }
   },
   computed: {
@@ -395,6 +454,13 @@ export default {
   methods: {
     dispose() {
       cancelAnimationFrame(this.vr.animationId);
+      this.stopSplitResize();
+      if (this.vr.controls) {
+        this.vr.controls.dispose();
+      }
+      if (this.vr.controlsRight) {
+        this.vr.controlsRight.dispose();
+      }
       if (this.vr.renderer) {
         this.vr.renderer.dispose();
         this.vr.renderer.forceContextLoss();
@@ -447,63 +513,136 @@ export default {
       this.vr.camera = new THREE.PerspectiveCamera(this.correctedFov, 1, 1, 20000);
       this.vr.camera.position.set(100, 0, 0);
       this.vr.camera.lookAt(0, 0, 0);
+      this.vr.cameraRight = new THREE.PerspectiveCamera(this.correctedFov, 1, 1, 20000);
+      this.vr.cameraRight.position.set(100, 0, 0);
+      this.vr.cameraRight.lookAt(0, 0, 0);
+    },
+
+    setupOrbitControls(controls) {
+      controls.rotateSpeed = -0.5;
+      controls.enablePan = false;
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.05;
+      controls.target.set(0, 0, 0);
+      controls.enableZoom = true;
+      controls.zoomSpeed = 2.0;
+      controls.addEventListener('change', () => {
+        this.needsUpdate = true;
+      });
     },
 
     initControls(canvas) {
-      this.vr.controls = new OrbitControls(this.vr.camera, canvas);
-      this.vr.controls.rotateSpeed = -0.5;
-      this.vr.controls.enablePan = false;
-
-      // --- なめらか動作の設定 ---
-      this.vr.controls.enableDamping = true;// 慣性（ズームや回転を止めた後の余韻）を有効にする
-      this.vr.controls.dampingFactor = 0.05;// 慣性の強さ (0.0 ～ 1.0)。値が小さいほど「ぬるっ」と動きます 
-
-      this.vr.controls.target.set(0, 0, 0);
+      const leftDom = this.$refs.leftPaneOverlay || canvas;
+      const rightDom = this.$refs.rightPaneOverlay || canvas;
+      this.vr.controls = new OrbitControls(this.vr.camera, leftDom);
+      this.setupOrbitControls(this.vr.controls);
+      this.vr.controlsRight = new OrbitControls(this.vr.cameraRight, rightDom);
+      this.setupOrbitControls(this.vr.controlsRight);
 
       // 標準のズーム（前後移動）の設定
       this.updateControlsDistanceLimits();
-      this.vr.controls.enableZoom = true;
-      this.vr.controls.zoomSpeed = 2.0;// ズームの速さも調整可能（必要に応じて）
+    },
+    getActiveCamera() {
+      if (this.doubleAngle && this.activePane === 'right' && this.vr.cameraRight) {
+        return this.vr.cameraRight;
+      }
+      return this.vr.camera;
+    },
+    getActiveControls() {
+      if (this.doubleAngle && this.activePane === 'right' && this.vr.controlsRight) {
+        return this.vr.controlsRight;
+      }
+      return this.vr.controls;
+    },
+    setActivePane(pane) {
+      this.activePane = pane === 'right' && this.doubleAngle ? 'right' : 'left';
+      const cam = this.getActiveCamera();
+      const ctrl = this.getActiveControls();
+      if (cam) {
+        this.currentFov = cam.fov;
+      }
+      if (cam && ctrl) {
+        this.currentDistance = Math.round(cam.position.distanceTo(ctrl.target));
+      }
+    },
+    startSplitResize(event) {
+      if (event && event.button !== undefined && event.button !== 0) return;
+      if (!this.$refs.vrInteractionLayer) return;
+      this.isResizingSplit = true;
+      window.addEventListener('pointermove', this.onSplitResizeMove);
+      window.addEventListener('pointerup', this.stopSplitResize);
+      window.addEventListener('pointercancel', this.stopSplitResize);
+    },
+    onSplitResizeMove(event) {
+      if (!this.isResizingSplit) return;
+      const layer = this.$refs.vrInteractionLayer;
+      if (!layer) return;
+      const rect = layer.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const pct = ((event.clientX - rect.left) / rect.width) * 100;
+      const clamped = Math.min(85, Math.max(15, Math.round(pct * 10) / 10));
+      this.$emit('update:doubleAngleLeftRatio', clamped);
+      this.needsUpdate = true;
+    },
+    stopSplitResize() {
+      if (this.isResizingSplit) {
+        this.isResizingSplit = false;
+      }
+      window.removeEventListener('pointermove', this.onSplitResizeMove);
+      window.removeEventListener('pointerup', this.stopSplitResize);
+      window.removeEventListener('pointercancel', this.stopSplitResize);
+    },
+    resetSplitRatio() {
+      this.$emit('update:doubleAngleLeftRatio', 30);
+      this.needsUpdate = true;
     },
     updateControlsDistanceLimits() {
-      if (!this.vr.controls) return;
       this.tuningMinDist = this.isDistortionCorrected ? 10 : 83;
       this.tuningMaxDist = 1200;
-      this.vr.controls.minDistance = this.tuningMinDist;
-      this.vr.controls.maxDistance = this.tuningMaxDist;
+      ;[this.vr.controls, this.vr.controlsRight].forEach(ctrl => {
+        if (!ctrl) return;
+        ctrl.minDistance = this.tuningMinDist;
+        ctrl.maxDistance = this.tuningMaxDist;
+      });
     },
     toggleZoomTuningMode() {
       this.isZoomTuningMode = !this.isZoomTuningMode;
-      if (this.isZoomTuningMode && this.vr.camera && this.vr.controls) {
-        this.currentDistance = Math.round(this.vr.camera.position.distanceTo(this.vr.controls.target));
+      const cam = this.getActiveCamera();
+      const ctrl = this.getActiveControls();
+      if (this.isZoomTuningMode && cam && ctrl) {
+        this.currentFov = cam.fov;
+        this.currentDistance = Math.round(cam.position.distanceTo(ctrl.target));
       }
       this.handleMouseMove();
     },
     onTuningFovInput(val) {
-      if (!this.vr.camera) return;
+      const cam = this.getActiveCamera();
+      if (!cam) return;
       const clamped = Math.max(this.minFov, Math.min(this.maxFov, Number(val) || this.defaultFov));
-      this.vr.camera.fov = clamped;
-      this.vr.camera.updateProjectionMatrix();
+      cam.fov = clamped;
+      cam.updateProjectionMatrix();
       this.currentFov = clamped;
       this.needsUpdate = true;
     },
     setCameraDistance(newDist) {
-      if (!this.vr.camera || !this.vr.controls) return;
-      const minD = Math.max(10, Number(this.tuningMinDist) || 100);
+      const cam = this.getActiveCamera();
+      const ctrl = this.getActiveControls();
+      if (!cam || !ctrl) return;
+      const minD = Math.max(10, Number(this.tuningMinDist) || 10);
       const maxD = Math.max(minD + 10, Number(this.tuningMaxDist) || 1200);
       const clamped = Math.max(minD, Math.min(maxD, Number(newDist) || 100));
-      const dir = new THREE.Vector3().subVectors(this.vr.camera.position, this.vr.controls.target);
+      const dir = new THREE.Vector3().subVectors(cam.position, ctrl.target);
       if (dir.lengthSq() < 1e-6) {
         dir.set(1, 0, 0);
       }
       dir.normalize().multiplyScalar(clamped);
-      this.vr.camera.position.copy(this.vr.controls.target).add(dir);
-      this.vr.controls.update();
+      cam.position.copy(ctrl.target).add(dir);
+      ctrl.update();
       this.currentDistance = Math.round(clamped);
       this.needsUpdate = true;
     },
     applyTuningLimits() {
-      const minD = Math.max(10, Number(this.tuningMinDist) || 100);
+      const minD = Math.max(10, Number(this.tuningMinDist) || 10);
       const maxD = Math.max(minD + 10, Number(this.tuningMaxDist) || 1200);
       this.tuningMinDist = minD;
       this.tuningMaxDist = maxD;
@@ -511,11 +650,12 @@ export default {
       const maxF = Math.max(minF + 5, Math.min(175, Number(this.maxFov) || 100));
       this.minFov = minF;
       this.maxFov = maxF;
-      if (this.vr.controls) {
-        this.vr.controls.minDistance = minD;
-        this.vr.controls.maxDistance = maxD;
-        this.vr.controls.update();
-      }
+      ;[this.vr.controls, this.vr.controlsRight].forEach(ctrl => {
+        if (!ctrl) return;
+        ctrl.minDistance = minD;
+        ctrl.maxDistance = maxD;
+        ctrl.update();
+      });
       if (this.currentDistance < minD || this.currentDistance > maxD) {
         this.setCameraDistance(this.currentDistance);
       }
@@ -630,25 +770,32 @@ export default {
       this.isFovZoomMode = !this.isFovZoomMode;
       if (!this.isFovZoomMode && this.vr.camera) {
         const targetFov = this.isDistortionCorrected ? this.correctedFov : this.defaultFov;
-        this.vr.camera.fov = targetFov;
-        this.vr.camera.updateProjectionMatrix();
+        ;[this.vr.camera, this.vr.cameraRight].forEach(cam => {
+          if (!cam) return;
+          cam.fov = targetFov;
+          cam.updateProjectionMatrix();
+        });
         this.currentFov = targetFov;
-        if (this.vr.controls) {
-          this.updateControlsDistanceLimits();
-          this.vr.controls.enableZoom = true;
-          this.vr.controls.update();
-        }
+        this.updateControlsDistanceLimits();
+        ;[this.vr.controls, this.vr.controlsRight].forEach(ctrl => {
+          if (!ctrl) return;
+          ctrl.enableZoom = true;
+          ctrl.update();
+        });
+        this.needsUpdate = true;
       }
       this.handleMouseMove();
     },
 
     setFov(fov) {
-      if (!this.vr.camera) return;
+      const cam = this.getActiveCamera();
+      if (!cam) return;
       const clamped = Math.max(this.minFov, Math.min(this.maxFov, Number(fov) || this.defaultFov));
-      this.vr.camera.fov = clamped;
-      this.vr.camera.updateProjectionMatrix();
+      cam.fov = clamped;
+      cam.updateProjectionMatrix();
       this.currentFov = clamped;
       this.isFovZoomMode = true;
+      this.needsUpdate = true;
       this.handleMouseMove();
     },
 
@@ -664,13 +811,17 @@ export default {
       // ターゲットとなるFOVを決定
       const targetFov = this.isDistortionCorrected ? this.correctedFov : this.defaultFov;
 
-      // カメラのFOVを更新
-      this.vr.camera.fov = targetFov;
-      this.vr.camera.updateProjectionMatrix();
+      // カメラのFOVを更新（左右両方に適用）
+      ;[this.vr.camera, this.vr.cameraRight].forEach(cam => {
+        if (!cam) return;
+        cam.fov = targetFov;
+        cam.updateProjectionMatrix();
+      });
       this.currentFov = targetFov;
       
       // ズーム時の最小距離制限を調整
       this.updateControlsDistanceLimits();
+      this.needsUpdate = true;
     },
     onCanvasMouseDown(event) {
       if (event && event.button !== 0) {
@@ -808,6 +959,13 @@ export default {
         this.vr.camera.position.set(100, 0, 0);
         this.vr.camera.lookAt(0, 0, 0);
       }
+      if (this.vr.controlsRight && this.vr.cameraRight) {
+        this.vr.controlsRight.reset();
+        this.vr.cameraRight.position.set(100, 0, 0);
+        this.vr.cameraRight.lookAt(0, 0, 0);
+      }
+      this.currentDistance = 100;
+      this.needsUpdate = true;
       this.handleMouseMove();
     },
 
@@ -911,32 +1069,44 @@ export default {
         return;
       }
 
+      // ダブルアングル時はマウスカーソル位置のペインを対象にする
+      if (this.doubleAngle) {
+        const isRight = event.target === this.$refs.rightPaneOverlay;
+        this.activePane = isRight ? 'right' : 'left';
+      } else {
+        this.activePane = 'left';
+      }
+      const cam = this.getActiveCamera();
+      const ctrl = this.getActiveControls();
+      if (!cam || !ctrl) return;
+
       // Ctrlキーが押されている場合、またはズームモードONの場合のみ FOV を変更
       if (event.ctrlKey || this.isFovZoomMode) {
         event.preventDefault(); // ブラウザ全体のズームを防止
         
         // OrbitControls のズームを一時的に無効化
-        this.vr.controls.enableZoom = false;
+        ctrl.enableZoom = false;
 
         // 初期FOV付近では大きく、ズーム終盤(低FOV)では2°に近づく段階的ステップ（FOV 15°〜100°）
-        const zoomStep = Math.max(2, this.vr.camera.fov * 0.08);
+        const zoomStep = Math.max(2, cam.fov * 0.08);
         if (event.deltaY < 0) {
           // ホイール上：FOVを小さく（ゆがみ補正/ズーム）
-          this.vr.camera.fov = Math.max(this.minFov, this.vr.camera.fov - zoomStep);
+          cam.fov = Math.max(this.minFov, cam.fov - zoomStep);
         } else {
           // ホイール下：FOVを大きく（広角）
-          this.vr.camera.fov = Math.min(this.maxFov, this.vr.camera.fov + zoomStep);
+          cam.fov = Math.min(this.maxFov, cam.fov + zoomStep);
         }
 
-        this.vr.camera.updateProjectionMatrix();
-        this.currentFov = this.vr.camera.fov;
+        cam.updateProjectionMatrix();
+        this.currentFov = cam.fov;
+        this.needsUpdate = true;
       } else {
         // Ctrlが押されていない場合は OrbitControls のズーム（距離移動）を有効にする
         // 初期距離(dist=100)付近では zoomSpeed を大きくし、終盤(dist>=700)で 2.0 に近づける
-        const dist = this.vr.camera.position.distanceTo(this.vr.controls.target);
+        const dist = cam.position.distanceTo(ctrl.target);
         const t = Math.min(1, Math.max(0, (dist - 100) / 600));
-        this.vr.controls.zoomSpeed = 2.0 + 6.0 * Math.pow(1 - t, 1.5);
-        this.vr.controls.enableZoom = true;
+        ctrl.zoomSpeed = 2.0 + 6.0 * Math.pow(1 - t, 1.5);
+        ctrl.enableZoom = true;
         this.needsUpdate = true;
       }
     },
@@ -1026,14 +1196,67 @@ export default {
 
       // シンプルな実装：動画が動いている時だけレンダリング
       if (isVideoPlaying || this.needsUpdate) {
-        this.vr.controls.update();
-        if (this.vr.camera && this.vr.controls) {
-          const d = Math.round(this.vr.camera.position.distanceTo(this.vr.controls.target));
+        if (this.vr.controls) this.vr.controls.update();
+        if (this.doubleAngle && this.vr.controlsRight) this.vr.controlsRight.update();
+
+        const activeCam = this.getActiveCamera();
+        const activeCtrl = this.getActiveControls();
+        if (activeCam && activeCtrl) {
+          const d = Math.round(activeCam.position.distanceTo(activeCtrl.target));
           if (d !== this.currentDistance) {
             this.currentDistance = d;
           }
         }
-        this.vr.renderer.render(this.vr.scene, this.vr.camera);
+
+        const size = new THREE.Vector2();
+        this.vr.renderer.getSize(size);
+        const w = size.x;
+        const h = size.y;
+
+        if (w > 0 && h > 0) {
+          if (this.doubleAngle && this.vr.cameraRight) {
+            const splitterW = 10;
+            const leftW = Math.max(1, Math.floor((w * this.doubleAngleLeftRatio) / 100 - splitterW / 2));
+            const rightX = Math.min(w - 1, leftW + splitterW);
+            const rightW = Math.max(1, w - rightX);
+
+            this.vr.renderer.setScissorTest(true);
+            this.vr.renderer.setScissor(0, 0, w, h);
+            this.vr.renderer.setViewport(0, 0, w, h);
+            this.vr.renderer.clear();
+
+            // 左ビューポート
+            this.vr.renderer.setViewport(0, 0, leftW, h);
+            this.vr.renderer.setScissor(0, 0, leftW, h);
+            const leftAspect = leftW / h;
+            if (Math.abs(this.vr.camera.aspect - leftAspect) > 1e-4) {
+              this.vr.camera.aspect = leftAspect;
+              this.vr.camera.updateProjectionMatrix();
+            }
+            this.vr.renderer.render(this.vr.scene, this.vr.camera);
+
+            // 右ビューポート
+            this.vr.renderer.setViewport(rightX, 0, rightW, h);
+            this.vr.renderer.setScissor(rightX, 0, rightW, h);
+            const rightAspect = rightW / h;
+            if (Math.abs(this.vr.cameraRight.aspect - rightAspect) > 1e-4) {
+              this.vr.cameraRight.aspect = rightAspect;
+              this.vr.cameraRight.updateProjectionMatrix();
+            }
+            this.vr.renderer.render(this.vr.scene, this.vr.cameraRight);
+
+            this.vr.renderer.setScissorTest(false);
+          } else {
+            this.vr.renderer.setScissorTest(false);
+            this.vr.renderer.setViewport(0, 0, w, h);
+            const fullAspect = w / h;
+            if (Math.abs(this.vr.camera.aspect - fullAspect) > 1e-4) {
+              this.vr.camera.aspect = fullAspect;
+              this.vr.camera.updateProjectionMatrix();
+            }
+            this.vr.renderer.render(this.vr.scene, this.vr.camera);
+          }
+        }
         this.needsUpdate = false; // 操作が終わったらfalseに戻す
       }
     },
@@ -1063,6 +1286,7 @@ export default {
       this.vr.renderer.setSize(width, height, false);
       this.vr.camera.aspect = width / height;
       this.vr.camera.updateProjectionMatrix();
+      this.needsUpdate = true;
     },
 
     updateSpriteParams(file) {
@@ -1508,5 +1732,53 @@ export default {
   font-size: 11px;
   padding: 2px 4px;
   font-variant-numeric: tabular-nums;
+}
+
+.vr-interaction-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: row;
+  width: 100%;
+  height: 100%;
+}
+
+.vr-interaction-layer.is-resizing {
+  user-select: none;
+  cursor: col-resize;
+}
+
+.vr-pane-overlay {
+  height: 100%;
+  min-width: 0;
+  background: transparent;
+  touch-action: none;
+}
+
+.vr-split-bar {
+  width: 10px;
+  flex-shrink: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #0b0e14;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.vr-split-bar-handle {
+  width: 4px;
+  height: 48px;
+  border-radius: 999px;
+  background: #475569;
+  transition: background 0.14s ease, height 0.14s ease;
+}
+
+.vr-split-bar:hover .vr-split-bar-handle,
+.vr-interaction-layer.is-resizing .vr-split-bar-handle {
+  background: #00a8e1;
+  height: 64px;
 }
 </style>
