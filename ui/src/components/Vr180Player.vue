@@ -1296,12 +1296,12 @@ export default {
             }
             const subjectMovedSignificantly = this.faceTrackBustMode === 'roi' && roiWideShift >= 0.10;
 
-            const jumpDist = this.faceTrackLastCenter
+            // ROI モード中（lastCenter が古い状態）はスパイク拒否せず、Pose 追従中の極端な1フレーム飛びのみ1回確認する
+            const jumpDist = (this.faceTrackBustMode === 'pose' && this.faceTrackLastCenter)
               ? Math.hypot(poseResult.cx - this.faceTrackLastCenter.cx, poseResult.cy - this.faceTrackLastCenter.cy)
               : 0;
-            const isSpike = this.faceTrackLastCenter && jumpDist > 0.22;
-            const minScore = periodicPoseDue ? 0.45 : (subjectMovedSignificantly ? 0.50 : 0.52);
-            const isReliablePose = poseResult.score >= minScore && (!isSpike || this.faceTrackPoseSpikeCount >= 2);
+            const isSpike = jumpDist > 0.28;
+            const isReliablePose = poseResult.score >= 0.40 && (!isSpike || this.faceTrackPoseSpikeCount >= 1);
 
             if (isSpike && !isReliablePose) {
               this.faceTrackPoseSpikeCount += 1;
@@ -1311,14 +1311,17 @@ export default {
 
             if (isReliablePose) {
               this.faceTrackPoseRecoverCount += 1;
-              // ROI モードからの復帰は、5秒定期補正・カメラ大移動・被写体移動(2回連続確認)、または安定骨格2回連続検出時に行う
+              // ROI モードからの復帰は、5秒定期補正・カメラ大移動・被写体移動、または安定骨格2回連続検出時に行う
               const canUsePoseNow = this.faceTrackBustMode !== 'roi' ||
                 this.poseCorrectionActive ||
                 periodicPoseDue ||
-                (subjectMovedSignificantly && this.faceTrackPoseRecoverCount >= 2) ||
+                subjectMovedSignificantly ||
                 this.faceTrackPoseRecoverCount >= 2;
 
               if (canUsePoseNow) {
+                if (this.faceTrackBustMode === 'recover') {
+                  this.faceTrackTargetFov = null;
+                }
                 this.faceTrackPoseMissCount = 0;
                 this.roiStepCount = 0;
                 this.poseCorrectionActive = false;
@@ -1377,12 +1380,12 @@ export default {
             if (curAngles) this.roiAnchorAngles = curAngles;
           }
           this.roiStepCount += 1;
-          const isWarmup = this.roiStepCount <= 5;
+          const isWarmup = this.roiStepCount <= 2;
           const predictedBox = this.predictRoiBoxOnRealCamera(realCamSnapshot);
           const roiRes = predictedBox
             ? this.roiTracker.update(this.roiCanvas, predictedBox, isWarmup
-                ? { radiusScale: 0.45, spatialWeight: 0.50, allowTemplateUpdate: false, maxJumpNorm: 0.04 }
-                : { radiusScale: 0.85, spatialWeight: 0.35, allowTemplateUpdate: true, maxJumpNorm: 0.07 })
+                ? { radiusScale: 0.55, spatialWeight: 0.42, allowTemplateUpdate: false, maxJumpNorm: 0.05 }
+                : { radiusScale: 0.90, spatialWeight: 0.30, allowTemplateUpdate: true, maxJumpNorm: 0.08 })
             : { lost: true, lostCount: (this.roiTracker.lostCount += 1), score: 0 };
 
           if (roiRes && !roiRes.lost) {
@@ -1444,11 +1447,12 @@ export default {
 
           const rawErrX = face.cx - 0.5;
           const rawErrY = face.cy - 0.5;
-          const errThreshold = result.useRealCam ? (result.isWarmup ? 0.055 : 0.04) : 0.015;
+          const errThreshold = result.useRealCam ? (result.isWarmup ? 0.035 : 0.025) : 0.015;
           if (Math.abs(rawErrX) >= errThreshold || Math.abs(rawErrY) >= errThreshold) {
             const exactTarget = this.screenToTargetSpherical(face.cx, face.cy, sourceCam, orbitRadius);
             if (exactTarget) {
-              // 激しい振動・急変時はカメラ移動を抑止し、本当に大きく動いたときのみ一時補正を発動する
+              // 逆向き振動時のみブレンド率を下げて滑らかに抑え、目標更新自体は止めない（デッドロック防止）
+              let jitterDamping = 1.0;
               if (requestedType === 'bust' && this.faceTrackTargetAngles) {
                 let dT = exactTarget.theta - this.faceTrackTargetAngles.theta;
                 while (dT > Math.PI) dT -= Math.PI * 2;
@@ -1456,35 +1460,18 @@ export default {
                 const dP = exactTarget.phi - this.faceTrackTargetAngles.phi;
                 const stepAng = Math.hypot(dT, dP);
 
-                let instab = this.faceTrackInstabilityScore * 0.72;
-                let isJitter = false;
-                if (stepAng > 0.14) {
-                  instab += 1.3;
-                  isJitter = true;
-                } else if (this.faceTrackLastDelta) {
+                if (this.faceTrackLastDelta) {
                   const dot = dT * this.faceTrackLastDelta.dT + dP * this.faceTrackLastDelta.dP;
                   if (dot < 0 && stepAng > 0.03) {
-                    instab += 1.25;
-                    isJitter = true;
+                    jitterDamping = 0.45;
                   }
                 }
-                this.faceTrackInstabilityScore = Math.min(5, instab);
                 this.faceTrackLastDelta = { dT, dP };
-
-                // 振動中はカメラを動かさずに現在角度で待機（頻繁なズームアウトはしない）
-                if (this.faceTrackInstabilityScore >= 2.6) {
-                  if (this.hasCameraMovedSignificantly(this.roiAnchorAngles, 0.28) && this.triggerBustZoomOutRecovery()) {
-                    return;
-                  }
-                  return;
-                }
-                if (isJitter) {
-                  return;
-                }
               }
 
               // ROI 初動は急発進を抑えるためブレンド率を低く抑える
-              const blend = result.useRealCam ? (result.isWarmup ? 0.18 : 0.35) : 0.65;
+              const baseBlend = result.useRealCam ? (result.isWarmup ? 0.28 : 0.45) : 0.65;
+              const blend = baseBlend * jitterDamping;
               if (this.faceTrackTargetAngles) {
                 let dT = exactTarget.theta - this.faceTrackTargetAngles.theta;
                 while (dT > Math.PI) dT -= Math.PI * 2;
@@ -1497,8 +1484,6 @@ export default {
                 this.faceTrackTargetAngles = exactTarget;
               }
             }
-          } else if (requestedType === 'bust') {
-            this.faceTrackInstabilityScore *= 0.72;
           }
 
           // ROI 追従中はサイズ揺れによるズーム暴れを防ぐため自動ズーム更新をホールド
