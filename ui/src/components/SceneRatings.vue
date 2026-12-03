@@ -116,7 +116,7 @@
 import ky from 'ky'
 import StarRating from 'vue-star-rating'
 
-const SCENE_GENRE_OPTIONS = ['ハーレム', 'ピンサロ', 'ソープ・エステ', 'マッサージ', '温泉', '人妻', 'イチャラブ', 'コスプレ', 'ナース', '肉感', 'ハード系', 'AR']
+export const SCENE_GENRE_OPTIONS = ['ハーレム', 'ピンサロ', 'ソープ', 'エステ', 'マッサージ', '温泉', '人妻', 'イチャラブ', 'コスプレ', 'ナース', '肉感', 'ハード系', 'AR']
 
 export default {
   name: 'SceneRatings',

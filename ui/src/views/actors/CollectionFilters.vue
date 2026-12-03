@@ -135,6 +135,31 @@
       </div>
     </div>
 
+    <!-- 作品タグ (Scene Genre Tags) -->
+    <div class="amz-section">
+      <button type="button" class="amz-section-head" @click="toggleSection('sceneTags')">
+        <span class="amz-section-title">
+          作品タグ
+          <span v-if="sceneTags.length > 0" class="amz-inline-val">{{ sceneTags.length }}</span>
+        </span>
+        <span class="amz-chevron">{{ sections.sceneTags ? '▾' : '▸' }}</span>
+      </button>
+      <div v-show="sections.sceneTags" class="amz-section-body">
+        <div class="amz-genre-pills">
+          <button
+            v-for="tag in sceneGenreOptions"
+            :key="`scene-tag-${tag}`"
+            type="button"
+            class="amz-genre-pill"
+            :class="{ 'is-selected': sceneTags.includes(tag) }"
+            @click="toggleSceneTag(tag)"
+          >
+            {{ tag }}
+          </button>
+        </div>
+      </div>
+    </div>
+
     <!-- シーン有無 (ダイレクト選択) -->
     <div class="amz-section">
       <button type="button" class="amz-section-head" @click="toggleSection('scenePresence')">
@@ -480,6 +505,7 @@
 <script>
 import SavedSearch from './SavedSearch'
 import ky from 'ky'
+import { SCENE_GENRE_OPTIONS } from '@/components/SceneRatings'
 
 export default {
   name: 'CollectionFilters',
@@ -501,10 +527,12 @@ export default {
       ratingDrag: null,
       bustGenreOptions: ['爆乳', '美乳', 'やわ乳', '乳首', '美乳輪'],
       actorGenreOptions: ['美少女', 'お姉さん', '人妻', '癒し', 'エロ', 'グラマー', '肉感', 'ハーフ', '欧米'],
+      sceneGenreOptions: SCENE_GENRE_OPTIONS,
       sections: {
         cupSizes: true,
         bustTags: true,
         actorTags: true,
+        sceneTags: true,
         scenePresence: true,
         lists: true,
         rating: true,
@@ -724,6 +752,13 @@ export default {
         this.tags = [...this.tags, tag]
       }
     },
+    toggleSceneTag (tag) {
+      if (this.sceneTags.includes(tag)) {
+        this.sceneTags = this.sceneTags.filter(t => t !== tag)
+      } else {
+        this.sceneTags = [...this.sceneTags, tag]
+      }
+    },
     toggleCupSize (cup) {
       if (this.cupSizes.includes(cup)) {
         this.cupSizes = this.cupSizes.filter(c => c !== cup)
@@ -735,6 +770,7 @@ export default {
       const f = this.$store.state.actorList.filters
       f.lists = []
       f.tags = []
+      this.$set(f, 'scene_tags', [])
       this.$set(f, 'cup_sizes', [])
       f.cast = []
       f.sites = []
@@ -943,6 +979,15 @@ export default {
           }
         })
       })
+      this.sceneTags.forEach(tag => {
+        chips.push({
+          key: `scene-tag-${tag}`,
+          label: `作品タグ: ${tag}`,
+          clear: () => {
+            this.sceneTags = this.sceneTags.filter(t => t !== tag)
+          }
+        })
+      })
       this.lists.forEach(item => {
         chips.push({
           key: `list-${item}`,
@@ -1074,6 +1119,15 @@ export default {
       },
       set (value) {
         this.$store.state.actorList.filters.tags = value
+        this.reloadList(true)
+      }
+    },
+    sceneTags: {
+      get () {
+        return this.$store.state.actorList.filters.scene_tags || []
+      },
+      set (value) {
+        this.$store.state.actorList.filters.scene_tags = value
         this.reloadList(true)
       }
     },

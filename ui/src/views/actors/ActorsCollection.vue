@@ -126,6 +126,7 @@ export default {
       const f = this.$store.state.actorList.filters || {}
       const chips = []
       const tags = Array.isArray(f.tags) ? f.tags : []
+      const sceneTags = Array.isArray(f.scene_tags) ? f.scene_tags : []
       const cupSizes = Array.isArray(f.cup_sizes) ? f.cup_sizes : []
       const lists = Array.isArray(f.lists) ? f.lists : []
       const cast = Array.isArray(f.cast) ? f.cast : []
@@ -138,6 +139,16 @@ export default {
           label: `タグ: ${tag}`,
           clear: () => {
             this.$set(f, 'tags', tags.filter(t => t !== tag))
+            this.reloadFilters(true)
+          }
+        })
+      })
+      sceneTags.forEach(tag => {
+        chips.push({
+          key: `scene-tag-${tag}`,
+          label: `作品タグ: ${tag}`,
+          clear: () => {
+            this.$set(f, 'scene_tags', sceneTags.filter(t => t !== tag))
             this.reloadFilters(true)
           }
         })
@@ -339,6 +350,7 @@ export default {
       const f = this.$store.state.actorList.filters
       this.$set(f, 'lists', [])
       this.$set(f, 'tags', [])
+      this.$set(f, 'scene_tags', [])
       this.$set(f, 'cup_sizes', [])
       this.$set(f, 'cast', [])
       this.$set(f, 'sites', [])

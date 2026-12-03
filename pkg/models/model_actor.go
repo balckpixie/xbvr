@@ -79,8 +79,9 @@ type RequestActorList struct {
 	Lists          []optional.String `json:"lists"`
 	Cast           []optional.String `json:"cast"`
 	Sites          []optional.String `json:"sites"`
-	Tags           []optional.String `json:"tags"`
-	CupSizes       []optional.String `json:"cup_sizes"`
+	Tags                []optional.String `json:"tags"`
+	SceneTags           []optional.String `json:"scene_tags"`
+	CupSizes            []optional.String `json:"cup_sizes"`
 	Attributes     []optional.String `json:"attributes"`
 	JumpTo         optional.String   `json:"jumpTo"`
 	MinAge         optional.Int      `json:"min_age"`
@@ -577,6 +578,22 @@ func QueryActors(r RequestActorList, enablePreload bool) ResponseActorList {
 		} else {
 			inTag := strings.TrimPrefix(tag, "&")
 			tx = tx.Where("actors.genre_tags LIKE ?", "%\""+inTag+"\"%")
+		}
+	}
+	// Custom END
+
+	// Custom Black（作品ジャンルタグ検索）
+	for _, t := range r.SceneTags {
+		tag := strings.TrimSpace(t.OrElse(""))
+		if tag == "" {
+			continue
+		}
+		if strings.HasPrefix(tag, "!") {
+			exTag := strings.TrimPrefix(tag, "!")
+			tx = tx.Where("NOT EXISTS (SELECT 1 FROM scene_cast sc JOIN scenes s ON s.id = sc.scene_id WHERE sc.actor_id = actors.id AND s.deleted_at IS NULL AND s.genre_tags LIKE ?)", "%\""+exTag+"\"%")
+		} else {
+			inTag := strings.TrimPrefix(tag, "&")
+			tx = tx.Where("EXISTS (SELECT 1 FROM scene_cast sc JOIN scenes s ON s.id = sc.scene_id WHERE sc.actor_id = actors.id AND s.deleted_at IS NULL AND s.genre_tags LIKE ?)", "%\""+inTag+"\"%")
 		}
 	}
 	// Custom END

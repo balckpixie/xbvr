@@ -56,6 +56,7 @@ const defaultFilterState = {
   cast: [],
   sites: [],
   tags: [],
+  scene_tags: [],
   cup_sizes: [],
   attributes: [],
   jumpTo: '',
