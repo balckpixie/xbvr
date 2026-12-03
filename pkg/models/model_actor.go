@@ -95,10 +95,11 @@ type RequestActorList struct {
 	MaxAvail       optional.Int      `json:"max_avail"`
 	MinRating      optional.Float64  `json:"min_rating"`
 	MaxRating      optional.Float64  `json:"max_rating"`
-	MinSceneRating optional.Float64  `json:"min_scene_rating"`
-	MaxSceneRating optional.Float64  `json:"max_scene_rating"`
-	RatingFilters  map[string][]int  `json:"rating_filters"`
-	Sort           optional.String   `json:"sort"`
+	MinSceneRating      optional.Float64  `json:"min_scene_rating"`
+	MaxSceneRating      optional.Float64  `json:"max_scene_rating"`
+	RatingFilters       map[string][]int  `json:"rating_filters"`
+	RatingFilterEnabled map[string]bool   `json:"rating_filter_enabled"`
+	Sort                optional.String   `json:"sort"`
 }
 type ResponseActorList struct {
 	Results            int     `json:"results"`
@@ -486,6 +487,11 @@ func QueryActors(r RequestActorList, enablePreload bool) ResponseActorList {
 			"rating_preference": "IFNULL(actors.rating_preference, 0)",
 		}
 		for key, vals := range r.RatingFilters {
+			if r.RatingFilterEnabled != nil {
+				if enabled, exists := r.RatingFilterEnabled[key]; exists && !enabled {
+					continue
+				}
+			}
 			expr, ok := ratingExprs[key]
 			if !ok {
 				continue

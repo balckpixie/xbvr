@@ -176,12 +176,23 @@ export default {
         ].filter(item => enabled[item.shortKey] !== false)
       ]
       const rf = f.rating_filters || {}
+      const rfe = f.rating_filter_enabled || {}
       ratingCriteria.forEach(item => {
+        if (rfe[item.key] === false) return
         const vals = Array.isArray(rf[item.key]) ? rf[item.key] : [0, 1, 2, 3, 4, 5]
         if (vals.length < 6) {
-          const text = vals.length === 0
-            ? '未選択'
-            : vals.map(v => (v === 0 ? '未' : `★${v}`)).join(', ')
+          let text = '未選択'
+          if (vals.length > 0) {
+            const parts = []
+            if (vals.includes(0)) parts.push('未')
+            const stars = vals.filter(v => v >= 1 && v <= 5).sort((a, b) => a - b)
+            if (stars.length === 1) {
+              parts.push(`★${stars[0]}`)
+            } else if (stars.length > 1) {
+              parts.push(`★${stars[0]}〜★${stars[stars.length - 1]}`)
+            }
+            text = parts.join(', ')
+          }
           chips.push({
             key: `rating-${item.key}`,
             label: `${item.label}: ${text}`,
@@ -356,6 +367,16 @@ export default {
         rating_vibe: [0, 1, 2, 3, 4, 5],
         rating_erotic: [0, 1, 2, 3, 4, 5],
         rating_preference: [0, 1, 2, 3, 4, 5]
+      })
+      this.$set(f, 'rating_filter_enabled', {
+        star_rating: true,
+        scene_rating: true,
+        rating_face: true,
+        rating_bust: true,
+        rating_style: true,
+        rating_vibe: true,
+        rating_erotic: true,
+        rating_preference: true
       })
       this.reloadFilters(true)
     }

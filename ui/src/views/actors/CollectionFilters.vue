@@ -200,7 +200,7 @@
       </div>
     </div>
 
-    <!-- 評価フィルタ (女優総合 / シーン総合 / Actor評価項目) -->
+    <!-- 評価フィルタ (有効/無効スイッチ + 未 + ★1〜★5 クリック/ドラッグ範囲指定) -->
     <div class="amz-section">
       <button type="button" class="amz-section-head" @click="toggleSection('rating')">
         <span class="amz-section-title">
@@ -214,31 +214,54 @@
           v-for="item in ratingFilterCriteria"
           :key="`rating-filter-${item.key}`"
           class="amz-rating-group"
+          :class="{ 'is-disabled': !isRatingFilterEnabled(item.key) }"
         >
           <div class="amz-rating-head">
             <span class="amz-rating-label">{{ item.label }}</span>
-            <button
-              type="button"
-              class="amz-rating-all-btn"
-              @click="toggleAllRatingValues(item.key)"
-            >
-              {{ isAllRatingSelected(item.key) ? '解除' : '全選択' }}
-            </button>
           </div>
-          <div class="amz-rating-pills">
+          <div class="amz-rating-row-controls">
             <button
-              v-for="val in [0, 1, 2, 3, 4, 5]"
-              :key="`${item.key}-${val}`"
               type="button"
-              class="amz-rating-pill"
-              :class="{
-                'is-selected': isRatingValueSelected(item.key, val),
-                'is-unrated': val === 0
-              }"
-              @click="toggleRatingValue(item.key, val)"
+              role="switch"
+              :aria-checked="isRatingFilterEnabled(item.key)"
+              :title="isRatingFilterEnabled(item.key) ? 'フィルタ有効' : 'フィルタ無効'"
+              class="amz-rating-switch"
+              :class="{ 'is-on': isRatingFilterEnabled(item.key) }"
+              @click="toggleRatingFilterEnabled(item.key)"
             >
-              {{ val === 0 ? '未' : `★${val}` }}
+              <span class="amz-rating-switch-knob"></span>
             </button>
+
+            <button
+              type="button"
+              class="amz-unrated-btn"
+              :class="{
+                'is-selected': isRatingValueSelected(item.key, 0),
+                'is-disabled': !isRatingFilterEnabled(item.key)
+              }"
+              @click="toggleUnratedValue(item.key)"
+            >
+              未
+            </button>
+
+            <div
+              class="amz-star-track"
+              :class="{ 'is-disabled': !isRatingFilterEnabled(item.key) }"
+              @pointerdown.prevent="onStarTrackPointerDown(item.key, $event)"
+            >
+              <div
+                v-if="getDisplayedStarRange(item.key)"
+                class="amz-star-range-pill"
+                :class="{ 'is-dragging': isDraggingKey(item.key) }"
+                :style="getStarRangeStyle(item.key)"
+              ></div>
+              <span
+                v-for="star in [1, 2, 3, 4, 5]"
+                :key="`${item.key}-star-${star}`"
+                class="amz-star-step"
+                :class="{ 'is-selected': isStarInDisplayedRange(item.key, star) }"
+              >★{{ star }}</span>
+            </div>
           </div>
         </div>
       </div>
@@ -456,12 +479,16 @@ export default {
     this.$store.dispatch('actorList/loadRatingWeights')
     this.fetchFilters()
   },
+  beforeDestroy () {
+    this.cleanupRatingDragListeners()
+  },
   data () {
     return {
       filteredCast: [],
       filteredSites: [],
       filteredAttributes: [],
       enrichingAll: false,
+      ratingDrag: null,
       bustGenreOptions: ['爆乳', '美乳', 'やわ乳', '乳首', '美乳輪'],
       actorGenreOptions: ['美少女', 'お姉さん', '人妻', '癒し', 'エロ', 'グラマー', '肉感', 'ハーフ', '欧米'],
       sections: {
@@ -491,33 +518,149 @@ export default {
       }
       return rf[key]
     },
+    isRatingFilterEnabled (key) {
+      const en = this.$store.state.actorList.filters.rating_filter_enabled
+      if (!en || typeof en[key] !== 'boolean') {
+        return true
+      }
+      return en[key]
+    },
+    toggleRatingFilterEnabled (key) {
+      const f = this.$store.state.actorList.filters
+      if (!f.rating_filter_enabled) {
+        this.$set(f, 'rating_filter_enabled', {})
+      }
+      this.$set(f.rating_filter_enabled, key, !this.isRatingFilterEnabled(key))
+      this.reloadList()
+    },
     isRatingValueSelected (key, val) {
       return this.getRatingFilterValues(key).includes(val)
     },
-    isAllRatingSelected (key) {
-      return this.getRatingFilterValues(key).length === 6
+    getSelectedStars (key) {
+      return this.getRatingFilterValues(key).filter(v => v >= 1 && v <= 5).sort((a, b) => a - b)
     },
-    toggleRatingValue (key, val) {
-      const current = this.getRatingFilterValues(key)
-      let next
-      if (current.includes(val)) {
-        next = current.filter(v => v !== val)
-      } else {
-        next = [...current, val].sort((a, b) => a - b)
+    isDraggingKey (key) {
+      return Boolean(this.ratingDrag && this.ratingDrag.key === key)
+    },
+    getDisplayedStarRange (key) {
+      if (this.isDraggingKey(key)) {
+        const min = Math.min(this.ratingDrag.startStar, this.ratingDrag.currentStar)
+        const max = Math.max(this.ratingDrag.startStar, this.ratingDrag.currentStar)
+        return { min, max }
       }
-      this.setRatingFilterValues(key, next)
+      const stars = this.getSelectedStars(key)
+      if (!stars.length) return null
+      return { min: stars[0], max: stars[stars.length - 1] }
     },
-    toggleAllRatingValues (key) {
-      const next = this.isAllRatingSelected(key) ? [] : [0, 1, 2, 3, 4, 5]
-      this.setRatingFilterValues(key, next)
+    isStarInDisplayedRange (key, star) {
+      if (this.isDraggingKey(key)) {
+        const r = this.getDisplayedStarRange(key)
+        return Boolean(r && star >= r.min && star <= r.max)
+      }
+      return this.getSelectedStars(key).includes(star)
     },
-    setRatingFilterValues (key, values) {
+    getStarRangeStyle (key) {
+      const r = this.getDisplayedStarRange(key)
+      if (!r) return {}
+      const leftPct = (r.min - 1) * 20
+      const widthPct = (r.max - r.min + 1) * 20
+      return {
+        left: `${leftPct}%`,
+        width: `${widthPct}%`
+      }
+    },
+    toggleUnratedValue (key) {
+      const current = this.getRatingFilterValues(key)
+      const hasUnrated = current.includes(0)
+      const stars = current.filter(v => v >= 1 && v <= 5)
+      const next = hasUnrated ? stars : [0, ...stars]
+      this.setRatingFilterValues(key, next, true)
+    },
+    starFromClientX (clientX, rect) {
+      if (!rect || rect.width <= 0) return 1
+      const rel = (clientX - rect.left) / rect.width
+      return Math.min(5, Math.max(1, Math.floor(rel * 5) + 1))
+    },
+    onStarTrackPointerDown (key, event) {
+      if (event.button !== undefined && event.button !== 0) return
+      const rect = event.currentTarget.getBoundingClientRect()
+      const star = this.starFromClientX(event.clientX, rect)
+      this.ratingDrag = {
+        key,
+        startStar: star,
+        currentStar: star,
+        moved: false,
+        rect
+      }
+      window.addEventListener('pointermove', this.onStarTrackPointerMove)
+      window.addEventListener('pointerup', this.onStarTrackPointerUp)
+      window.addEventListener('pointercancel', this.onStarTrackPointerUp)
+    },
+    onStarTrackPointerMove (event) {
+      if (!this.ratingDrag) return
+      const star = this.starFromClientX(event.clientX, this.ratingDrag.rect)
+      if (star !== this.ratingDrag.currentStar) {
+        this.ratingDrag.moved = true
+        this.ratingDrag.currentStar = star
+      }
+    },
+    onStarTrackPointerUp () {
+      this.cleanupRatingDragListeners()
+      if (!this.ratingDrag) return
+      const { key, startStar, currentStar, moved } = this.ratingDrag
+      this.ratingDrag = null
+
+      let newStars
+      if (!moved) {
+        const currentStars = this.getSelectedStars(key)
+        if (currentStars.length === 1 && currentStars[0] === startStar) {
+          newStars = []
+        } else {
+          newStars = [startStar]
+        }
+      } else {
+        const min = Math.min(startStar, currentStar)
+        const max = Math.max(startStar, currentStar)
+        newStars = []
+        for (let s = min; s <= max; s++) {
+          newStars.push(s)
+        }
+      }
+
+      const hasUnrated = this.isRatingValueSelected(key, 0)
+      const next = [...(hasUnrated ? [0] : []), ...newStars]
+      this.setRatingFilterValues(key, next, true)
+    },
+    cleanupRatingDragListeners () {
+      window.removeEventListener('pointermove', this.onStarTrackPointerMove)
+      window.removeEventListener('pointerup', this.onStarTrackPointerUp)
+      window.removeEventListener('pointercancel', this.onStarTrackPointerUp)
+    },
+    setRatingFilterValues (key, values, ensureEnabled = false) {
       const f = this.$store.state.actorList.filters
       if (!f.rating_filters) {
         this.$set(f, 'rating_filters', {})
       }
       this.$set(f.rating_filters, key, [...values])
+      if (ensureEnabled) {
+        if (!f.rating_filter_enabled) {
+          this.$set(f, 'rating_filter_enabled', {})
+        }
+        this.$set(f.rating_filter_enabled, key, true)
+      }
       this.reloadList()
+    },
+    formatRatingChipText (vals) {
+      if (!vals || vals.length === 0) return '未選択'
+      const parts = []
+      if (vals.includes(0)) parts.push('未')
+      const stars = vals.filter(v => v >= 1 && v <= 5).sort((a, b) => a - b)
+      if (stars.length === 1) {
+        parts.push(`★${stars[0]}`)
+      } else if (stars.length > 1) {
+        parts.push(`★${stars[0]}〜★${stars[stars.length - 1]}`)
+      }
+      return parts.join(', ')
     },
     async enrichAllMissing () {
       if (this.enrichingAll) return
@@ -600,6 +743,16 @@ export default {
         rating_vibe: [0, 1, 2, 3, 4, 5],
         rating_erotic: [0, 1, 2, 3, 4, 5],
         rating_preference: [0, 1, 2, 3, 4, 5]
+      })
+      this.$set(f, 'rating_filter_enabled', {
+        star_rating: true,
+        scene_rating: true,
+        rating_face: true,
+        rating_bust: true,
+        rating_style: true,
+        rating_vibe: true,
+        rating_erotic: true,
+        rating_preference: true
       })
       this.reloadList(true)
     },
@@ -780,14 +933,12 @@ export default {
         })
       })
       this.ratingFilterCriteria.forEach(item => {
+        if (!this.isRatingFilterEnabled(item.key)) return
         const vals = this.getRatingFilterValues(item.key)
         if (vals.length < 6) {
-          const text = vals.length === 0
-            ? '未選択'
-            : vals.map(v => (v === 0 ? '未' : `★${v}`)).join(', ')
           chips.push({
             key: `rating-${item.key}`,
-            label: `${item.label}: ${text}`,
+            label: `${item.label}: ${this.formatRatingChipText(vals)}`,
             clear: () => { this.setRatingFilterValues(item.key, [0, 1, 2, 3, 4, 5]) }
           })
         }
@@ -887,7 +1038,9 @@ export default {
       ]
     },
     activeRatingFilterCount () {
-      return this.ratingFilterCriteria.filter(item => this.getRatingFilterValues(item.key).length < 6).length
+      return this.ratingFilterCriteria.filter(
+        item => this.isRatingFilterEnabled(item.key) && this.getRatingFilterValues(item.key).length < 6
+      ).length
     },
     selectedBustTagsCount () {
       return this.tags.filter(t => this.bustGenreOptions.includes(t)).length
@@ -1541,68 +1694,147 @@ export default {
   margin-bottom: 0;
 }
 
+.amz-rating-group.is-disabled .amz-rating-label {
+  color: #64748b;
+}
+
 .amz-rating-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 0.25rem;
+  margin-bottom: 0.24rem;
 }
 
 .amz-rating-label {
   font-size: 0.74rem;
   font-weight: 600;
   color: #cbd5e1;
+  transition: color 0.15s ease;
 }
 
-.amz-rating-all-btn {
-  background: transparent;
-  border: 1px solid #334155;
-  border-radius: 4px;
-  color: #94a3b8;
-  font-size: 0.66rem;
-  line-height: 1.2;
-  padding: 0.1rem 0.35rem;
+.amz-rating-row-controls {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.amz-rating-switch {
+  position: relative;
+  width: 28px;
+  height: 16px;
+  flex-shrink: 0;
+  border: none;
+  border-radius: 999px;
+  background: #334155;
+  padding: 0;
   cursor: pointer;
+  transition: background 0.15s ease;
 }
 
-.amz-rating-all-btn:hover {
-  color: #e2e8f0;
-  border-color: #64748b;
+.amz-rating-switch.is-on {
+  background: #1d8cf8;
 }
 
-.amz-rating-pills {
-  display: grid;
-  grid-template-columns: repeat(6, 1fr);
-  gap: 3px;
+.amz-rating-switch-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  transition: transform 0.15s ease;
 }
 
-.amz-rating-pill {
-  background: #141923;
+.amz-rating-switch.is-on .amz-rating-switch-knob {
+  transform: translateX(12px);
+}
+
+.amz-unrated-btn {
+  width: 28px;
+  height: 22px;
+  flex-shrink: 0;
+  border-radius: 999px;
   border: 1px solid #2b3242;
-  border-radius: 5px;
+  background: #141923;
   color: #64748b;
-  font-size: 0.7rem;
-  font-weight: 600;
-  padding: 0.22rem 0;
-  text-align: center;
+  font-size: 0.66rem;
+  font-weight: 700;
+  line-height: 1;
+  padding: 0;
   cursor: pointer;
-  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, opacity 0.14s ease;
 }
 
-.amz-rating-pill:hover {
+.amz-unrated-btn:hover {
   border-color: #475569;
   color: #cbd5e1;
 }
 
-.amz-rating-pill.is-selected {
-  background: rgba(245, 158, 11, 0.18);
-  border-color: #f59e0b;
-  color: #fde68a;
+.amz-unrated-btn.is-selected {
+  background: #1d74d6;
+  border-color: #3b96ff;
+  color: #ffffff;
+  box-shadow: 0 0 6px rgba(59, 150, 255, 0.35);
 }
 
-.amz-rating-pill.is-unrated.is-selected {
-  background: rgba(56, 189, 248, 0.16);
-  border-color: #38bdf8;
-  color: #e0f2fe;
+.amz-unrated-btn.is-disabled {
+  opacity: 0.42;
+}
+
+.amz-star-track {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 22px;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  align-items: center;
+  border-radius: 999px;
+  border: 1px solid #2b3242;
+  background: #141923;
+  user-select: none;
+  touch-action: none;
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.amz-star-track.is-disabled {
+  opacity: 0.42;
+}
+
+.amz-star-range-pill {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(245, 158, 11, 0.32) 0%, rgba(217, 119, 6, 0.24) 100%);
+  border: 1px solid #f59e0b;
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.3);
+  pointer-events: none;
+  transition: left 0.08s ease, width 0.08s ease;
+}
+
+.amz-star-range-pill.is-dragging {
+  transition: none;
+}
+
+.amz-star-step {
+  position: relative;
+  z-index: 1;
+  text-align: center;
+  font-size: 0.65rem;
+  font-weight: 600;
+  line-height: 1;
+  color: #9b7a38;
+  white-space: nowrap;
+  pointer-events: none;
+  transition: color 0.12s ease;
+}
+
+.amz-star-step.is-selected {
+  color: #fbbf24;
+  text-shadow: 0 0 4px rgba(251, 191, 36, 0.25);
 }
 </style>
