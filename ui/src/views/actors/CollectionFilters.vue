@@ -57,6 +57,28 @@
             <option value="random">↯ {{ $t("Random") }}</option>
           </select>
         </div>
+        <div class="amz-list-icon-row">
+          <button
+            type="button"
+            class="amz-list-icon-btn is-watchlist"
+            :class="{ 'is-selected': lists.includes('watchlist') }"
+            :title="$t('Watchlist')"
+            @click="toggleListFilter('watchlist')"
+          >
+            <b-icon pack="mdi" :icon="lists.includes('watchlist') ? 'calendar-check' : 'calendar-blank'" size="is-small" />
+            <span>{{ $t('Watchlist') }}</span>
+          </button>
+          <button
+            type="button"
+            class="amz-list-icon-btn is-favourite"
+            :class="{ 'is-selected': lists.includes('favourite') }"
+            :title="$t('Favourite')"
+            @click="toggleListFilter('favourite')"
+          >
+            <b-icon pack="mdi" :icon="lists.includes('favourite') ? 'heart' : 'heart-outline'" size="is-small" />
+            <span>{{ $t('Favourite') }}</span>
+          </button>
+        </div>
       </div>
     </div>
 
@@ -201,26 +223,6 @@
         <label class="amz-check-row mt-1">
           <input type="checkbox" v-model="onlyAvailableScenes" />
           <span>視聴可能シーンありのみ</span>
-        </label>
-      </div>
-    </div>
-
-    <!-- リスト (Watchlist / Favourite) -->
-    <div class="amz-section">
-      <button type="button" class="amz-section-head" @click="toggleSection('lists')">
-        <span class="amz-section-title">リスト</span>
-        <span class="amz-chevron">{{ sections.lists ? '▾' : '▸' }}</span>
-      </button>
-      <div v-show="sections.lists" class="amz-section-body">
-        <label class="amz-check-row">
-          <input type="checkbox" value="watchlist" v-model="lists" />
-          <b-icon pack="mdi" icon="calendar-check" size="is-small" class="amz-icon-primary" />
-          <span>{{ $t('Watchlist') }}</span>
-        </label>
-        <label class="amz-check-row">
-          <input type="checkbox" value="favourite" v-model="lists" />
-          <b-icon pack="mdi" icon="heart" size="is-small" class="amz-icon-danger" />
-          <span>{{ $t('Favourite') }}</span>
         </label>
       </div>
     </div>
@@ -743,6 +745,13 @@ export default {
         this.scenecounts = [0, 0]
       } else {
         this.scenecounts = [0, 150]
+      }
+    },
+    toggleListFilter (item) {
+      if (this.lists.includes(item)) {
+        this.lists = this.lists.filter(v => v !== item)
+      } else {
+        this.lists = [...this.lists, item]
       }
     },
     toggleActorTag (tag) {
@@ -1939,5 +1948,56 @@ export default {
 .amz-star-step.is-selected {
   color: #ffffff;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+.amz-list-icon-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.amz-list-icon-btn {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid #2b3b4c;
+  background: #0f171e;
+  color: #94a3b8;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.amz-list-icon-btn:hover {
+  border-color: #475569;
+  color: #e2e8f0;
+}
+
+.amz-list-icon-btn.is-watchlist.is-selected {
+  background: rgba(0, 168, 225, 0.18);
+  border-color: #00a8e1;
+  color: #ffffff;
+  box-shadow: 0 1px 4px rgba(0, 168, 225, 0.28);
+}
+
+.amz-list-icon-btn.is-watchlist.is-selected .icon {
+  color: #38bdf8;
+}
+
+.amz-list-icon-btn.is-favourite.is-selected {
+  background: rgba(244, 63, 94, 0.18);
+  border-color: #f43f5e;
+  color: #ffffff;
+  box-shadow: 0 1px 4px rgba(244, 63, 94, 0.28);
+}
+
+.amz-list-icon-btn.is-favourite.is-selected .icon {
+  color: #fb7185;
 }
 </style>
