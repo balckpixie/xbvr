@@ -1102,16 +1102,23 @@ export default {
     },
     /**
      * カメラの上向き／下向き角度（pitch）に応じた実効バスト縦位置オフセットを算出する
+     * - カメラ上向き最大: 15% (0.15) へ補間
+     * - カメラ水平: スライダー基準値 (デフォルト 45%)
+     * - カメラ下向き最大: 50% (0.50、基準値+5%以上・上限55%) へ補間
      */
     getEffectiveBustOffset() {
       const base = Math.max(0.15, Math.min(0.55, Number(this.bustVerticalOffset) || 0.45));
       if (!this.bustAutoOffset) return base;
       const cur = this.getCurrentCameraSpherical();
       if (!cur) return base;
-      // phi > PI/2: カメラ上向き（見上げ）→ 上めへ補正、phi < PI/2: カメラ下向き（見下ろし）→ 下めへ補正
+      // phi > PI/2: カメラ上向き（見上げ）→ 15%側へ縮小、phi < PI/2: カメラ下向き（見下ろし）→ 50%側へ拡大
       const pitchRad = cur.phi - Math.PI * 0.5;
       const pitchNorm = Math.max(-1, Math.min(1, pitchRad / 0.55));
-      return Math.max(0.15, Math.min(0.55, base - pitchNorm * 0.10));
+      if (pitchNorm >= 0) {
+        return Math.max(0.15, base - (base - 0.15) * pitchNorm);
+      }
+      const targetDown = Math.min(0.55, Math.max(0.50, base + 0.05));
+      return Math.min(0.55, base + (targetDown - base) * (-pitchNorm));
     },
     /**
      * 基準角度からカメラが大きく動いたか判定する（rad）
