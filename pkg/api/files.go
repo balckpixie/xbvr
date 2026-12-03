@@ -488,11 +488,13 @@ func removeFileByFileIdWithErr(fileId uint) (models.Scene, error) {
 	}
 
 	// Custom Black
-	if file.HasThumbnail {
-		thumbFile := filepath.Join(common.VideoThumbnailDir, strconv.FormatUint(uint64(file.ID), 10)+".jpg")
-		if err := os.Remove(thumbFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			log.Errorf("error deleting thumbnail file: %v", err)
-		}
+	thumbFile := filepath.Join(common.VideoThumbnailDir, strconv.FormatUint(uint64(file.ID), 10)+".jpg")
+	if err := os.Remove(thumbFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		log.Errorf("error deleting thumbnail file: %v", err)
+	}
+	heatmapFile := filepath.Join(common.ScriptHeatmapDir, "heatmap-"+strconv.FormatUint(uint64(file.ID), 10)+".png")
+	if err := os.Remove(heatmapFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		log.Errorf("error deleting heatmap file: %v", err)
 	}
 	// Custom END
 

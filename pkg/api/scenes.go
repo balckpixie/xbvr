@@ -2,8 +2,12 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +21,7 @@ import (
 	"github.com/jinzhu/gorm"
 	"github.com/mozillazg/go-slugify"
 
+	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/models"
 	"github.com/xbapps/xbvr/pkg/tasks"
 )
@@ -218,6 +223,31 @@ func (i SceneResource) createCustomScene(req *restful.Request, resp *restful.Res
 	resp.WriteHeaderAndEntity(http.StatusOK, resultingScene)
 }
 
+func cleanupSceneArtifactsAndRelations(db *gorm.DB, scene *models.Scene) {
+	if scene == nil || scene.ID == 0 {
+		return
+	}
+	if scene.SceneID != "" {
+		previewFile := filepath.Join(common.VideoPreviewDir, scene.SceneID+".mp4")
+		if err := os.Remove(previewFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			log.Errorf("error deleting preview file %s: %v", previewFile, err)
+		}
+	}
+	heatmapFile := filepath.Join(common.HeatmapDir, fmt.Sprintf("%d.json", scene.ID))
+	if err := os.Remove(heatmapFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		log.Errorf("error deleting scene heatmap file %s: %v", heatmapFile, err)
+	}
+
+	db.Exec("delete from scene_cast where scene_id = ?", scene.ID)
+	db.Exec("delete from scene_tags where scene_id = ?", scene.ID)
+	db.Where("scene_id = ?", scene.ID).Delete(&models.SceneCuepoint{})
+	db.Where("scene_id = ?", scene.ID).Delete(&models.History{})
+	if scene.SceneID != "" {
+		db.Where("scene_id = ?", scene.SceneID).Delete(&models.Action{})
+	}
+	db.Where("internal_table = 'scenes' and internal_db_id = ?", scene.ID).Delete(&models.ExternalReferenceLink{})
+}
+
 func (i SceneResource) deleteScene(req *restful.Request, resp *restful.Response) {
 	db, _ := models.GetDB()
 	defer db.Close()
@@ -241,7 +271,9 @@ func (i SceneResource) deleteScene(req *restful.Request, resp *restful.Response)
 		file.SceneID = 0
 		file.Save()
 	}
+	cleanupSceneArtifactsAndRelations(db, &scene)
 	db.Delete(&scene)
+	tasks.DeleteIndexScenes(&[]models.Scene{scene})
 	resp.WriteHeaderAndEntity(http.StatusOK, scene)
 }
 

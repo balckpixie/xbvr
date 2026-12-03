@@ -365,6 +365,37 @@ func RecordRecentCollectionActorID(actorID uint) {
 	db.Save(&kv)
 }
 
+func RemoveRecentCollectionActorID(actorID uint) {
+	if actorID == 0 {
+		return
+	}
+	recentActorsMu.Lock()
+	defer recentActorsMu.Unlock()
+
+	db, _ := models.GetDB()
+	defer db.Close()
+
+	existing := loadRecentActorIDsLocked(db)
+	next := make([]uint, 0, len(existing))
+	changed := false
+	for _, id := range existing {
+		if id == actorID {
+			changed = true
+			continue
+		}
+		next = append(next, id)
+	}
+	if !changed {
+		return
+	}
+	raw, err := json.Marshal(next)
+	if err != nil {
+		return
+	}
+	kv := models.KV{Key: recentCollectionActorsKVKey, Value: string(raw)}
+	db.Save(&kv)
+}
+
 func (i ActorResource) recordRecentActor(req *restful.Request, resp *restful.Response) {
 	actorID, err := strconv.Atoi(req.PathParameter("actor-id"))
 	if err != nil || actorID <= 0 {

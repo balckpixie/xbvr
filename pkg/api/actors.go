@@ -10,6 +10,7 @@ import (
 
 	restfulspec "github.com/emicklei/go-restful-openapi/v2"
 	"github.com/emicklei/go-restful/v3"
+	customapi "github.com/xbapps/xbvr/pkg/custom/api"
 	"github.com/xbapps/xbvr/pkg/models"
 	"github.com/xbapps/xbvr/pkg/scrape"
 	"github.com/xbapps/xbvr/pkg/tasks"
@@ -509,7 +510,7 @@ func (i ActorResource) deleteActor(req *restful.Request, resp *restful.Response)
 			}
 
 			if mode == "with_scenes" && !fileDeleteFailed {
-				db.Exec("delete from scene_cast where scene_id = ?", scene.ID)
+				cleanupSceneArtifactsAndRelations(db, &scene)
 				db.Delete(&scene)
 				deletedSceneList = append(deletedSceneList, scene)
 				deletedScenes++
@@ -524,9 +525,11 @@ func (i ActorResource) deleteActor(req *restful.Request, resp *restful.Response)
 	if mode != "files_only" {
 		db.Exec(`delete from scene_cast where actor_id=?`, id)
 		db.Exec(`delete from actor_akas where actor_id=?`, id)
+		db.Where("aka_actor_id = ?", uint(id)).Delete(&models.Aka{})
 		db.Where("actor_id = ?", uint(id)).Delete(&models.ActionActor{})
 		db.Where("internal_table = 'actors' and internal_db_id = ?", uint(id)).Delete(&models.ExternalReferenceLink{})
 		db.Where("id = ?", uint(id)).Delete(&models.Actor{})
+		customapi.RemoveRecentCollectionActorID(uint(id))
 	}
 
 	resp.WriteHeaderAndEntity(http.StatusOK, map[string]interface{}{
