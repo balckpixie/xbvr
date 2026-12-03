@@ -286,7 +286,7 @@
             />
             <div class="face-ratio-hints">
               <span>広め (15%)</span>
-              <span>{{ faceTrackTargetType === 'bust' ? '標準 (45%)' : '標準 (35%)' }}</span>
+              <span>{{ faceTrackTargetType === 'bust' ? '標準 (45%)' : '標準 (60%)' }}</span>
               <span>アップ (75%)</span>
             </div>
           </div>
@@ -614,8 +614,8 @@ export default {
       bustVerticalOffset: 0.45,
       bustAutoOffset: true,
       faceTrackAutoZoom: true,
-      faceTrackTargetRatio: 0.35,
-      faceTrackRatioFace: 0.35,
+      faceTrackTargetRatio: 0.60,
+      faceTrackRatioFace: 0.60,
       faceTrackRatioBust: 0.45,
       faceTrackSpeed: 1.8,
       faceTrackZoomSpeed: 0.8,
@@ -982,9 +982,9 @@ export default {
       this.minFov = 15;
       this.maxFov = 100;
       this.isFovZoomMode = false;
-      this.faceTrackRatioFace = 0.35;
+      this.faceTrackRatioFace = 0.60;
       this.faceTrackRatioBust = 0.45;
-      this.faceTrackTargetRatio = this.faceTrackTargetType === 'bust' ? 0.45 : 0.35;
+      this.faceTrackTargetRatio = this.faceTrackTargetType === 'bust' ? 0.45 : 0.60;
       this.faceTrackSpeed = 1.8;
       this.faceTrackZoomSpeed = 0.8;
       this.faceTrackZoomDeadzone = 0.12;
