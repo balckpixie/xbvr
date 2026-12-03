@@ -387,7 +387,7 @@ export async function detectVzoneByPose (canvas, lastCenter = null) {
     const shVis = lSh && rSh ? Math.min(lSh.visibility ?? 0, rSh.visibility ?? 0) : 0
 
     let cx = hx
-    let cy = hy + hipW * 0.14
+    let cy = hy + hipW * 0.24
     let thighLen = hipW * 1.1
 
     if (kneeVis >= 0.30) {
@@ -402,10 +402,10 @@ export async function detectVzoneByPose (canvas, lastCenter = null) {
           // 両足が付け根から上方向に向いているときは、お尻・Vゾーン側（下方向）へ補正する
           const upFactor = -legDirY
           cx = hx + legDirX * hipW * 0.06
-          cy = hy + hipW * (0.14 + 0.22 * upFactor)
+          cy = hy + hipW * (0.24 + 0.22 * upFactor)
         } else {
-          cx = hx + legDirX * hipW * 0.14
-          cy = hy + legDirY * hipW * 0.14
+          cx = hx + legDirX * hipW * 0.24
+          cy = hy + legDirY * hipW * 0.24
         }
       }
     } else if (shVis >= 0.30) {
@@ -415,8 +415,8 @@ export async function detectVzoneByPose (canvas, lastCenter = null) {
       if (len > 0.02) {
         const downX = (hx - sx) / len
         const downY = (hy - sy) / len
-        cx = hx + downX * hipW * 0.14
-        cy = hy + downY * hipW * 0.14
+        cx = hx + downX * hipW * 0.24
+        cy = hy + downY * hipW * 0.24
       }
     }
 
