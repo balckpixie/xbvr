@@ -1264,6 +1264,7 @@ export default {
         ? '全身追従'
         : (cfg.targetType === 'vzone' ? 'Vゾーン追従' : 'バスト追従');
       if (cfg.bustMode === 'roi') return `${prefix}(ROI)`;
+      if (cfg.bustMode === 'face') return `${prefix}(顔)`;
       if (cfg.bustMode === 'onnx') return `${prefix}(ONNX)`;
       if (cfg.bustMode === 'recover') return `${prefix}(再探索)`;
       return `${prefix}(骨格)`;
@@ -1838,6 +1839,18 @@ export default {
           }
 
           if (poseResult) {
+            // 顔のアップシーンと判定された場合は無理に胸・Vゾーンを追わず一時的に顔追従へ切り替え
+            if (poseResult.isFaceCloseup && (requestedType === 'bust' || requestedType === 'vzone')) {
+              rt.poseMissCount = 0;
+              rt.poseSpikeCount = 0;
+              cfg.bustMode = 'face';
+              const fineFace = await detectBestFace(this.faceTrackCanvas, rt.lastCenter);
+              const fallbackBox = fineFace
+                ? { ...fineFace, landmarks: poseResult.landmarks }
+                : poseResult;
+              return { box: fallbackBox, useRealCam: false, isFaceFallback: true };
+            }
+
             // カメラが動いていなくても被写体が動いた場合を検出するため、現在のROIターゲット位置との差分も確認
             let roiWideShift = 0;
             if (cfg.bustMode === 'roi' && rt.roiWorldPoint && wideCamSnapshot) {
@@ -1974,6 +1987,15 @@ export default {
             }
           }
         }
+
+        // 骨格・ROIともに取れない場合でも大きな顔が映っていれば一時的に顔追従する
+        if ((requestedType === 'bust' || requestedType === 'vzone') && rt.poseMissCount >= 2) {
+          const fallbackFace = await detectBestFace(this.faceTrackCanvas, rt.lastCenter);
+          if (fallbackFace && fallbackFace.height >= 0.14) {
+            cfg.bustMode = 'face';
+            return { box: fallbackFace, useRealCam: false, isFaceFallback: true };
+          }
+        }
         return null;
       };
 
@@ -2049,8 +2071,8 @@ export default {
             }
           }
 
-          // ROI 追従中はサイズ揺れによるズーム暴れを防ぐため自動ズーム更新をホールド
-          if (!result.useRealCam && this.faceTrackAutoZoom && face.height > 0.01) {
+          // ROI 追従中および一時的顔アップフォールバック中はサイズ揺れや過ズームを防ぐため自動ズーム更新をホールド
+          if (!result.useRealCam && !result.isFaceFallback && this.faceTrackAutoZoom && face.height > 0.01) {
             // 広角検出時は実カメラFOVでの見かけサイズへ換算してから平滑化
             const liveAspect = liveCam ? Math.max(0.4, liveCam.aspect || 1) : 1;
             const srcAspect = Math.max(0.4, sourceCam.aspect || 1);

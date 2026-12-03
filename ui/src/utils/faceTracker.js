@@ -171,6 +171,48 @@ function evaluatePosePriority (lm, cx, cy, areaWidth, areaHeight, shVis, hipVis,
   }
 }
 
+function getFaceCloseupInfo (lm, shVis, hipVis, sx, sy, hy) {
+  if (hipVis >= 0.30 && hy <= 1.02) return null
+
+  const faceIndices = [0, 2, 5, 9, 10]
+  let fxSum = 0
+  let fySum = 0
+  let fVisSum = 0
+  let fCount = 0
+  for (let f = 0; f < faceIndices.length; f++) {
+    const fp = lm[faceIndices[f]]
+    if (!fp) continue
+    const fVis = fp.visibility ?? 0
+    if (fVis >= 0.45 && fp.x >= 0.02 && fp.x <= 0.98 && fp.y >= 0.02 && fp.y <= 0.98) {
+      fxSum += fp.x
+      fySum += fp.y
+      fVisSum += fVis
+      fCount++
+    }
+  }
+  if (fCount < 2) return null
+
+  const lEye = lm[2]
+  const rEye = lm[5]
+  const eyeDist = (lEye && rEye && (lEye.visibility ?? 0) >= 0.40 && (rEye.visibility ?? 0) >= 0.40)
+    ? Math.hypot(lEye.x - rEye.x, lEye.y - rEye.y)
+    : 0
+  const lSh = lm[11]
+  const rSh = lm[12]
+  const shOut = !lSh || !rSh || shVis < 0.35 || lSh.y > 0.88 || rSh.y > 0.88 || sy > 0.75
+
+  if (eyeDist < 0.065 && !shOut) return null
+
+  const estFaceSize = Math.max(0.12, Math.min(0.85, eyeDist > 0 ? eyeDist * 3.2 : 0.28))
+  return {
+    cx: Math.max(0, Math.min(1, fxSum / fCount)),
+    cy: Math.max(0, Math.min(1, fySum / fCount)),
+    width: estFaceSize,
+    height: estFaceSize,
+    score: fVisSum / fCount
+  }
+}
+
 export async function detectBustByPose (canvas, lastCenter = null, verticalOffsetRatio = 0.30) {
   if (!canvas || canvas.width === 0 || canvas.height === 0) return null
   const landmarker = await getPoseLandmarker()
@@ -213,6 +255,28 @@ export async function detectBustByPose (canvas, lastCenter = null, verticalOffse
     const hipVis = lHip && rHip ? Math.min(lHip.visibility ?? 0, rHip.visibility ?? 0) : 0
     const hx = hipVis >= 0.30 ? (lHip.x + rHip.x) * 0.5 : 0
     const hy = hipVis >= 0.30 ? (lHip.y + rHip.y) * 0.5 : 0
+
+    // 顔のアップシーン（腰が見えず顔が大きく映っている、または肩が下端/枠外）は無理に胸を追わず顔位置を返す
+    const faceCloseup = getFaceCloseupInfo(lm, shVis, hipVis, sx, sy, hy)
+    if (faceCloseup) {
+      const evalRes = evaluatePosePriority(lm, faceCloseup.cx, faceCloseup.cy, faceCloseup.width, faceCloseup.height, shVis, hipVis, shoulderW, lastCenter)
+      if (evalRes.rank > bestRank) {
+        bestRank = evalRes.rank
+        best = {
+          cx: faceCloseup.cx,
+          cy: faceCloseup.cy,
+          width: faceCloseup.width,
+          height: faceCloseup.height,
+          score: faceCloseup.score,
+          hasFace: true,
+          isFacingCamera: evalRes.isFacingCamera,
+          isFaceCloseup: true,
+          landmarks: lm,
+          source: 'pose'
+        }
+      }
+      continue
+    }
 
     // 逆立ち状態（頭が下で体が上）の判定
     const nose = lm[0]
@@ -456,6 +520,30 @@ export async function detectVzoneByPose (canvas, lastCenter = null) {
     }
 
     // B. 股(腰)が検出できなくても、顔と肩が検出されている場合は顔→肩の延長から股位置を推測する
+    const sxTmp = (lSh && rSh) ? (lSh.x + rSh.x) * 0.5 : 0.5
+    const syTmp = (lSh && rSh) ? (lSh.y + rSh.y) * 0.5 : 1.0
+    const faceCloseup = getFaceCloseupInfo(lm, shVis, hipVis, sxTmp, syTmp, 1.1)
+    if (faceCloseup) {
+      const shoulderW = (shVis >= 0.30 && lSh && rSh) ? Math.hypot(lSh.x - rSh.x, lSh.y - rSh.y) : 0
+      const evalRes = evaluatePosePriority(lm, faceCloseup.cx, faceCloseup.cy, faceCloseup.width, faceCloseup.height, shVis, hipVis, shoulderW, lastCenter, 0)
+      if (evalRes.rank > bestRank) {
+        bestRank = evalRes.rank
+        best = {
+          cx: faceCloseup.cx,
+          cy: faceCloseup.cy,
+          width: faceCloseup.width,
+          height: faceCloseup.height,
+          score: faceCloseup.score,
+          hasFace: true,
+          isFacingCamera: evalRes.isFacingCamera,
+          isFaceCloseup: true,
+          landmarks: lm,
+          source: 'pose'
+        }
+      }
+      continue
+    }
+
     if (shVis < 0.30 || !inBounds(lSh) || !inBounds(rSh)) continue
     const sx = (lSh.x + rSh.x) * 0.5
     const sy = (lSh.y + rSh.y) * 0.5
