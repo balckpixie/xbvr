@@ -363,10 +363,14 @@ export default {
       this.vr.controls.target.set(0, 0, 0);
 
       // 標準のズーム（前後移動）の設定
+      this.updateControlsDistanceLimits();
       this.vr.controls.enableZoom = true;
-      this.vr.controls.minDistance = 200;
-      this.vr.controls.maxDistance = 1000;
       this.vr.controls.zoomSpeed = 2.0;// ズームの速さも調整可能（必要に応じて）
+    },
+    updateControlsDistanceLimits() {
+      if (!this.vr.controls) return;
+      this.vr.controls.minDistance = this.isDistortionCorrected ? 167 : 83;
+      this.vr.controls.maxDistance = 1200;
     },
 
     initVRMesh() {
@@ -469,8 +473,7 @@ export default {
         this.vr.camera.updateProjectionMatrix();
         this.currentFov = targetFov;
         if (this.vr.controls) {
-          this.vr.controls.minDistance = this.isDistortionCorrected ? 200 : 100;
-          this.vr.controls.maxDistance = 1000;
+          this.updateControlsDistanceLimits();
           this.vr.controls.enableZoom = true;
           this.vr.controls.update();
         }
@@ -506,11 +509,7 @@ export default {
       this.currentFov = targetFov;
       
       // ズーム時の最小距離制限を調整
-      if (this.isDistortionCorrected) {
-        this.vr.controls.minDistance = 200;
-      } else {
-        this.vr.controls.minDistance = 100;
-      }
+      this.updateControlsDistanceLimits();
     },
     onCanvasMouseDown(event) {
       if (event && event.button !== 0) {
