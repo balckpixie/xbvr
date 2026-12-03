@@ -17,6 +17,7 @@ async function getBustSession () {
       executionProviders: ['wasm']
     })
   })().catch(err => {
+    console.error('[bustTracker] Failed to initialize ONNX session:', err)
     sessionPromise = null
     throw err
   })
@@ -100,7 +101,7 @@ export async function detectBestBust (canvas, lastCenter = null) {
   const rawBoxes = []
   for (let i = 0; i < numAnchors; i++) {
     const score = data[scoreOffset + i]
-    if (score < 0.30) continue
+    if (score < 0.22) continue
 
     const cx = data[i]
     const cy = data[numAnchors + i]

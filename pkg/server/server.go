@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -144,7 +145,9 @@ func StartServer(version, commit, branch, date string) {
 	}
 	restful.Add(restfulspec.NewOpenAPIService(restConfig))
 
-	// Static files
+	// Static files (.mjs / .wasm の MIME Type を Windows 環境でも確実に解決)
+	_ = mime.AddExtensionType(".mjs", "application/javascript")
+	_ = mime.AddExtensionType(".wasm", "application/wasm")
 	authHandle("/ui/", common.IsUIAuthEnabled(), common.GetUISecret, http.FileServer(ui.GetFileSystem(common.EnvConfig.Debug)))
 
 	// Imageproxy

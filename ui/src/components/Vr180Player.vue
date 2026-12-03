@@ -1027,7 +1027,8 @@ export default {
           }
           this.needsUpdate = true;
         })
-        .catch(() => {
+        .catch(err => {
+          console.error('[Vr180Player] tracking error:', err);
           this.faceTrackDetected = false;
         })
         .finally(() => {
