@@ -1,11 +1,23 @@
-import { FilesetResolver, FaceDetector } from '@mediapipe/tasks-vision'
+import { FilesetResolver, FaceDetector, PoseLandmarker } from '@mediapipe/tasks-vision'
 
+let visionPromise = null
 let detectorPromise = null
+let posePromise = null
+
+function getVision () {
+  if (!visionPromise) {
+    visionPromise = FilesetResolver.forVisionTasks('/ui/mediapipe/wasm').catch(err => {
+      visionPromise = null
+      throw err
+    })
+  }
+  return visionPromise
+}
 
 export async function getFaceDetector () {
   if (detectorPromise) return detectorPromise
   detectorPromise = (async () => {
-    const vision = await FilesetResolver.forVisionTasks('/ui/mediapipe/wasm')
+    const vision = await getVision()
     try {
       return await FaceDetector.createFromOptions(vision, {
         baseOptions: {
@@ -30,6 +42,40 @@ export async function getFaceDetector () {
     throw err
   })
   return detectorPromise
+}
+
+export async function getPoseLandmarker () {
+  if (posePromise) return posePromise
+  posePromise = (async () => {
+    const vision = await getVision()
+    try {
+      return await PoseLandmarker.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath: '/ui/mediapipe/pose_landmarker_lite.task',
+          delegate: 'GPU'
+        },
+        runningMode: 'IMAGE',
+        numPoses: 2,
+        minPoseDetectionConfidence: 0.45,
+        minPosePresenceConfidence: 0.45
+      })
+    } catch (e) {
+      return await PoseLandmarker.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath: '/ui/mediapipe/pose_landmarker_lite.task',
+          delegate: 'CPU'
+        },
+        runningMode: 'IMAGE',
+        numPoses: 2,
+        minPoseDetectionConfidence: 0.45,
+        minPosePresenceConfidence: 0.45
+      })
+    }
+  })().catch(err => {
+    posePromise = null
+    throw err
+  })
+  return posePromise
 }
 
 export async function detectBestFace (canvas, lastCenter = null) {
@@ -64,7 +110,84 @@ export async function detectBestFace (canvas, lastCenter = null) {
 
     if (rank > bestRank) {
       bestRank = rank
-      best = { cx, cy, width: nw, height: nh, score }
+      best = { cx, cy, width: nw, height: nh, score, source: 'face' }
+    }
+  }
+
+  return best
+}
+
+export async function detectBustByPose (canvas, lastCenter = null) {
+  if (!canvas || canvas.width === 0 || canvas.height === 0) return null
+  const landmarker = await getPoseLandmarker()
+  const result = landmarker.detect(canvas)
+  const poses = result && Array.isArray(result.landmarks) ? result.landmarks : []
+  if (poses.length === 0) return null
+
+  let best = null
+  let bestRank = -Infinity
+
+  for (let i = 0; i < poses.length; i++) {
+    const lm = poses[i]
+    if (!lm || lm.length < 25) continue
+
+    const lSh = lm[11]
+    const rSh = lm[12]
+    if (!lSh || !rSh) continue
+
+    const shVis = Math.min(lSh.visibility ?? 1, rSh.visibility ?? 1)
+    if (shVis < 0.45) continue
+
+    // 両肩が大きく画面外に外れている場合は骨格推定をスキップ（ONNX接写補正へフォールバック）
+    const inBounds = (p) => p.x >= 0.01 && p.x <= 0.99 && p.y >= 0.01 && p.y <= 0.99
+    if (!inBounds(lSh) || !inBounds(rSh)) continue
+
+    const sx = (lSh.x + rSh.x) * 0.5
+    const sy = (lSh.y + rSh.y) * 0.5
+    const shoulderW = Math.hypot(lSh.x - rSh.x, lSh.y - rSh.y)
+    if (shoulderW < 0.04) continue
+
+    const lHip = lm[23]
+    const rHip = lm[24]
+    const hipVis = lHip && rHip ? Math.min(lHip.visibility ?? 0, rHip.visibility ?? 0) : 0
+
+    let cx, cy, bustHeight
+    if (hipVis >= 0.35) {
+      const hx = (lHip.x + rHip.x) * 0.5
+      const hy = (lHip.y + rHip.y) * 0.5
+      cx = sx + (hx - sx) * 0.30
+      cy = sy + (hy - sy) * 0.30
+      const torsoH = Math.hypot(hx - sx, hy - sy)
+      bustHeight = Math.max(shoulderW * 0.55, torsoH * 0.38)
+    } else {
+      // 腰が見えない上半身アップ時は肩ラインの垂直下方向へオフセット
+      const dx = rSh.x - lSh.x
+      const dy = rSh.y - lSh.y
+      let downX = -dy / shoulderW
+      let downY = dx / shoulderW
+      if (downY < 0) {
+        downX = -downX
+        downY = -downY
+      }
+      cx = sx + downX * shoulderW * 0.42
+      cy = sy + downY * shoulderW * 0.42
+      bustHeight = shoulderW * 0.55
+    }
+
+    cx = Math.max(0, Math.min(1, cx))
+    cy = Math.max(0, Math.min(1, cy))
+    const bustWidth = Math.min(1, shoulderW * 0.85)
+    bustHeight = Math.min(1, bustHeight)
+
+    let rank = shVis + Math.sqrt(bustWidth * bustHeight) * 1.1
+    if (lastCenter) {
+      const dist = Math.hypot(cx - lastCenter.cx, cy - lastCenter.cy)
+      rank -= dist * 1.8
+    }
+
+    if (rank > bestRank) {
+      bestRank = rank
+      best = { cx, cy, width: bustWidth, height: bustHeight, score: shVis, source: 'pose' }
     }
   }
 

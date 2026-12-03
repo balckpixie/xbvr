@@ -82,7 +82,7 @@
         @click.stop="isZoomTuningMode = !isZoomTuningMode"
       >
         <span class="face-track-dot"></span>
-        <span>{{ faceTrackTargetType === 'bust' ? 'バスト追従' : '顔追従' }} {{ doubleAngle ? (faceTrackPane === 'right' ? '(右)' : '(左)') : '' }}</span>
+        <span>{{ faceTrackTargetType === 'bust' ? (faceTrackBustMode === 'onnx' ? 'バスト追従(接写)' : 'バスト追従(骨格)') : '顔追従' }} {{ doubleAngle ? (faceTrackPane === 'right' ? '(右)' : '(左)') : '' }}</span>
         <span v-if="faceTrackAutoZoom" class="face-track-badge-ratio">{{ Math.round(faceTrackTargetRatio * 100) }}%</span>
       </button>
 
@@ -485,7 +485,7 @@
 <script>
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
-import { detectBestFace } from '@/utils/faceTracker';
+import { detectBestFace, detectBustByPose } from '@/utils/faceTracker';
 import { detectBestBust } from '@/utils/bustTracker';
 
 export default {
@@ -539,6 +539,9 @@ export default {
       faceTrackDetected: false,
       faceTrackBusy: false,
       faceTrackLastDetectAt: 0,
+      faceTrackLastOnnxAt: 0,
+      faceTrackPoseMissCount: 0,
+      faceTrackBustMode: 'pose', // 'pose' | 'onnx'
       faceTrackLastStepAt: 0,
       faceTrackPauseUntil: 0,
       faceTrackLastCenter: null,
@@ -888,6 +891,8 @@ export default {
       this.faceTrackLastCenter = null;
       this.faceTrackSmoothHeight = null;
       this.faceTrackZoomTriggerCount = 0;
+      this.faceTrackPoseMissCount = 0;
+      this.faceTrackBustMode = 'pose';
       this.faceTrackTargetAngles = null;
       this.faceTrackTargetFov = null;
       this.faceTrackLastStepAt = performance.now();
@@ -903,6 +908,8 @@ export default {
       this.faceTrackLastCenter = null;
       this.faceTrackSmoothHeight = null;
       this.faceTrackZoomTriggerCount = 0;
+      this.faceTrackPoseMissCount = 0;
+      this.faceTrackBustMode = 'pose';
       this.faceTrackTargetAngles = null;
       this.faceTrackTargetFov = null;
       this.faceTrackLastStepAt = performance.now();
@@ -916,6 +923,8 @@ export default {
       this.faceTrackLastCenter = null;
       this.faceTrackSmoothHeight = null;
       this.faceTrackZoomTriggerCount = 0;
+      this.faceTrackPoseMissCount = 0;
+      this.faceTrackBustMode = 'pose';
       this.faceTrackTargetAngles = null;
       this.faceTrackTargetFov = null;
       this.faceTrackLastStepAt = performance.now();
@@ -930,8 +939,7 @@ export default {
     scheduleFaceDetection(srcX, srcW, srcH) {
       if (!this.isFaceTracking || this.faceTrackBusy) return;
       const now = performance.now();
-      const intervalMs = this.faceTrackTargetType === 'bust' ? 220 : 150;
-      if (now < this.faceTrackPauseUntil || now - this.faceTrackLastDetectAt < intervalMs) return;
+      if (now < this.faceTrackPauseUntil || now - this.faceTrackLastDetectAt < 150) return;
       const vrCanvas = this.$refs.vrCanvas;
       if (!vrCanvas || srcW <= 0 || srcH <= 0) return;
 
@@ -963,10 +971,33 @@ export default {
       this.faceTrackBusy = true;
       this.faceTrackLastDetectAt = now;
 
-      const detectFn = this.faceTrackTargetType === 'bust' ? detectBestBust : detectBestFace;
       const requestedType = this.faceTrackTargetType;
 
-      detectFn(this.faceTrackCanvas, this.faceTrackLastCenter)
+      const runDetection = async () => {
+        if (requestedType === 'face') {
+          return await detectBestFace(this.faceTrackCanvas, this.faceTrackLastCenter);
+        }
+        // バスト追従ハイブリッド：まず軽量のGPU骨格推定(PoseLandmarker)を実行
+        const poseResult = await detectBustByPose(this.faceTrackCanvas, this.faceTrackLastCenter);
+        if (poseResult) {
+          this.faceTrackPoseMissCount = 0;
+          this.faceTrackBustMode = 'pose';
+          return poseResult;
+        }
+        // 両肩が画面外になる超ドアップ等、骨格推定が2回連続で外れた時のみONNXで間引き補正(500ms間隔)
+        this.faceTrackPoseMissCount += 1;
+        if (this.faceTrackPoseMissCount >= 2 && now - this.faceTrackLastOnnxAt >= 500) {
+          this.faceTrackLastOnnxAt = now;
+          const onnxResult = await detectBestBust(this.faceTrackCanvas, this.faceTrackLastCenter);
+          if (onnxResult) {
+            this.faceTrackBustMode = 'onnx';
+            return onnxResult;
+          }
+        }
+        return null;
+      };
+
+      runDetection()
         .then(face => {
           if (!this.isFaceTracking || this.faceTrackTargetType !== requestedType) return;
           if (!face) {
