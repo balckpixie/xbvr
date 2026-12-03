@@ -480,6 +480,125 @@ export async function detectBustByPose (canvas, lastCenter = null, verticalOffse
   return best
 }
 
+export async function detectUpperBodyByPose (canvas, lastCenter = null) {
+  if (!canvas || canvas.width === 0 || canvas.height === 0) return null
+  const landmarker = await getPoseLandmarker()
+  const result = landmarker.detect(canvas)
+  const poses = result && Array.isArray(result.landmarks) ? result.landmarks : []
+  if (poses.length === 0) return null
+
+  let best = null
+  let bestRank = -Infinity
+
+  for (let i = 0; i < poses.length; i++) {
+    const lm = poses[i]
+    if (!lm || lm.length < 25) continue
+
+    const lSh = lm[11]
+    const rSh = lm[12]
+    if (!lSh || !rSh) continue
+
+    const shVis = Math.min(lSh.visibility ?? 1, rSh.visibility ?? 1)
+    if (shVis < 0.30) continue
+
+    const inBounds = (p) => p.x >= -0.15 && p.x <= 1.15 && p.y >= -0.15 && p.y <= 1.15
+    if (!inBounds(lSh) || !inBounds(rSh)) continue
+
+    const shoulderW = Math.hypot(lSh.x - rSh.x, lSh.y - rSh.y)
+    if (shoulderW < 0.025) continue
+
+    const lHip = lm[23]
+    const rHip = lm[24]
+    const hipVis = lHip && rHip ? Math.min(lHip.visibility ?? 0, rHip.visibility ?? 0) : 0
+
+    let minX = Infinity
+    let maxX = -Infinity
+    let minY = Infinity
+    let maxY = -Infinity
+
+    // 顔・肩・肘を含めて上半身の幅と上端を求める
+    const upperIndices = [0, 2, 5, 7, 8, 9, 10, 11, 12, 13, 14]
+    for (let k = 0; k < upperIndices.length; k++) {
+      const p = lm[upperIndices[k]]
+      if (!p || (p.visibility ?? 0) < 0.25) continue
+      if (p.x < -0.2 || p.x > 1.2 || p.y < -0.2 || p.y > 1.2) continue
+      if (p.x < minX) minX = p.x
+      if (p.x > maxX) maxX = p.x
+      if (p.y < minY) minY = p.y
+      if (p.y > maxY) maxY = p.y
+    }
+
+    const sx = (lSh.x + rSh.x) * 0.5
+    const sy = (lSh.y + rSh.y) * 0.5
+
+    // 頭頂の余白を確保（鼻・目が見えている場合はその上側へ伸ばす）
+    const nose = lm[0]
+    if (nose && (nose.visibility ?? 0) >= 0.30) {
+      minY = Math.min(minY, nose.y - shoulderW * 0.42)
+    } else {
+      minY = Math.min(minY, sy - shoulderW * 0.72)
+    }
+
+    // 下端は腰（見えている場合）または肩から胸部・ウエスト付近まで外挿
+    if (hipVis >= 0.30) {
+      const hy = (lHip.y + rHip.y) * 0.5
+      const hx = (lHip.x + rHip.x) * 0.5
+      minX = Math.min(minX, lHip.x, rHip.x)
+      maxX = Math.max(maxX, lHip.x, rHip.x)
+      // 逆立ちや横向きでも破綻しないよう、肩〜腰を収める
+      minY = Math.min(minY, hy - shoulderW * 0.15)
+      maxY = Math.max(maxY, sy + (hy - sy) * 0.88, hy)
+      if (!Number.isFinite(minX)) {
+        minX = Math.min(sx, hx) - shoulderW * 0.6
+        maxX = Math.max(sx, hx) + shoulderW * 0.6
+      }
+    } else {
+      const dx = rSh.x - lSh.x
+      const dy = rSh.y - lSh.y
+      let downX = -dy / shoulderW
+      let downY = dx / shoulderW
+      if (downY < 0) {
+        downX = -downX
+        downY = -downY
+      }
+      const estWaistX = sx + downX * shoulderW * 1.15
+      const estWaistY = sy + downY * shoulderW * 1.15
+      minX = Math.min(minX, estWaistX - shoulderW * 0.5)
+      maxX = Math.max(maxX, estWaistX + shoulderW * 0.5)
+      maxY = Math.max(maxY, estWaistY)
+    }
+
+    minX = Math.max(0, minX - shoulderW * 0.14)
+    maxX = Math.min(1, maxX + shoulderW * 0.14)
+    minY = Math.max(0, minY)
+    maxY = Math.min(1, maxY)
+
+    const width = Math.max(0.08, maxX - minX)
+    const height = Math.max(0.10, maxY - minY)
+    const cx = Math.max(0, Math.min(1, (minX + maxX) * 0.5))
+    const cy = Math.max(0, Math.min(1, (minY + maxY) * 0.5))
+
+    const evalRes = evaluatePosePriority(lm, cx, cy, width, height, shVis, hipVis, shoulderW, lastCenter)
+
+    if (evalRes.rank > bestRank) {
+      bestRank = evalRes.rank
+      best = {
+        cx,
+        cy,
+        width,
+        height,
+        score: shVis,
+        hasFace: evalRes.hasFace,
+        isFacingCamera: evalRes.isFacingCamera,
+        landmarks: lm,
+        source: 'pose'
+      }
+    }
+  }
+
+  return best
+}
+
 export async function detectBodyByPose (canvas, lastCenter = null) {
   if (!canvas || canvas.width === 0 || canvas.height === 0) return null
   const landmarker = await getPoseLandmarker()
