@@ -1578,6 +1578,37 @@ export default {
       return Math.hypot(dT, dP) >= thresholdRad;
     },
     /**
+     * まだ自動ズームアウト（視野を広げる余地）が可能かどうかを判定する
+     */
+    canZoomOutMore(pane = null) {
+      if (!this.faceTrackAutoZoom) return false;
+      const targetPane = (pane === 'left' || pane === 'right') ? pane : this.selectedTrackPane;
+      const { cam, ctrl } = this.getFaceTrackCameraAndControls(targetPane);
+      if (!cam || !ctrl) return false;
+      const fovRoom = cam.fov < (Number(this.maxFov) || 100) - 2;
+      const maxD = Math.max(100, Number(this.tuningMaxDist) || 1200);
+      const curDist = cam.position.distanceTo(ctrl.target);
+      const distRoom = this.isDistortionCorrected && curDist < maxD - 20;
+      return fovRoom || distRoom;
+    },
+    /**
+     * 胸・Vゾーンを再検出するためにズームアウト目標を設定する
+     */
+    requestZoomOutForRedetect(pane = null) {
+      const targetPane = (pane === 'left' || pane === 'right') ? pane : this.selectedTrackPane;
+      const cfg = this.paneTrack[targetPane];
+      const rt = this.paneRuntime[targetPane];
+      const { cam } = this.getFaceTrackCameraAndControls(targetPane);
+      if (!cfg || !rt || !cam) return;
+      cfg.bustMode = 'recover';
+      const maxD = Math.max(100, Number(this.tuningMaxDist) || 1200);
+      if (this.isDistortionCorrected) {
+        rt.targetDist = maxD;
+      }
+      rt.targetFov = Math.min(this.maxFov, Math.max(cam.fov + 15, 85));
+      this.needsUpdate = true;
+    },
+    /**
      * カメラが大きく動いてロストした際のみ一時的にズームアウトし、骨格を再検出して補正する
      */
     triggerBustZoomOutRecovery(pane = null) {
@@ -1881,10 +1912,15 @@ export default {
           }
 
           if (poseResult) {
-            // 顔のアップシーンと判定された場合は無理に胸・Vゾーンを追わず一時的に顔追従へ切り替え
+            // 顔のアップシーンと判定された場合：
+            // ズームアウト可能ならまず引いて胸・Vゾーンの再検出を試み、これ以上引けない場合のみ一時的に顔追従へ切り替え
             if (poseResult.isFaceCloseup && (requestedType === 'bust' || requestedType === 'vzone')) {
               rt.poseMissCount = 0;
               rt.poseSpikeCount = 0;
+              if (this.canZoomOutMore(pane)) {
+                this.requestZoomOutForRedetect(pane);
+                return { hold: true };
+              }
               cfg.bustMode = 'face';
               const fineFace = await detectBestFace(this.faceTrackCanvas, rt.lastCenter);
               const fallbackBox = fineFace
@@ -2030,10 +2066,14 @@ export default {
           }
         }
 
-        // 骨格・ROIともに取れない場合でも大きな顔が映っていれば一時的に顔追従する
+        // 骨格・ROIともに取れない場合でも、これ以上ズームアウトできない状態で大きな顔が映っていれば一時的に顔追従する
         if ((requestedType === 'bust' || requestedType === 'vzone') && rt.poseMissCount >= 2) {
           const fallbackFace = await detectBestFace(this.faceTrackCanvas, rt.lastCenter);
           if (fallbackFace && fallbackFace.height >= 0.14) {
+            if (this.canZoomOutMore(pane)) {
+              this.requestZoomOutForRedetect(pane);
+              return { hold: true };
+            }
             cfg.bustMode = 'face';
             return { box: fallbackFace, useRealCam: false, isFaceFallback: true };
           }
