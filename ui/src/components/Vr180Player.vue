@@ -218,6 +218,26 @@
             </div>
           </div>
 
+          <div v-if="faceTrackTargetType === 'bust'" class="zoom-tuning-row mt-1">
+            <div class="zoom-tuning-label">
+              <span>胸位置オフセット (上下)</span>
+              <span class="zoom-tuning-val">{{ Math.round(bustVerticalOffset * 100) }}%</span>
+            </div>
+            <input
+              type="range"
+              class="zoom-tuning-slider"
+              min="0.15"
+              max="0.45"
+              step="0.01"
+              v-model.number="bustVerticalOffset"
+            />
+            <div class="face-ratio-hints">
+              <span>上め (15%)</span>
+              <span>標準 (30%)</span>
+              <span>下め (45%)</span>
+            </div>
+          </div>
+
           <div v-if="doubleAngle" class="zoom-tuning-label mt-1">
             <span>追従エリア</span>
             <div class="face-tuning-toggles">
@@ -553,7 +573,8 @@ export default {
       isFaceTracking: false,
       faceTrackTargetType: 'face', // 'face' | 'bust'
       bustUsePose: true,
-      bustUseOnnx: true,
+      bustUseOnnx: false,
+      bustVerticalOffset: 0.30,
       faceTrackAutoZoom: true,
       faceTrackTargetRatio: 0.35,
       faceTrackSpeed: 1.8,
@@ -582,6 +603,7 @@ export default {
         controls: null,
         cameraRight: null,
         controlsRight: null,
+        detectCamera: null,
         animationId: null,
         videoTexture: null // テクスチャ更新用に保持
       },
@@ -744,6 +766,7 @@ export default {
       this.vr.cameraRight = new THREE.PerspectiveCamera(this.correctedFov, 1, 1, 20000);
       this.vr.cameraRight.position.set(100, 0, 0);
       this.vr.cameraRight.lookAt(0, 0, 0);
+      this.vr.detectCamera = new THREE.PerspectiveCamera(85, 4 / 3, 1, 20000);
     },
 
     setupOrbitControls(controls) {
@@ -901,7 +924,8 @@ export default {
       this.faceTrackZoomSpeed = 0.8;
       this.faceTrackZoomDeadzone = 0.12;
       this.bustUsePose = true;
-      this.bustUseOnnx = true;
+      this.bustUseOnnx = false;
+      this.bustVerticalOffset = 0.30;
       this.faceTrackSmoothHeight = null;
       this.faceTrackZoomTriggerCount = 0;
       this.faceTrackTargetAngles = null;
@@ -977,37 +1001,56 @@ export default {
       }
       return { cam: this.vr.camera, ctrl: this.vr.controls };
     },
-    scheduleFaceDetection(srcX, srcW, srcH) {
+    tryWideFovDetection(w, h) {
       if (!this.isFaceTracking || this.faceTrackBusy) return;
       const now = performance.now();
       if (now < this.faceTrackPauseUntil || now - this.faceTrackLastDetectAt < 150) return;
       const vrCanvas = this.$refs.vrCanvas;
-      if (!vrCanvas || srcW <= 0 || srcH <= 0) return;
+      const detectCam = this.vr.detectCamera;
+      if (!vrCanvas || !detectCam || w <= 0 || h <= 0) return;
 
-      const outW = 320;
-      const outH = Math.max(120, Math.min(320, Math.round((outW * srcH) / srcW)));
+      const { cam, ctrl } = this.getFaceTrackCameraAndControls();
+      if (!cam || !ctrl) return;
+
+      const detW = Math.min(320, w);
+      const detH = Math.min(240, h);
+      const detectFov = Math.max(cam.fov, 85);
+      const detectAspect = detW / detH;
+
+      // 現在のカメラ位置・向きそのままに広角(85°以上)の検出用パスを左下320x240へ一時描画
+      // （直後に本描画で上書きされるため画面には見えず、ズーム拡大中でも両肩・顔全体を見失わない）
+      detectCam.position.copy(cam.position);
+      detectCam.quaternion.copy(cam.quaternion);
+      detectCam.fov = detectFov;
+      detectCam.aspect = detectAspect;
+      detectCam.updateProjectionMatrix();
+
+      this.vr.renderer.setScissorTest(true);
+      this.vr.renderer.setViewport(0, 0, detW, detH);
+      this.vr.renderer.setScissor(0, 0, detW, detH);
+      this.vr.renderer.render(this.vr.scene, detectCam);
+      this.vr.renderer.setScissorTest(false);
+
       if (!this.faceTrackCanvas) {
         this.faceTrackCanvas = document.createElement('canvas');
         this.faceTrackCtx = this.faceTrackCanvas.getContext('2d', { willReadFrequently: true });
       }
-      if (this.faceTrackCanvas.width !== outW || this.faceTrackCanvas.height !== outH) {
-        this.faceTrackCanvas.width = outW;
-        this.faceTrackCanvas.height = outH;
+      if (this.faceTrackCanvas.width !== detW || this.faceTrackCanvas.height !== detH) {
+        this.faceTrackCanvas.width = detW;
+        this.faceTrackCanvas.height = detH;
       }
       if (!this.faceTrackCtx) return;
 
       try {
-        this.faceTrackCtx.drawImage(vrCanvas, srcX, 0, srcW, srcH, 0, 0, outW, outH);
+        this.faceTrackCtx.drawImage(vrCanvas, 0, h - detH, detW, detH, 0, 0, detW, detH);
       } catch (e) {
         return;
       }
 
-      const { cam, ctrl } = this.getFaceTrackCameraAndControls();
-      if (!cam || !ctrl) return;
       const snapshotOffset = new THREE.Vector3().subVectors(cam.position, ctrl.target);
       const snapshotSpherical = new THREE.Spherical().setFromVector3(snapshotOffset);
-      const snapshotFov = cam.fov;
-      const snapshotAspect = cam.aspect || (srcW / srcH);
+      const snapshotFov = detectFov;
+      const snapshotAspect = detectAspect;
 
       this.faceTrackBusy = true;
       this.faceTrackLastDetectAt = now;
@@ -1018,9 +1061,13 @@ export default {
         if (requestedType === 'face') {
           return await detectBestFace(this.faceTrackCanvas, this.faceTrackLastCenter);
         }
-        // 案1: GPU骨格推定 (PoseLandmarker)
+        // 案1: 広角GPU骨格推定 (PoseLandmarker)
         if (this.bustUsePose) {
-          const poseResult = await detectBustByPose(this.faceTrackCanvas, this.faceTrackLastCenter);
+          const poseResult = await detectBustByPose(
+            this.faceTrackCanvas,
+            this.faceTrackLastCenter,
+            this.bustVerticalOffset
+          );
           if (poseResult) {
             this.faceTrackPoseMissCount = 0;
             this.faceTrackBustMode = 'pose';
@@ -1028,7 +1075,7 @@ export default {
           }
           this.faceTrackPoseMissCount += 1;
         }
-        // 案2: ONNX (案1併用時は2回連続未検出時のみ500ms間隔、案2単独時は350ms間隔)
+        // 案2: ONNX (オプション有効時のみ)
         if (this.bustUseOnnx) {
           const onnxInterval = this.bustUsePose ? 500 : 350;
           const canRunOnnx = !this.bustUsePose || this.faceTrackPoseMissCount >= 2;
@@ -1056,8 +1103,8 @@ export default {
 
           const rawErrX = face.cx - 0.5;
           const rawErrY = face.cy - 0.5;
-          const errX = Math.abs(rawErrX) < 0.03 ? 0 : rawErrX;
-          const errY = Math.abs(rawErrY) < 0.03 ? 0 : rawErrY;
+          const errX = Math.abs(rawErrX) < 0.02 ? 0 : rawErrX;
+          const errY = Math.abs(rawErrY) < 0.02 ? 0 : rawErrY;
 
           const vFovRad = (snapshotFov * Math.PI) / 180;
           const hFovRad = 2 * Math.atan(Math.tan(vFovRad / 2) * snapshotAspect);
@@ -1079,20 +1126,27 @@ export default {
           }
 
           if (this.faceTrackAutoZoom && face.height > 0.02) {
-            // 顔サイズを移動平均(EMA)で平滑化し、単発の枠ブレによるズーム頻発を抑制
+            // 広角検出画像での高さを移動平均(EMA)で平滑化
             this.faceTrackSmoothHeight = this.faceTrackSmoothHeight == null
               ? face.height
               : this.faceTrackSmoothHeight * 0.72 + face.height * 0.28;
 
             const targetRatio = Math.max(0.15, Math.min(0.75, Number(this.faceTrackTargetRatio) || 0.35));
             const deadzone = Math.max(0.03, Math.min(0.25, Number(this.faceTrackZoomDeadzone) || 0.12));
-            const sizeDiff = Math.abs(this.faceTrackSmoothHeight - targetRatio);
+
+            // 現在の実カメラFOVにおける見かけのサイズ比率へ換算して不感帯判定
+            const { cam: liveCam } = this.getFaceTrackCameraAndControls();
+            const liveFov = liveCam ? liveCam.fov : this.currentFov;
+            const liveTan = Math.tan((Math.max(5, liveFov) * Math.PI) / 360);
+            const detectTan = Math.tan(vFovRad / 2);
+            const apparentHeight = this.faceTrackSmoothHeight * (detectTan / Math.max(1e-4, liveTan));
+            const sizeDiff = Math.abs(apparentHeight - targetRatio);
 
             if (sizeDiff >= deadzone) {
               this.faceTrackZoomTriggerCount += 1;
               // 3回連続（約450ms）で不感帯を超えた場合のみズーム目標を更新
               if (this.faceTrackZoomTriggerCount >= 3) {
-                const desiredTan = Math.tan(vFovRad / 2) * (this.faceTrackSmoothHeight / targetRatio);
+                const desiredTan = detectTan * (this.faceTrackSmoothHeight / targetRatio);
                 const desiredFov = (2 * Math.atan(desiredTan) * 180) / Math.PI;
                 this.faceTrackTargetFov = Math.max(this.minFov, Math.min(this.maxFov, desiredFov));
               }
@@ -1731,6 +1785,11 @@ export default {
         const h = size.y;
 
         if (w > 0 && h > 0) {
+          // 広角(85°以上)の検出用パスを本描画の直前に実行（ズーム拡大中でも肩・顔を見失わない）
+          if (this.isFaceTracking && isVideoPlaying) {
+            this.tryWideFovDetection(w, h);
+          }
+
           if (this.doubleAngle && this.vr.cameraRight) {
             const splitterW = 10;
             const leftW = Math.max(1, Math.floor((w * this.doubleAngleLeftRatio) / 100 - splitterW / 2));
@@ -1763,14 +1822,6 @@ export default {
             this.vr.renderer.render(this.vr.scene, this.vr.cameraRight);
 
             this.vr.renderer.setScissorTest(false);
-
-            if (this.isFaceTracking && isVideoPlaying) {
-              if (this.faceTrackPane === 'right') {
-                this.scheduleFaceDetection(rightX, rightW, h);
-              } else {
-                this.scheduleFaceDetection(0, leftW, h);
-              }
-            }
           } else {
             this.vr.renderer.setScissorTest(false);
             this.vr.renderer.setViewport(0, 0, w, h);
@@ -1780,10 +1831,6 @@ export default {
               this.vr.camera.updateProjectionMatrix();
             }
             this.vr.renderer.render(this.vr.scene, this.vr.camera);
-
-            if (this.isFaceTracking && isVideoPlaying) {
-              this.scheduleFaceDetection(0, w, h);
-            }
           }
         }
         this.needsUpdate = false; // 操作が終わったらfalseに戻す
