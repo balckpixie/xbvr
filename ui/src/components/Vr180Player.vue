@@ -2,9 +2,10 @@
   <div class="vr-player-wrapper">
     <div class="vr-canvas-container"
       :class="{ 'is-flat': viewMode === 'flat' }"
-      @mousedown="onCanvasMouseDown"
-      @mousemove="onCanvasMouseMove"
-      @mouseup="onCanvasMouseUp"
+      @pointerdown="onCanvasMouseDown"
+      @pointermove="onCanvasMouseMove"
+      @pointerup="onCanvasMouseUp"
+      @pointercancel="onCanvasPointerCancel"
       @mouseleave="handleMouseLeave"
       @contextmenu.prevent
       >
@@ -38,6 +39,8 @@
         :class="{ 'vr-controls-hide': !uiVisible }"
         @mousedown.stop
         @mouseup.stop
+        @pointerdown.stop
+        @pointerup.stop
       >
         
         <div class="control-row seek-bar-row" @mousedown.stop>
@@ -210,6 +213,8 @@ export default {
       isSeeking: false, // シークバーをドラッグ中かどうか
       isBuffering: false,  // 動画ロード（バッファリング）中
       isDragging: false,
+      dragStartX: 0,
+      dragStartY: 0,
       isRearVisible: true, // 初期状態は表示
       viewMode: 'vr', // 'vr' | 'flat'
       mouseMoved: false,
@@ -512,11 +517,17 @@ export default {
         return;
       }
       this.isDragging = true;
+      this.dragStartX = event ? event.clientX : 0;
+      this.dragStartY = event ? event.clientY : 0;
       this.mouseMoved = false; // 押し下げた瞬間は移動していない
     },
-    onCanvasMouseMove() {
-      if (this.isDragging) {
-        this.mouseMoved = true; // マウスが動いたのでドラッグと判定
+    onCanvasMouseMove(event) {
+      if (this.isDragging && event) {
+        const dx = event.clientX - this.dragStartX;
+        const dy = event.clientY - this.dragStartY;
+        if (dx * dx + dy * dy > 25) {
+          this.mouseMoved = true; // 5px以上動いたらドラッグと判定
+        }
       }
       this.handleMouseMove(); // UI表示用
     },
@@ -524,11 +535,20 @@ export default {
       if (event && event.button !== 0) {
         return;
       }
+      if (!this.isDragging) {
+        return;
+      }
       this.isDragging = false;
-      // マウスが動いていない（純粋な左クリック）場合のみ再生/一時停止
-      if (!this.mouseMoved) {
+      const dx = event ? event.clientX - this.dragStartX : 0;
+      const dy = event ? event.clientY - this.dragStartY : 0;
+      // 5px以内の移動（純粋な左クリック）の場合のみ再生/一時停止
+      if (!this.mouseMoved && (dx * dx + dy * dy <= 25)) {
         this.togglePlay();
       }
+    },
+    onCanvasPointerCancel() {
+      this.isDragging = false;
+      this.mouseMoved = false;
     },
     handleMouseMove() {
       this.uiVisible = true;
