@@ -369,7 +369,7 @@ export default {
     },
     updateControlsDistanceLimits() {
       if (!this.vr.controls) return;
-      this.vr.controls.minDistance = this.isDistortionCorrected ? 167 : 83;
+      this.vr.controls.minDistance = this.isDistortionCorrected ? 150 : 83;
       this.vr.controls.maxDistance = 1200;
     },
 
