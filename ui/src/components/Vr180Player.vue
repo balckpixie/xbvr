@@ -491,12 +491,27 @@
             <!-- バスト自動追従 ON/OFF ボタン -->
             <button
               v-if="viewMode === 'vr'"
-              class="ctrl-btn mode-toggle-btn"
+              class="ctrl-btn"
               :class="{ 'is-active': isFaceTracking && faceTrackTargetType === 'bust' }"
               @click.stop="toggleTrackingMode('bust')"
               :title="isFaceTracking && faceTrackTargetType === 'bust' ? 'バスト自動追従 ON (クリックでOFF)' : 'バスト自動追従 OFF (クリックでON)'"
             >
-              <span class="mode-badge">BUST</span>
+              <svg
+                class="bust-icon-svg"
+                viewBox="0 0 24 24"
+                width="24"
+                height="24"
+                aria-hidden="true"
+              >
+                <path d="M5.5 4.2 Q7.8 6.0 10.0 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+                <path d="M18.5 4.2 Q16.2 6.0 14.0 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+                <path d="M6.2 7.2 C2.4 8.5, 2.2 15.8, 7.2 16.5 C9.2 16.7, 10.6 15.6, 11.2 14.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+                <path d="M17.8 7.2 C21.6 8.5, 21.8 15.8, 16.8 16.5 C14.8 16.7, 13.4 15.6, 12.8 14.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+                <circle cx="7.0" cy="12.2" r="1.25" fill="currentColor" opacity="0.85" />
+                <circle cx="17.0" cy="12.2" r="1.25" fill="currentColor" opacity="0.85" />
+                <path d="M6.0 16.4 Q7.4 19.2 6.2 21.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+                <path d="M18.0 16.4 Q16.6 19.2 17.8 21.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              </svg>
             </button>
 
             <!-- 拡大縮小率チューニングモード切替 + 現在倍率表示 -->
@@ -2616,6 +2631,12 @@ export default {
 
 .material-icons {
   font-size: 24px; /* アイコンの基本サイズ */
+}
+
+.bust-icon-svg {
+  display: block;
+  width: 24px;
+  height: 24px;
 }
 
 .zoom-tuning-btn {
