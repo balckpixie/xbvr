@@ -218,8 +218,6 @@
         >
           <div class="amz-rating-head">
             <span class="amz-rating-label">{{ item.label }}</span>
-          </div>
-          <div class="amz-rating-row-controls">
             <button
               type="button"
               role="switch"
@@ -231,7 +229,8 @@
             >
               <span class="amz-rating-switch-knob"></span>
             </button>
-
+          </div>
+          <div class="amz-rating-row-controls">
             <button
               type="button"
               class="amz-unrated-btn"
@@ -1715,7 +1714,7 @@ export default {
 .amz-rating-row-controls {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
 }
 
 .amz-rating-switch {
@@ -1752,14 +1751,14 @@ export default {
 }
 
 .amz-unrated-btn {
-  width: 28px;
-  height: 22px;
+  width: 34px;
+  height: 26px;
   flex-shrink: 0;
   border-radius: 999px;
   border: 1px solid #2b3242;
   background: #141923;
-  color: #64748b;
-  font-size: 0.66rem;
+  color: #7c8aa1;
+  font-size: 0.78rem;
   font-weight: 700;
   line-height: 1;
   padding: 0;
@@ -1787,7 +1786,7 @@ export default {
   position: relative;
   flex: 1;
   min-width: 0;
-  height: 22px;
+  height: 26px;
   display: grid;
   grid-template-columns: repeat(5, 1fr);
   align-items: center;
@@ -1824,17 +1823,17 @@ export default {
   position: relative;
   z-index: 1;
   text-align: center;
-  font-size: 0.65rem;
-  font-weight: 600;
+  font-size: 0.76rem;
+  font-weight: 700;
   line-height: 1;
-  color: #9b7a38;
+  color: #a88746;
   white-space: nowrap;
   pointer-events: none;
   transition: color 0.12s ease;
 }
 
 .amz-star-step.is-selected {
-  color: #fbbf24;
-  text-shadow: 0 0 4px rgba(251, 191, 36, 0.25);
+  color: #fde68a;
+  text-shadow: 0 0 4px rgba(251, 191, 36, 0.3);
 }
 </style>
