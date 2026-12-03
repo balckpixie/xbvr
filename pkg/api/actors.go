@@ -449,7 +449,14 @@ func (i ActorResource) deleteActor(req *restful.Request, resp *restful.Response)
 		return
 	}
 
-	deleteScenes := req.QueryParameter("delete_scenes") == "true"
+	mode := req.QueryParameter("mode")
+	if mode == "" {
+		if req.QueryParameter("delete_scenes") == "true" {
+			mode = "with_scenes"
+		} else {
+			mode = "actor_only"
+		}
+	}
 
 	var actor models.Actor
 	db, _ := models.GetDB()
@@ -462,7 +469,7 @@ func (i ActorResource) deleteActor(req *restful.Request, resp *restful.Response)
 	deletedFiles := 0
 	failedFiles := 0
 
-	if deleteScenes {
+	if mode == "with_scenes" || mode == "files_only" {
 		var scenes []models.Scene
 		db.Joins("JOIN scene_cast sc ON sc.scene_id = scenes.id").
 			Where("sc.actor_id = ?", uint(id)).
@@ -494,7 +501,7 @@ func (i ActorResource) deleteActor(req *restful.Request, resp *restful.Response)
 				deletedFiles++
 			}
 
-			if !fileDeleteFailed {
+			if mode == "with_scenes" && !fileDeleteFailed {
 				db.Exec("delete from scene_cast where scene_id = ?", scene.ID)
 				db.Delete(&scene)
 				deletedSceneList = append(deletedSceneList, scene)
@@ -507,11 +514,13 @@ func (i ActorResource) deleteActor(req *restful.Request, resp *restful.Response)
 		}
 	}
 
-	db.Exec(`delete from scene_cast where actor_id=?`, id)
-	db.Exec(`delete from actor_akas where actor_id=?`, id)
-	db.Where("actor_id = ?", uint(id)).Delete(&models.ActionActor{})
-	db.Where("internal_table = 'actors' and internal_db_id = ?", uint(id)).Delete(&models.ExternalReferenceLink{})
-	db.Where("id = ?", uint(id)).Delete(&models.Actor{})
+	if mode != "files_only" {
+		db.Exec(`delete from scene_cast where actor_id=?`, id)
+		db.Exec(`delete from actor_akas where actor_id=?`, id)
+		db.Where("actor_id = ?", uint(id)).Delete(&models.ActionActor{})
+		db.Where("internal_table = 'actors' and internal_db_id = ?", uint(id)).Delete(&models.ExternalReferenceLink{})
+		db.Where("id = ?", uint(id)).Delete(&models.Actor{})
+	}
 
 	resp.WriteHeaderAndEntity(http.StatusOK, map[string]interface{}{
 		"actor":          actor,

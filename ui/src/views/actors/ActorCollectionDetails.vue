@@ -673,6 +673,22 @@
 
           <div
             class="delete-mode-option"
+            :class="{ 'is-selected': deleteActorMode === 'files_only' }"
+            @click="!deletingActor && (deleteActorMode = 'files_only')"
+          >
+            <b-radio v-model="deleteActorMode" native-value="files_only" :disabled="deletingActor" type="is-danger">
+              <span class="has-text-weight-semibold has-text-white">女優に紐づいた動画ファイルのみ削除</span>
+            </b-radio>
+            <p class="delete-mode-desc">
+              女優データとシーン情報は残し、この女優のみに紐づく動画ファイルのみを削除します。他の女優も紐づいているシーンの動画ファイルは削除されません。
+            </p>
+            <p v-if="deleteActorSceneSummary.total > 0" class="delete-mode-summary">
+              対象シーン: {{ deleteActorSceneSummary.total }}件（削除対象: {{ deleteActorSceneSummary.deletable }}件 / 他女優ありのため除外: {{ deleteActorSceneSummary.skipped }}件）
+            </p>
+          </div>
+
+          <div
+            class="delete-mode-option"
             :class="{ 'is-selected': deleteActorMode === 'with_scenes' }"
             @click="!deletingActor && (deleteActorMode = 'with_scenes')"
           >
@@ -1026,30 +1042,43 @@ export default {
     },
     async confirmDeleteActor () {
       if (!this.actor || !this.actor.id || this.deletingActor) return
-      const deleteScenes = this.deleteActorMode === 'with_scenes'
+      const mode = this.deleteActorMode
       const actorName = this.actor.name
       this.deletingActor = true
-      if (deleteScenes) {
+      if (mode === 'with_scenes' || mode === 'files_only') {
         this.stopAndResetPlayer()
       }
       try {
-        const res = await ky.delete(`/api/actor/delete/${this.actor.id}?delete_scenes=${deleteScenes}`).json()
-        if (deleteScenes) {
-          const ds = res && typeof res.deleted_scenes === 'number' ? res.deleted_scenes : 0
-          const df = res && typeof res.deleted_files === 'number' ? res.deleted_files : 0
-          const ss = res && typeof res.skipped_scenes === 'number' ? res.skipped_scenes : 0
-          const ff = res && typeof res.failed_files === 'number' ? res.failed_files : 0
+        const res = await ky.delete(`/api/actor/delete/${this.actor.id}?mode=${mode}`).json()
+        const ds = res && typeof res.deleted_scenes === 'number' ? res.deleted_scenes : 0
+        const df = res && typeof res.deleted_files === 'number' ? res.deleted_files : 0
+        const ss = res && typeof res.skipped_scenes === 'number' ? res.skipped_scenes : 0
+        const ff = res && typeof res.failed_files === 'number' ? res.failed_files : 0
+
+        if (mode === 'files_only') {
+          let msg = `${actorName} に紐づく動画ファイル ${df}件を削除しました`
+          if (ss > 0) msg += `（他女優あり ${ss}件を除外`
+          if (ff > 0) msg += `${ss > 0 ? '、' : '（'}ファイル削除失敗 ${ff}件`
+          if (ss > 0 || ff > 0) msg += '）'
+          this.$buefy.toast.open({ message: msg, type: ff > 0 ? 'is-warning' : 'is-success', duration: 5000 })
+          this.showDeleteActorModal = false
+          await this.loadActorScenes()
+          this.$store.dispatch('actorList/load', { offset: 0 })
+        } else if (mode === 'with_scenes') {
           let msg = `${actorName} を削除しました（シーン ${ds}件・動画 ${df}件を削除`
           if (ss > 0) msg += `、他女優あり ${ss}件を除外`
           if (ff > 0) msg += `、ファイル削除失敗 ${ff}件`
           msg += '）'
           this.$buefy.toast.open({ message: msg, type: ff > 0 ? 'is-warning' : 'is-success', duration: 5000 })
+          this.showDeleteActorModal = false
+          this.$store.commit('overlay/hideActorCollection')
+          this.$store.dispatch('actorList/load', { offset: 0 })
         } else {
           this.$buefy.toast.open({ message: `${actorName} を削除しました`, type: 'is-success' })
+          this.showDeleteActorModal = false
+          this.$store.commit('overlay/hideActorCollection')
+          this.$store.dispatch('actorList/load', { offset: 0 })
         }
-        this.showDeleteActorModal = false
-        this.$store.commit('overlay/hideActorCollection')
-        this.$store.dispatch('actorList/load', { offset: 0 })
       } catch (e) {
         this.$buefy.toast.open({ message: 'Actorの削除に失敗しました', type: 'is-danger' })
       } finally {
