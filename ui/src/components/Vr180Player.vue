@@ -82,7 +82,7 @@
         @click.stop="isZoomTuningMode = !isZoomTuningMode"
       >
         <span class="face-track-dot"></span>
-        <span>顔追従 {{ doubleAngle ? (faceTrackPane === 'right' ? '(右)' : '(左)') : '' }}</span>
+        <span>{{ faceTrackTargetType === 'bust' ? 'バスト追従' : '顔追従' }} {{ doubleAngle ? (faceTrackPane === 'right' ? '(右)' : '(左)') : '' }}</span>
         <span v-if="faceTrackAutoZoom" class="face-track-badge-ratio">{{ Math.round(faceTrackTargetRatio * 100) }}%</span>
       </button>
 
@@ -150,10 +150,10 @@
           </label>
         </div>
 
-        <!-- 顔追従 & 自動ズーム チューニング -->
+        <!-- 顔・バスト追従 & 自動ズーム チューニング -->
         <div class="face-tuning-section">
           <div class="zoom-tuning-label">
-            <span>顔追従</span>
+            <span>自動追従</span>
             <div class="face-tuning-toggles">
               <button
                 type="button"
@@ -170,6 +170,28 @@
                 @click.stop="faceTrackAutoZoom = !faceTrackAutoZoom"
               >
                 自動ズーム {{ faceTrackAutoZoom ? 'ON' : 'OFF' }}
+              </button>
+            </div>
+          </div>
+
+          <div class="zoom-tuning-label mt-1">
+            <span>追従ターゲット</span>
+            <div class="face-tuning-toggles">
+              <button
+                type="button"
+                class="face-mini-btn"
+                :class="{ 'is-active': faceTrackTargetType === 'face' }"
+                @click.stop="setFaceTrackTargetType('face')"
+              >
+                顔
+              </button>
+              <button
+                type="button"
+                class="face-mini-btn"
+                :class="{ 'is-active': faceTrackTargetType === 'bust' }"
+                @click.stop="setFaceTrackTargetType('bust')"
+              >
+                バスト
               </button>
             </div>
           </div>
@@ -198,7 +220,7 @@
 
           <div class="zoom-tuning-row mt-1">
             <div class="zoom-tuning-label">
-              <span>顔サイズ目標 (ズーム率)</span>
+              <span>{{ faceTrackTargetType === 'bust' ? 'バストサイズ目標 (ズーム率)' : '顔サイズ目標 (ズーム率)' }}</span>
               <span class="zoom-tuning-val">{{ Math.round(faceTrackTargetRatio * 100) }}%</span>
             </div>
             <input
@@ -464,6 +486,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
 import { detectBestFace } from '@/utils/faceTracker';
+import { detectBestBust } from '@/utils/bustTracker';
 
 export default {
   props: {
@@ -506,6 +529,7 @@ export default {
       activePane: 'left',
       isResizingSplit: false,
       isFaceTracking: false,
+      faceTrackTargetType: 'face', // 'face' | 'bust'
       faceTrackAutoZoom: true,
       faceTrackTargetRatio: 0.35,
       faceTrackSpeed: 1.8,
@@ -884,6 +908,19 @@ export default {
       this.faceTrackLastStepAt = performance.now();
       this.needsUpdate = true;
     },
+    setFaceTrackTargetType(type) {
+      const next = type === 'bust' ? 'bust' : 'face';
+      if (this.faceTrackTargetType === next) return;
+      this.faceTrackTargetType = next;
+      this.faceTrackDetected = false;
+      this.faceTrackLastCenter = null;
+      this.faceTrackSmoothHeight = null;
+      this.faceTrackZoomTriggerCount = 0;
+      this.faceTrackTargetAngles = null;
+      this.faceTrackTargetFov = null;
+      this.faceTrackLastStepAt = performance.now();
+      this.needsUpdate = true;
+    },
     getFaceTrackCameraAndControls() {
       if (this.doubleAngle && this.faceTrackPane === 'right' && this.vr.cameraRight && this.vr.controlsRight) {
         return { cam: this.vr.cameraRight, ctrl: this.vr.controlsRight };
@@ -893,7 +930,8 @@ export default {
     scheduleFaceDetection(srcX, srcW, srcH) {
       if (!this.isFaceTracking || this.faceTrackBusy) return;
       const now = performance.now();
-      if (now < this.faceTrackPauseUntil || now - this.faceTrackLastDetectAt < 150) return;
+      const intervalMs = this.faceTrackTargetType === 'bust' ? 220 : 150;
+      if (now < this.faceTrackPauseUntil || now - this.faceTrackLastDetectAt < intervalMs) return;
       const vrCanvas = this.$refs.vrCanvas;
       if (!vrCanvas || srcW <= 0 || srcH <= 0) return;
 
@@ -925,9 +963,12 @@ export default {
       this.faceTrackBusy = true;
       this.faceTrackLastDetectAt = now;
 
-      detectBestFace(this.faceTrackCanvas, this.faceTrackLastCenter)
+      const detectFn = this.faceTrackTargetType === 'bust' ? detectBestBust : detectBestFace;
+      const requestedType = this.faceTrackTargetType;
+
+      detectFn(this.faceTrackCanvas, this.faceTrackLastCenter)
         .then(face => {
-          if (!this.isFaceTracking) return;
+          if (!this.isFaceTracking || this.faceTrackTargetType !== requestedType) return;
           if (!face) {
             this.faceTrackDetected = false;
             return;

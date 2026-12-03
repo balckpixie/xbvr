@@ -20,6 +20,7 @@
     "bulma-extensions": "6.2.7",
     "date-fns": "4.1.0",
     "ky": "0.30.0",
+    "onnxruntime-web": "^1.31.1",
     "pretty-bytes": "7.0.0",
     "splitpanes": "^2.4.1",
     "three": "^0.183.2",
