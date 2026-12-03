@@ -1261,18 +1261,18 @@ export default {
     },
     /**
      * カメラの上向き／下向き角度（pitch）に応じた実効バスト縦位置オフセットを算出する
-     * - カメラ上向き最大: 15% (0.15) へ補間
-     * - カメラ水平: スライダー基準値 (デフォルト 45%)
-     * - カメラ下向き最大: 50% (0.50、基準値+5%以上・上限55%) へ補間
+     * - 通常姿勢: 上向き最大 15% / 水平 基準値 / 下向き最大 50% (上限55%)
+     * - 逆立ち姿勢 (isInverted=true): 上向き・下向きの補正方向を反転
      */
-    getEffectiveBustOffset(pane = null) {
+    getEffectiveBustOffset(pane = null, isInverted = false) {
       const base = Math.max(0.15, Math.min(0.55, Number(this.bustVerticalOffset) || 0.45));
       if (!this.bustAutoOffset) return base;
       const cur = this.getCurrentCameraSpherical(pane);
       if (!cur) return base;
-      // phi > PI/2: カメラ上向き（見上げ）→ 15%側へ縮小、phi < PI/2: カメラ下向き（見下ろし）→ 50%側へ拡大
+      // phi > PI/2: カメラ上向き（見上げ）、phi < PI/2: カメラ下向き（見下ろし）
       const pitchRad = cur.phi - Math.PI * 0.5;
-      const pitchNorm = Math.max(-1, Math.min(1, pitchRad / 0.55));
+      const rawPitchNorm = Math.max(-1, Math.min(1, pitchRad / 0.55));
+      const pitchNorm = isInverted ? -rawPitchNorm : rawPitchNorm;
       if (pitchNorm >= 0) {
         return Math.max(0.15, base - (base - 0.15) * pitchNorm);
       }
@@ -1555,7 +1555,7 @@ export default {
             : await detectBustByPose(
                 this.faceTrackCanvas,
                 rt.lastCenter,
-                this.getEffectiveBustOffset(pane)
+                (isInverted) => this.getEffectiveBustOffset(pane, isInverted)
               );
 
           // ROI モード中にカメラが大きく動いた場合、または 5秒に1回の定期補正タイミングでは一時的に骨格補正を ON にする

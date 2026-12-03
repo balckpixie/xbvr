@@ -164,7 +164,13 @@ export async function detectBustByPose (canvas, lastCenter = null, verticalOffse
   const poses = result && Array.isArray(result.landmarks) ? result.landmarks : []
   if (poses.length === 0) return null
 
-  const vOffset = Math.max(0.10, Math.min(0.55, Number(verticalOffsetRatio) || 0.30))
+  const resolveOffset = (isInverted) => {
+    const raw = typeof verticalOffsetRatio === 'function'
+      ? verticalOffsetRatio(isInverted)
+      : verticalOffsetRatio
+    return Math.max(0.10, Math.min(0.55, Number(raw) || 0.30))
+  }
+
   let best = null
   let bestRank = -Infinity
 
@@ -191,11 +197,23 @@ export async function detectBustByPose (canvas, lastCenter = null, verticalOffse
     const lHip = lm[23]
     const rHip = lm[24]
     const hipVis = lHip && rHip ? Math.min(lHip.visibility ?? 0, rHip.visibility ?? 0) : 0
+    const hx = hipVis >= 0.30 ? (lHip.x + rHip.x) * 0.5 : 0
+    const hy = hipVis >= 0.30 ? (lHip.y + rHip.y) * 0.5 : 0
+
+    // 逆立ち状態（頭が下で体が上）の判定
+    const nose = lm[0]
+    const noseVis = nose ? (nose.visibility ?? 0) : 0
+    let isInverted = false
+    if (hipVis >= 0.30) {
+      isInverted = hy < sy - shoulderW * 0.15
+    } else if (nose && noseVis >= 0.35) {
+      isInverted = nose.y > sy + shoulderW * 0.12
+    }
+
+    const vOffset = resolveOffset(isInverted)
 
     let cx, cy, bustHeight
     if (hipVis >= 0.30) {
-      const hx = (lHip.x + rHip.x) * 0.5
-      const hy = (lHip.y + rHip.y) * 0.5
       cx = sx + (hx - sx) * vOffset
       cy = sy + (hy - sy) * vOffset
       const torsoH = Math.hypot(hx - sx, hy - sy)
@@ -205,7 +223,8 @@ export async function detectBustByPose (canvas, lastCenter = null, verticalOffse
       const dy = rSh.y - lSh.y
       let downX = -dy / shoulderW
       let downY = dx / shoulderW
-      if (downY < 0) {
+      // 通常姿勢では下方向(downY > 0)、逆立ち時は上方向(downY < 0)へ胸を外挿する
+      if ((!isInverted && downY < 0) || (isInverted && downY > 0)) {
         downX = -downX
         downY = -downY
       }
@@ -232,6 +251,7 @@ export async function detectBustByPose (canvas, lastCenter = null, verticalOffse
         score: shVis,
         hasFace: evalRes.hasFace,
         isFacingCamera: evalRes.isFacingCamera,
+        isInverted,
         source: 'pose'
       }
     }
