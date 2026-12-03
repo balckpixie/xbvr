@@ -186,7 +186,7 @@
                 type="button"
                 class="face-mini-btn"
                 :class="{ 'is-active': isFaceTracking }"
-                @click.stop="toggleFaceTracking"
+                @click.stop="toggleFaceTracking()"
               >
                 自動追従 {{ isFaceTracking ? 'ON' : 'OFF' }}
               </button>
@@ -1230,7 +1230,7 @@ export default {
       }
     },
     toggleFaceTracking(pane = null) {
-      const targetPane = pane || this.selectedTrackPane;
+      const targetPane = (pane === 'left' || pane === 'right') ? pane : this.selectedTrackPane;
       const cfg = this.paneTrack[targetPane];
       cfg.enabled = !cfg.enabled;
       this.resetTrackingRuntimeState(targetPane);
@@ -3297,13 +3297,13 @@ export default {
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: rgba(56, 189, 248, 0.35) transparent;
-  background: rgba(13, 19, 27, 0.90);
+  background: rgba(13, 19, 27, 0.66);
   border: 1px solid rgba(56, 189, 248, 0.34);
   border-radius: 12px;
   padding: 12px 14px;
   color: #e2e8f0;
   font-size: 12px;
-  backdrop-filter: blur(12px);
+  backdrop-filter: blur(8px);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
 }
 
@@ -3589,7 +3589,7 @@ export default {
 .tuning-seg-group {
   display: grid;
   gap: 4px;
-  background: rgba(9, 14, 21, 0.65);
+  background: rgba(9, 14, 21, 0.42);
   border: 1px solid rgba(51, 65, 85, 0.7);
   border-radius: 7px;
   padding: 3px;
