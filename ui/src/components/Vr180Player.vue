@@ -180,7 +180,7 @@
           </div>
 
           <div class="zoom-tuning-label tuning-switch-row">
-            <span>自動追従{{ doubleAngle ? (faceTrackPane === 'right' ? ' (右)' : ' (左)') : '' }}</span>
+            <span>追従制御{{ doubleAngle ? (faceTrackPane === 'right' ? ' (右)' : ' (左)') : '' }}</span>
             <div class="face-tuning-toggles">
               <button
                 type="button"
@@ -188,7 +188,7 @@
                 :class="{ 'is-active': isFaceTracking }"
                 @click.stop="toggleFaceTracking"
               >
-                {{ isFaceTracking ? 'ON' : 'OFF' }}
+                自動追従 {{ isFaceTracking ? 'ON' : 'OFF' }}
               </button>
               <button
                 type="button"
@@ -215,35 +215,51 @@
             <div class="tuning-seg-group tuning-seg-4">
               <button
                 type="button"
-                class="face-mini-btn"
+                class="face-mini-btn tuning-target-btn"
                 :class="{ 'is-active': faceTrackTargetType === 'face' }"
                 @click.stop="setFaceTrackTargetType('face')"
               >
-                顔
+                <span class="material-icons tuning-target-icon">face</span>
+                <span>顔</span>
               </button>
               <button
                 type="button"
-                class="face-mini-btn"
+                class="face-mini-btn tuning-target-btn"
                 :class="{ 'is-active': faceTrackTargetType === 'bust' }"
                 @click.stop="setFaceTrackTargetType('bust')"
               >
-                バスト
+                <svg class="tuning-target-svg" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                  <path d="M5.8 3.8 A4.7 4.7 0 1 0 10.9 10.2" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="butt" />
+                  <path d="M18.2 3.8 A4.7 4.7 0 1 1 13.1 10.2" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="butt" />
+                  <circle cx="6.6" cy="8.8" r="1.45" fill="currentColor" opacity="0.82" />
+                  <circle cx="17.4" cy="8.8" r="1.45" fill="currentColor" opacity="0.82" />
+                  <path d="M4.6 12.8 Q8.0 17.2 4.0 21.5" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="butt" />
+                  <path d="M19.4 12.8 Q16.0 17.2 20.0 21.5" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="butt" />
+                </svg>
+                <span>バスト</span>
               </button>
               <button
                 type="button"
-                class="face-mini-btn"
+                class="face-mini-btn tuning-target-btn"
                 :class="{ 'is-active': faceTrackTargetType === 'vzone' }"
                 @click.stop="setFaceTrackTargetType('vzone')"
               >
-                Vゾーン
+                <svg class="tuning-target-svg" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                  <path d="M4.5 4.0 Q3.2 12.0 5.5 21.0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+                  <path d="M19.5 4.0 Q20.8 12.0 18.5 21.0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+                  <path d="M6.0 8.5 L12.0 16.5 L18.0 8.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M12.0 16.5 L12.0 21.0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+                </svg>
+                <span>Vゾーン</span>
               </button>
               <button
                 type="button"
-                class="face-mini-btn"
+                class="face-mini-btn tuning-target-btn"
                 :class="{ 'is-active': faceTrackTargetType === 'body' }"
                 @click.stop="setFaceTrackTargetType('body')"
               >
-                全身
+                <span class="material-icons tuning-target-icon">accessibility_new</span>
+                <span>全身</span>
               </button>
             </div>
           </div>
@@ -3597,6 +3613,27 @@ export default {
 .tuning-seg-group .face-mini-btn:hover:not(.is-active) {
   background: rgba(255, 255, 255, 0.06);
   color: #e2e8f0;
+}
+
+.tuning-target-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 5px 4px !important;
+  font-size: 10px !important;
+}
+
+.tuning-target-icon {
+  font-size: 18px;
+  line-height: 1;
+}
+
+.tuning-target-svg {
+  display: block;
+  width: 18px;
+  height: 18px;
 }
 
 .tuning-subcard {
