@@ -588,6 +588,9 @@ export default {
       faceTrackLastOnnxAt: 0,
       faceTrackPoseMissCount: 0,
       faceTrackPoseSpikeCount: 0,
+      faceTrackInstabilityScore: 0,
+      faceTrackLastDelta: null,
+      faceTrackRecoverUntil: 0,
       faceTrackBustMode: 'pose', // 'pose' | 'roi' | 'onnx' | 'recover'
       faceTrackLastStepAt: 0,
       faceTrackPauseUntil: 0,
@@ -992,6 +995,9 @@ export default {
       this.faceTrackZoomTriggerCount = 0;
       this.faceTrackPoseMissCount = 0;
       this.faceTrackPoseSpikeCount = 0;
+      this.faceTrackInstabilityScore = 0;
+      this.faceTrackLastDelta = null;
+      this.faceTrackRecoverUntil = 0;
       this.faceTrackBustMode = 'pose';
       this.faceTrackTargetAngles = null;
       this.faceTrackTargetFov = null;
@@ -1000,6 +1006,34 @@ export default {
       this.roiWorldPoint = null;
       this.roiLastFov = null;
       this.roiStepCount = 0;
+    },
+    /**
+     * 骨格・ROI追従が激しく振動／不安定化した際に一旦ズームアウトして広角で再検出へ復帰させる
+     */
+    triggerBustZoomOutRecovery() {
+      const { cam } = this.getFaceTrackCameraAndControls();
+      if (this.roiTracker) this.roiTracker.reset();
+      this.roiWorldPoint = null;
+      this.roiLastFov = null;
+      this.roiStepCount = 0;
+      this.faceTrackPoseMissCount = 0;
+      this.faceTrackPoseSpikeCount = 0;
+      this.faceTrackInstabilityScore = 0;
+      this.faceTrackLastDelta = null;
+      this.faceTrackBustMode = 'recover';
+      this.faceTrackDetected = false;
+      this.faceTrackTargetAngles = null;
+      this.faceTrackLastCenter = null;
+      this.faceTrackSmoothHeight = null;
+      this.faceTrackZoomTriggerCount = 0;
+      const recoverFov = Math.min(this.maxFov, Math.max(this.correctedFov, 78));
+      if (!cam || cam.fov < recoverFov - 3) {
+        this.faceTrackTargetFov = recoverFov;
+        this.faceTrackRecoverUntil = performance.now() + 850;
+      } else {
+        this.faceTrackRecoverUntil = performance.now() + 250;
+      }
+      this.needsUpdate = true;
     },
     /**
      * 検出画像上の正規化座標 (cx, cy) を 3D 球体スクリーン(半径1000)上のワールド座標へ逆投影する
@@ -1118,12 +1152,17 @@ export default {
       if (!this.isFaceTracking || this.faceTrackBusy) return null;
       const now = performance.now();
       if (now < this.faceTrackPauseUntil || now - this.faceTrackLastDetectAt < 150) return null;
+      const { cam, ctrl } = this.getFaceTrackCameraAndControls();
+      if (!cam || !ctrl) return null;
+      if (this.faceTrackBustMode === 'recover') {
+        const targetFov = typeof this.faceTrackTargetFov === 'number' ? this.faceTrackTargetFov : 75;
+        if (now < this.faceTrackRecoverUntil && cam.fov < targetFov - 4) {
+          return null;
+        }
+      }
       const vrCanvas = this.$refs.vrCanvas;
       const detectCam = this.vr.detectCamera;
       if (!vrCanvas || !detectCam || w <= 0 || h <= 0) return null;
-
-      const { cam, ctrl } = this.getFaceTrackCameraAndControls();
-      if (!cam || !ctrl) return null;
 
       const detW = Math.min(320, w);
       const detH = Math.min(240, h);
@@ -1236,14 +1275,21 @@ export default {
 
             // 骨格認識の精度低下・スパイク発生時はカメラをそちらへ動かさず、ROI へ早期移行または待機する
             this.faceTrackPoseMissCount += 1;
+            this.faceTrackInstabilityScore = Math.min(5, this.faceTrackInstabilityScore + (isSpike ? 1.1 : 0.7));
           } else {
             this.faceTrackPoseSpikeCount = 0;
             this.faceTrackPoseMissCount += 1;
+            this.faceTrackInstabilityScore = Math.min(5, this.faceTrackInstabilityScore + 0.55);
+          }
+
+          if (this.faceTrackInstabilityScore >= 2.8 && (!this.roiTracker || !this.roiTracker.initialized)) {
+            this.triggerBustZoomOutRecovery();
+            return { recovered: true };
           }
         }
 
         // 瞬間的な検出抜け・低信頼（1フレーム目）では直前の目標位置をホールドし、ROI/他候補への誤飛び移りを防ぐ
-        if (this.bustUsePose && this.faceTrackPoseMissCount === 1 && (this.roiTracker && this.roiTracker.initialized || this.faceTrackTargetAngles)) {
+        if (this.bustUsePose && this.faceTrackPoseMissCount === 1 && ((this.roiTracker && this.roiTracker.initialized) || this.faceTrackTargetAngles)) {
           return { hold: true };
         }
 
@@ -1266,18 +1312,8 @@ export default {
           }
           // Step 4: ROI トラッカーもロストしたらフェイルセーフで自動ズームアウトし Step 1 へ復帰
           if (roiRes && roiRes.lost && roiRes.lostCount >= 3) {
-            this.roiTracker.reset();
-            this.roiWorldPoint = null;
-            this.roiLastFov = null;
-            this.roiStepCount = 0;
-            this.faceTrackBustMode = 'recover';
-            this.faceTrackDetected = false;
-            this.faceTrackTargetAngles = null;
-            if (this.faceTrackAutoZoom) {
-              this.faceTrackTargetFov = Math.min(this.maxFov, Math.max(this.correctedFov, 75));
-              this.needsUpdate = true;
-            }
-            return null;
+            this.triggerBustZoomOutRecovery();
+            return { recovered: true };
           }
         }
 
@@ -1300,6 +1336,9 @@ export default {
       runDetection()
         .then(result => {
           if (!this.isFaceTracking || this.faceTrackTargetType !== requestedType) return;
+          if (result && result.recovered) {
+            return;
+          }
           if (result && result.hold) {
             this.faceTrackDetected = true;
             return;
@@ -1322,6 +1361,32 @@ export default {
           if (Math.abs(rawErrX) >= errThreshold || Math.abs(rawErrY) >= errThreshold) {
             const exactTarget = this.screenToTargetSpherical(face.cx, face.cy, sourceCam, orbitRadius);
             if (exactTarget) {
+              // カメラアングルの激しい振動・急変を監視し、不安定時は一旦ズームアウトして再検出する
+              if (requestedType === 'bust' && this.faceTrackTargetAngles) {
+                let dT = exactTarget.theta - this.faceTrackTargetAngles.theta;
+                while (dT > Math.PI) dT -= Math.PI * 2;
+                while (dT < -Math.PI) dT += Math.PI * 2;
+                const dP = exactTarget.phi - this.faceTrackTargetAngles.phi;
+                const stepAng = Math.hypot(dT, dP);
+
+                let instab = this.faceTrackInstabilityScore * 0.72;
+                if (stepAng > 0.14) {
+                  instab += 1.3;
+                } else if (this.faceTrackLastDelta) {
+                  const dot = dT * this.faceTrackLastDelta.dT + dP * this.faceTrackLastDelta.dP;
+                  if (dot < 0 && stepAng > 0.03) {
+                    instab += 1.25;
+                  }
+                }
+                this.faceTrackInstabilityScore = Math.min(5, instab);
+                this.faceTrackLastDelta = { dT, dP };
+
+                if (this.faceTrackInstabilityScore >= 2.6) {
+                  this.triggerBustZoomOutRecovery();
+                  return;
+                }
+              }
+
               // ROI 初動は急発進を抑えるためブレンド率を低く抑える
               const blend = result.useRealCam ? (result.isWarmup ? 0.18 : 0.35) : 0.65;
               if (this.faceTrackTargetAngles) {
@@ -1336,6 +1401,8 @@ export default {
                 this.faceTrackTargetAngles = exactTarget;
               }
             }
+          } else if (requestedType === 'bust') {
+            this.faceTrackInstabilityScore *= 0.72;
           }
 
           // ROI 追従中はサイズ揺れによるズーム暴れを防ぐため自動ズーム更新をホールド
@@ -1429,14 +1496,15 @@ export default {
         }
       }
 
-      if (this.faceTrackAutoZoom && typeof this.faceTrackTargetFov === 'number') {
+      if ((this.faceTrackAutoZoom || this.faceTrackBustMode === 'recover') && typeof this.faceTrackTargetFov === 'number') {
         const diffFov = this.faceTrackTargetFov - cam.fov;
         const fovDist = Math.abs(diffFov);
         if (fovDist > 0.15) {
           // ズームも距離に応じた緩やかな加減速＋最大変化速度制限
           const uFov = Math.min(1, fovDist / 25);
           const adaptiveZoomGain = 0.28 + 1.15 * Math.pow(uFov, 1.3);
-          const zoomSpeed = Math.max(0.2, Math.min(3.0, Number(this.faceTrackZoomSpeed) || 0.8));
+          const baseZoomSpeed = Math.max(0.2, Math.min(3.0, Number(this.faceTrackZoomSpeed) || 0.8));
+          const zoomSpeed = this.faceTrackBustMode === 'recover' ? Math.max(1.5, baseZoomSpeed) : baseZoomSpeed;
           const fovAlpha = 1 - Math.exp(-zoomSpeed * adaptiveZoomGain * dt);
           const maxFovStep = (4 + zoomSpeed * 8) * dt;
           const stepFov = Math.sign(diffFov) * Math.min(Math.abs(diffFov * fovAlpha), maxFovStep);
