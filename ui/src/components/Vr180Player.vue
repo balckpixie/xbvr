@@ -1732,7 +1732,10 @@ export default {
 
       const detW = Math.min(320, w);
       const detH = Math.min(240, h);
-      const detectFov = Math.max(cam.fov, 85);
+      const cfg = this.paneTrack[targetPane];
+      // 顔追従時は顔が大きく鮮明に映るよう過剰な広角化(85°)を避け、骨格系のみ85°広角パスを使う
+      const minDetectFov = (cfg && cfg.targetType === 'face') ? 62 : 85;
+      const detectFov = Math.max(cam.fov, minDetectFov);
       const detectAspect = detW / detH;
 
       detectCam.position.copy(cam.position);
@@ -1996,8 +1999,14 @@ export default {
             this.updateDebugPoseFromBox(pane, face, sourceCam, cfg.bustMode);
           }
 
-          const rawErrX = face.cx - 0.5;
-          const rawErrY = face.cy - 0.5;
+          const { cam: liveCam } = this.getFaceTrackCameraAndControls(pane);
+          const liveFov = liveCam ? liveCam.fov : this.currentFov;
+          const liveTan = Math.tan((Math.max(5, liveFov) * Math.PI) / 360);
+          const srcTan = Math.tan((Math.max(5, sourceCam.fov) * Math.PI) / 360);
+          const fovScale = result.useRealCam ? 1 : (srcTan / Math.max(1e-4, liveTan));
+
+          const rawErrX = (face.cx - 0.5) * fovScale;
+          const rawErrY = (face.cy - 0.5) * fovScale;
           const errThreshold = result.useRealCam ? (result.isWarmup ? 0.035 : 0.025) : 0.015;
           if (Math.abs(rawErrX) >= errThreshold || Math.abs(rawErrY) >= errThreshold) {
             const exactTarget = this.screenToTargetSpherical(face.cx, face.cy, sourceCam, orbitRadius);
@@ -2038,14 +2047,10 @@ export default {
           }
 
           // ROI 追従中はサイズ揺れによるズーム暴れを防ぐため自動ズーム更新をホールド
-          if (!result.useRealCam && this.faceTrackAutoZoom && face.height > 0.02) {
+          if (!result.useRealCam && this.faceTrackAutoZoom && face.height > 0.01) {
             // 広角検出時は実カメラFOVでの見かけサイズへ換算してから平滑化
-            const { cam: liveCam } = this.getFaceTrackCameraAndControls(pane);
-            const liveFov = liveCam ? liveCam.fov : this.currentFov;
             const liveAspect = liveCam ? Math.max(0.4, liveCam.aspect || 1) : 1;
             const srcAspect = Math.max(0.4, sourceCam.aspect || 1);
-            const liveTan = Math.tan((Math.max(5, liveFov) * Math.PI) / 360);
-            const srcTan = Math.tan((Math.max(5, sourceCam.fov) * Math.PI) / 360);
             const scaleRatio = srcTan / Math.max(1e-4, liveTan);
             const apparentHeight = result.useRealCam
               ? face.height
@@ -2062,12 +2067,14 @@ export default {
               : rt.smoothHeight * 0.72 + apparentSize * 0.28;
 
             const targetRatio = Math.max(0.15, Math.min(0.90, Number(cfg.targetRatio) || 0.45));
-            const deadzone = Math.max(0.03, Math.min(0.25, Number(this.faceTrackZoomDeadzone) || 0.12));
+            const baseDeadzone = Math.max(0.03, Math.min(0.25, Number(this.faceTrackZoomDeadzone) || 0.12));
+            const deadzone = requestedType === 'face' ? Math.min(baseDeadzone, 0.08) : baseDeadzone;
+            const triggerNeeded = requestedType === 'face' ? 2 : 3;
             const sizeDiff = Math.abs(rt.smoothHeight - targetRatio);
 
             if (sizeDiff >= deadzone) {
               rt.zoomTriggerCount += 1;
-              if (rt.zoomTriggerCount >= 3) {
+              if (rt.zoomTriggerCount >= triggerNeeded) {
                 if (this.isDistortionCorrected) {
                   // ゆがみ補正モード: まず距離ズーム(FOV=correctedFov固定)を最優先し、範囲外の時のみFOVを調整する
                   const baseFov = Math.max(this.minFov, Math.min(this.maxFov, Number(this.correctedFov) || 50));
