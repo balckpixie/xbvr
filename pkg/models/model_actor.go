@@ -518,15 +518,15 @@ func QueryActors(r RequestActorList, enablePreload bool) ResponseActorList {
 				case 0:
 					clauses = append(clauses, "("+expr+" <= 0)")
 				case 1:
-					clauses = append(clauses, "("+expr+" > 0 AND "+expr+" < 1.5)")
+					clauses = append(clauses, "("+expr+" > 0 AND "+expr+" < 2)")
 				case 2:
-					clauses = append(clauses, "("+expr+" >= 1.5 AND "+expr+" < 2.5)")
+					clauses = append(clauses, "("+expr+" >= 2 AND "+expr+" < 3)")
 				case 3:
-					clauses = append(clauses, "("+expr+" >= 2.5 AND "+expr+" < 3.5)")
+					clauses = append(clauses, "("+expr+" >= 3 AND "+expr+" < 4)")
 				case 4:
-					clauses = append(clauses, "("+expr+" >= 3.5 AND "+expr+" < 4.5)")
+					clauses = append(clauses, "("+expr+" >= 4 AND "+expr+" < 5)")
 				case 5:
-					clauses = append(clauses, "("+expr+" >= 4.5)")
+					clauses = append(clauses, "("+expr+" = 5)")
 				}
 			}
 			if len(clauses) > 0 {
