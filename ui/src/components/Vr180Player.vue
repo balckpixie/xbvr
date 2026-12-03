@@ -1590,12 +1590,19 @@ export default {
 
       // 2. 下側・寝姿勢判定 (カメラが水平より約12°以上下向き、または胴体が横向き)
       const isHorizontalLying = !!(poseMeta && poseMeta.isHorizontalLying);
+      const forwardLean = (poseMeta && typeof poseMeta.forwardLean === 'number')
+        ? Math.max(0, Math.min(1, poseMeta.forwardLean))
+        : 0;
       const phiDeg = (cur.phi * 180) / Math.PI;
-      const belowBlend = isHorizontalLying
+      let belowBlend = isHorizontalLying
         ? 1
         : Math.max(0, Math.min(1, (78 - phiDeg) / 12)); // 78°->0, 66°->1 で滑らかに切替
+      // 前かがみ姿勢時は寝姿勢の上め補正を抑え、下方向への補正を優先する
+      if (!isHorizontalLying && forwardLean > 0) {
+        belowBlend *= (1 - forwardLean * 0.85);
+      }
       if (belowBlend <= 0) {
-        return frontOffset;
+        return Math.min(0.55, frontOffset + forwardLean * 0.08);
       }
 
       // 寝姿勢ロジック: 横向き寝は基準値維持、仰向け/うつ伏せで奥行き圧縮されているほど上め(基準の76%〜100%)に補正
@@ -1609,7 +1616,8 @@ export default {
         lyingOffset = base - (base - minLying) * comp;
       }
 
-      return Math.max(0.15, Math.min(0.55, frontOffset * (1 - belowBlend) + lyingOffset * belowBlend));
+      const blended = frontOffset * (1 - belowBlend) + lyingOffset * belowBlend;
+      return Math.max(0.15, Math.min(0.55, blended + forwardLean * 0.08 * (1 - belowBlend)));
     },
     /**
      * 基準角度からカメラが大きく動いたか判定する（rad）

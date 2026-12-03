@@ -362,16 +362,49 @@ export async function detectBustByPose (canvas, lastCenter = null, verticalOffse
     const torsoToShoulderRatio = hipVis >= 0.30
       ? Math.hypot(hx - sx, hy - sy) / shoulderW
       : 1.5
+
+    // 前かがみ度合い (0.0〜1.0): 通常姿勢で肩が腰より手前にある / 胴体・顔が下方向に圧縮されている場合を検出
+    let forwardLean = 0
+    if (!isInverted && !isHorizontalLying) {
+      const shZ = ((lSh.z ?? 0) + (rSh.z ?? 0)) * 0.5
+      if (hipVis >= 0.30) {
+        const hipZ = ((lHip.z ?? 0) + (rHip.z ?? 0)) * 0.5
+        const zLeanNorm = (hipZ - shZ) / Math.max(0.08, shoulderW)
+        const zScore = Math.max(0, Math.min(1, (zLeanNorm - 0.18) / 0.60))
+        const torsoCompScore = Math.max(0, Math.min(1, (1.25 - torsoToShoulderRatio) / 0.65))
+        let headDropScore = 0
+        if (nose && noseVis >= 0.35) {
+          const headHeightNorm = (sy - nose.y) / shoulderW
+          headDropScore = Math.max(0, Math.min(1, (0.45 - headHeightNorm) / 0.40))
+        }
+        // z差（肩が腰より手前）または、胴体圧縮＋頭下がりの組み合わせで前かがみを判定
+        forwardLean = Math.max(
+          zScore,
+          Math.min(1, torsoCompScore * 0.55 + headDropScore * 0.65)
+        )
+      } else if (nose && noseVis >= 0.35) {
+        const headHeightNorm = (sy - nose.y) / shoulderW
+        const headDropScore = Math.max(0, Math.min(1, (0.40 - headHeightNorm) / 0.40))
+        const headForwardZ = (shZ - (nose.z ?? shZ)) / Math.max(0.08, shoulderW)
+        const headZScore = Math.max(0, Math.min(1, (headForwardZ - 0.10) / 0.45))
+        forwardLean = Math.max(headDropScore * 0.85, Math.min(1, headDropScore * 0.5 + headZScore * 0.5))
+      }
+    }
+
     const vOffset = resolveOffset(isInverted, {
       isInverted,
       isHorizontalLying,
-      torsoToShoulderRatio
+      torsoToShoulderRatio,
+      forwardLean
     })
 
     let cx, cy, bustHeight
     if (hipVis >= 0.30) {
       cx = sx + (hx - sx) * vOffset
       cy = sy + (hy - sy) * vOffset
+      if (forwardLean > 0.01) {
+        cy += shoulderW * (0.22 * forwardLean)
+      }
       const torsoH = Math.hypot(hx - sx, hy - sy)
       bustHeight = Math.max(shoulderW * 0.55, torsoH * 0.38)
     } else {
@@ -387,6 +420,9 @@ export async function detectBustByPose (canvas, lastCenter = null, verticalOffse
       const scale = vOffset / 0.30
       cx = sx + downX * shoulderW * (0.42 * scale)
       cy = sy + downY * shoulderW * (0.42 * scale)
+      if (forwardLean > 0.01) {
+        cy += shoulderW * (0.18 * forwardLean)
+      }
       bustHeight = shoulderW * 0.55
     }
 
