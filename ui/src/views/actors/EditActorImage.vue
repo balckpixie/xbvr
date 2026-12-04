@@ -235,6 +235,16 @@
                 <button
                   type="button"
                   class="action-btn is-neutral"
+                  :disabled="selectableFilteredSearchImages.length === 0"
+                  @click="selectAllFilteredSearchImages()"
+                  title="表示中の画像をすべて選択"
+                >
+                  <b-icon pack="mdi" icon="select-all" size="is-small" />
+                  <span>Select All</span>
+                </button>
+                <button
+                  type="button"
+                  class="action-btn is-neutral"
                   :disabled="SelectMultipleImage.length === 0"
                   @click="resetSelection"
                 >
@@ -438,13 +448,29 @@
                   <b-icon pack="mdi" icon="filter-off-outline" size="is-large" class="mb-2" />
                   <span>{{ isAnalyzingSearch ? '条件に一致する画像を解析中です...' : 'フィルタ条件に一致する画像がありません' }}</span>
                 </div>
-                <vue-select-image
-                  v-show="!isSearching && filteredSearchImages.length > 0"
-                  ref="vueSelectImage"
-                  :data-images="filteredSearchImages"
-                  :is-multiple="true"
-                  @onselectmultipleimage="onSelectMultipleImage"
-                />
+                <ul v-else class="vue-select-image__wrapper">
+                  <li
+                    v-for="imgItem in filteredSearchImages"
+                    :key="imgItem.id"
+                    class="vue-select-image__item"
+                  >
+                    <div
+                      class="vue-select-image__thumbnail"
+                      :class="{
+                        'vue-select-image__thumbnail--selected': isSearchImageSelected(imgItem.id),
+                        'vue-select-image__thumbnail--disabled': !!imgItem.disabled
+                      }"
+                      @click="toggleSearchImageSelection(imgItem)"
+                    >
+                      <img
+                        :src="imgItem.src"
+                        :alt="imgItem.alt || ''"
+                        class="vue-select-image__img"
+                        @error="onSearchImageError($event, imgItem)"
+                      />
+                    </div>
+                  </li>
+                </ul>
               </div>
             </template>
 
@@ -653,7 +679,6 @@ import ky from 'ky'
 import GlobalEvents from 'vue-global-events'
 import ListEditor from '../../components/ListEditor'
 import VueLoadImage from 'vue-load-image'
-import VueSelectImage from 'vue-select-image'
 import { extractFaceCropsFromImage, extractBodyCropsFromImage } from '../../utils/faceTracker'
 import { classifySearchImage } from '../../utils/imageClassifier'
 
@@ -663,7 +688,7 @@ const SiteEnum = Object.freeze({
 
 export default {
   name: 'EditActorImage',
-  components: { VueLoadImage, ListEditor, GlobalEvents, VueSelectImage },
+  components: { VueLoadImage, ListEditor, GlobalEvents },
   data () {
     const actor = Object.assign({}, this.$store.state.overlay.actoreditimage.actor)
 
@@ -810,6 +835,9 @@ export default {
         if (f.text === 'exclude' && t.hasText) return false
         return true
       })
+    },
+    selectableFilteredSearchImages () {
+      return this.filteredSearchImages.filter(img => !img.disabled)
     }
   },
   watch: {
@@ -1412,7 +1440,7 @@ export default {
         this.carouselSlide = 0
         if (selectedId != null) {
           const target = this.getImages.find(img => img.id === selectedId)
-          if (target) target.disabled = true
+          if (target) this.$set(target, 'disabled', true)
         }
         this.resetSelection()
       })
@@ -1431,7 +1459,7 @@ export default {
         this.syncUpdatedActor(data)
         if (selectedId != null) {
           const target = this.getImages.find(img => img.id === selectedId)
-          if (target) target.disabled = true
+          if (target) this.$set(target, 'disabled', true)
         }
         this.resetSelection()
       })
@@ -1452,27 +1480,40 @@ export default {
         }
         this.SelectMultipleImage.forEach(selected => {
           const target = this.getImages.find(img => img.id === selected.id)
-          if (target) target.disabled = true
+          if (target) this.$set(target, 'disabled', true)
         })
         this.resetSelection()
       })
     },
     resetSelection () {
-      if (this.$refs.vueSelectImage) {
-        this.$refs.vueSelectImage.resetMultipleSelection()
-      }
       this.SelectMultipleImage = []
     },
-    onSelectMultipleImage (selected) {
-      const arr = []
-      for (let i = 0; i < selected.length; i++) {
-        const id = selected[i].id
-        const found = this.getImages.find(img => img.id === id)
-        if (found) {
-          arr.push({ id: id, url: found.src })
-        }
+    isSearchImageSelected (id) {
+      return this.SelectMultipleImage.some(item => item.id === id)
+    },
+    toggleSearchImageSelection (imgItem) {
+      if (!imgItem || imgItem.disabled) return
+      const idx = this.SelectMultipleImage.findIndex(item => item.id === imgItem.id)
+      if (idx === -1) {
+        this.SelectMultipleImage.push({ id: imgItem.id, url: imgItem.src })
+      } else {
+        this.SelectMultipleImage.splice(idx, 1)
       }
-      this.SelectMultipleImage = arr
+    },
+    selectAllFilteredSearchImages () {
+      this.SelectMultipleImage = this.selectableFilteredSearchImages.map(img => ({
+        id: img.id,
+        url: img.src
+      }))
+    },
+    onSearchImageError (e, imgItem) {
+      if (e && e.target) {
+        const li = e.target.closest('li')
+        if (li) li.style.display = 'none'
+      }
+      if (imgItem && imgItem.id != null && !this.searchImageTags[imgItem.id]) {
+        this.$set(this.searchImageTags, imgItem.id, { broken: true })
+      }
     },
     getImageURL (u, size) {
       if (!u) return '/ui/images/blank_female_profile.png'
