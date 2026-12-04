@@ -771,6 +771,11 @@ function createPaneRuntime () {
     lastOnnxHitAt: 0,
     lastOnnxWorldPoint: null,
     vzoneStablePoseAnchor: null,
+    initialSearchPending: false,
+    initialMissCount: 0,
+    pendingRestoreTargetType: null,
+    pendingRestoreAt: 0,
+    pendingRestoreBodyDetectedAt: 0,
     poseMissCount: 0,
     poseSpikeCount: 0,
     poseRecoverCount: 0,
@@ -1510,9 +1515,20 @@ export default {
       this.paneRuntime[targetPane].pauseUntil = 0;
       this.syncRearMeshForTracking();
       if (cfg.enabled) {
+        this.armInitialBodyFallback(targetPane);
         this.needsUpdate = true;
       }
       this.handleMouseMove();
+    },
+    armInitialBodyFallback(pane = null) {
+      const targetPane = pane || this.selectedTrackPane;
+      const cfg = this.paneTrack[targetPane];
+      const rt = this.paneRuntime[targetPane];
+      if (!cfg || !rt || !cfg.enabled) return;
+      if (cfg.targetType === 'face' || cfg.targetType === 'mouth' || cfg.targetType === 'bust' || cfg.targetType === 'vzone') {
+        rt.initialSearchPending = true;
+        rt.initialMissCount = 0;
+      }
     },
     getDefaultRatioForType(type, pane = null) {
       const cfg = this.paneTrack[pane || this.selectedTrackPane];
@@ -1555,6 +1571,17 @@ export default {
     },
     getBadgeLabelForPane(paneKey) {
       const cfg = this.paneTrack[paneKey] || this.paneTrack.left;
+      const rt = this.paneRuntime[paneKey];
+      if (cfg.targetType === 'body' && rt && rt.pendingRestoreTargetType) {
+        const targetNames = {
+          face: '顔',
+          mouth: '口',
+          bust: 'バスト',
+          vzone: 'Vゾーン'
+        };
+        const nextName = targetNames[rt.pendingRestoreTargetType] || rt.pendingRestoreTargetType;
+        return `全身探索 → ${nextName}`;
+      }
       if (cfg.targetType === 'face') return '顔追従';
       if (cfg.targetType === 'mouth') return '口追従';
       const prefix = cfg.targetType === 'body'
@@ -1639,6 +1666,9 @@ export default {
       cfg.targetRatio = this.getDefaultRatioForType(next, targetPane);
       cfg.targetType = next;
       this.resetTrackingRuntimeState(targetPane);
+      if (cfg.enabled) {
+        this.armInitialBodyFallback(targetPane);
+      }
       this.needsUpdate = true;
     },
     toggleBustEngine(engine, targetType = this.faceTrackTargetType) {
@@ -1659,7 +1689,7 @@ export default {
       this.resetTrackingRuntimeState('right');
       this.needsUpdate = true;
     },
-    resetTrackingRuntimeState(pane = null) {
+    resetTrackingRuntimeState(pane = null, preservePendingRestore = false) {
       const targetPane = pane || this.selectedTrackPane;
       const cfg = this.paneTrack[targetPane];
       const rt = this.paneRuntime[targetPane];
@@ -1668,6 +1698,13 @@ export default {
       rt.lastCenter = null;
       rt.smoothHeight = null;
       rt.zoomTriggerCount = 0;
+      rt.initialSearchPending = false;
+      rt.initialMissCount = 0;
+      if (!preservePendingRestore) {
+        rt.pendingRestoreTargetType = null;
+        rt.pendingRestoreAt = 0;
+        rt.pendingRestoreBodyDetectedAt = 0;
+      }
       rt.poseMissCount = 0;
       rt.poseSpikeCount = 0;
       rt.poseRecoverCount = 0;
@@ -2229,6 +2266,21 @@ export default {
       const requestedType = cfg.targetType;
       const debugOnly = !cfg.enabled;
 
+      // 初期未検出による一時的な全身探索から数秒後に元のターゲットへ戻る
+      if (cfg.enabled && requestedType === 'body' && rt.pendingRestoreTargetType) {
+        const elapsedTotal = now - (rt.pendingRestoreAt || now);
+        const elapsedAfterBody = rt.pendingRestoreBodyDetectedAt ? (now - rt.pendingRestoreBodyDetectedAt) : 0;
+        if ((rt.pendingRestoreBodyDetectedAt && elapsedAfterBody >= 2500) || elapsedTotal >= 4000) {
+          const restoreType = rt.pendingRestoreTargetType;
+          this.resetTrackingRuntimeState(pane);
+          cfg.targetType = restoreType;
+          cfg.targetRatio = this.getDefaultRatioForType(restoreType, pane);
+          this.faceTrackBusy = false;
+          this.needsUpdate = true;
+          return;
+        }
+      }
+
       const runDetection = async () => {
         if (debugOnly) {
           const debugPoseRes = await detectBodyByPose(this.faceTrackCanvas, rt.lastCenter);
@@ -2532,12 +2584,33 @@ export default {
           }
           if (!result || !result.box) {
             cfg.detected = false;
+            // 顔・口・胸・Vゾーンの開始直後に見つからない場合は一度全身モードへ切り替えて全体から捉え直す
+            if (
+              rt.initialSearchPending &&
+              (requestedType === 'face' || requestedType === 'mouth' || requestedType === 'bust' || requestedType === 'vzone')
+            ) {
+              rt.initialMissCount += 1;
+              if (rt.initialMissCount >= 2) {
+                rt.pendingRestoreTargetType = requestedType;
+                rt.pendingRestoreAt = performance.now();
+                rt.pendingRestoreBodyDetectedAt = 0;
+                this.resetTrackingRuntimeState(pane, true);
+                cfg.targetType = 'body';
+                cfg.targetRatio = this.getDefaultRatioForType('body', pane);
+                this.needsUpdate = true;
+              }
+            }
             return;
           }
           const face = result.box;
           const sourceCam = result.useRealCam ? realCamSnapshot : wideCamSnapshot;
 
           cfg.detected = true;
+          rt.initialSearchPending = false;
+          rt.initialMissCount = 0;
+          if (requestedType === 'body' && rt.pendingRestoreTargetType && !rt.pendingRestoreBodyDetectedAt) {
+            rt.pendingRestoreBodyDetectedAt = performance.now();
+          }
           if (!result.useRealCam) {
             rt.lastCenter = { cx: face.cx, cy: face.cy };
           }
