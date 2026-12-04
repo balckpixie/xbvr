@@ -2692,18 +2692,19 @@ export default {
             const apparentHeight = result.useRealCam
               ? face.height
               : face.height * scaleRatio;
-            // 全身・Vゾーン追従時は縦だけでなく横幅も表示エリア内に収まるよう実効サイズを算出
+            // 全身・上半身は横幅も収める、Vゾーンは横幅に引っ張られすぎないよう係数を抑える
             let apparentSize = apparentHeight;
             if ((requestedType === 'body' || requestedType === 'upper' || requestedType === 'vzone') && face.width > 0.02) {
               const apparentWidth = face.width * scaleRatio * (srcAspect / liveAspect);
-              apparentSize = Math.max(apparentHeight, apparentWidth);
+              const widthFactor = requestedType === 'vzone' ? 0.72 : 1.0;
+              apparentSize = Math.max(apparentHeight, apparentWidth * widthFactor);
             }
             if (cfg.bustMode === 'onnx') {
-              // ONNX は露出部位のみのタイトな枠になるため、姿勢推定の枠相当にスケール補正する
+              // ONNX は露出部位のみのタイトな枠になるため補正するが、近距離で元々大きい枠が過大評価されないよう上乗せ上限を設ける
               if (requestedType === 'bust') {
-                apparentSize *= 1.38;
+                apparentSize = Math.min(apparentSize * 1.38, apparentSize + 0.14);
               } else if (requestedType === 'vzone') {
-                apparentSize *= 1.55;
+                apparentSize = Math.min(apparentSize * 1.55, apparentSize + 0.14);
               }
             }
 
@@ -2753,13 +2754,16 @@ export default {
                     const neededFovZoom = targetTotalZoom / minDistZoom;
                     const desiredTan = baseTan / Math.max(1e-4, neededFovZoom);
                     const desiredFov = (2 * Math.atan(desiredTan) * 180) / Math.PI;
-                    rt.targetFov = Math.max(this.minFov, Math.min(this.maxFov, desiredFov));
+                    // 自動ズームアウト時の視野角は歪みと極小化を防ぐため基準FOV+16°(最低66°)までに制限する
+                    const autoZoomMaxFov = Math.min(this.maxFov, Math.max(baseFov + 16, 66));
+                    rt.targetFov = Math.max(this.minFov, Math.min(autoZoomMaxFov, desiredFov));
                   }
                 } else {
                   rt.targetDist = null;
                   const desiredTan = liveTan * (rt.smoothHeight / targetRatio);
                   const desiredFov = (2 * Math.atan(desiredTan) * 180) / Math.PI;
-                  rt.targetFov = Math.max(this.minFov, Math.min(this.maxFov, desiredFov));
+                  const autoZoomMaxFov = Math.min(this.maxFov, Math.max(Number(this.defaultFov) + 8, 83));
+                  rt.targetFov = Math.max(this.minFov, Math.min(autoZoomMaxFov, desiredFov));
                 }
               }
             } else {
