@@ -54,7 +54,10 @@
 
     <!-- 画像下フッタ（画像に被らないタイトル・メタ情報） -->
     <div class="prime-card-footer">
-      <div class="prime-actor-name" :title="actor.name">{{ actor.name }}</div>
+      <div class="prime-actor-header">
+        <div class="prime-actor-name" :title="actor.name">{{ actor.name }}</div>
+        <span v-if="actor.cup_size" class="prime-actor-cup" :title="`カップサイズ: ${actor.cup_size}`">{{ actor.cup_size }}</span>
+      </div>
       <div v-if="actor.furigana" class="prime-actor-furigana" :title="actor.furigana">{{ actor.furigana }}</div>
       <div class="prime-meta-row">
         <span>{{ actor.scenes ? actor.scenes.length : 0 }} scenes</span>
@@ -423,7 +426,17 @@ export default {
     border-top: 1px solid rgba(255, 255, 255, 0.06);
   }
 
+  .prime-actor-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    min-width: 0;
+  }
+
   .prime-actor-name {
+    flex: 1;
+    min-width: 0;
     font-size: 0.86rem;
     font-weight: 700;
     color: #ffffff;
@@ -431,6 +444,18 @@ export default {
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  .prime-actor-cup {
+    flex-shrink: 0;
+    font-size: 0.68rem;
+    font-weight: 700;
+    line-height: 1;
+    padding: 2px 5px;
+    border-radius: 4px;
+    color: #f9a8d4;
+    background: rgba(236, 72, 153, 0.16);
+    border: 1px solid rgba(236, 72, 153, 0.42);
   }
 
   .prime-actor-furigana {
