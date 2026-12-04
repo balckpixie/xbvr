@@ -98,69 +98,73 @@
               </div>
             </div>
 
-            <!-- メイン画像ステージ -->
-            <div v-if="images.length > 0" class="actor-stage" @wheel.prevent="onStageWheel">
-              <button
-                type="button"
-                class="stage-nav-btn is-left"
-                :disabled="carouselSlide <= 0"
-                @click="prevSlide"
-                aria-label="Previous image"
-              >
-                &#10094;
-              </button>
-              <img
-                :src="getImageURL(currentSlideUrl, '700,fit')"
-                class="stage-main-img"
-                alt="Actor Image"
-              />
-              <button
-                type="button"
-                class="stage-nav-btn is-right"
-                :disabled="carouselSlide >= images.length - 1"
-                @click="nextSlide"
-                aria-label="Next image"
-              >
-                &#10095;
-              </button>
-            </div>
-            <div v-else class="actor-stage is-empty">
-              <b-icon pack="mdi" icon="image-off-outline" size="is-large" class="mb-2" />
-              <span>登録されている画像はありません。右側の Search から追加できます。</span>
-            </div>
-
-            <!-- サムネイルストリップ -->
-            <div v-if="images.length > 0" class="actor-thumbs" ref="actorThumbsRef">
-              <div
-                v-for="(imgUrl, i) in images"
-                :key="`${imgUrl}-${i}`"
-                class="actor-thumb-item"
-                :class="{ 'is-active': carouselSlide === i, 'is-broken': isBrokenImage(imgUrl) }"
-                @click="selectSlide(i)"
-              >
-                <span v-if="isBrokenImage(imgUrl)" class="thumb-broken-badge" title="リンク切れ">!</span>
-                <vue-load-image>
-                  <img slot="image" :src="getIndicatorURL(i)" alt="Thumb" />
-                  <img slot="preloader" src="/ui/images/blank.png" alt="Loading" />
-                  <img slot="error" src="/ui/images/blank_female_profile.png" alt="Error" />
-                </vue-load-image>
-              </div>
-            </div>
-
-            <!-- 現在の Main / Face プレビュー -->
-            <div class="current-images-preview">
-              <div class="preview-card">
-                <div class="preview-label">{{ $t('Main Image') }}</div>
-                <div class="preview-img-box">
-                  <img v-if="actor.image_url" :src="actor.image_url" alt="Main Image" />
-                  <span v-else class="preview-empty">未設定</span>
+            <div class="left-pane-body">
+              <!-- 左側: 現在の Main / Face プレビュー（上下配置） -->
+              <div class="current-images-preview">
+                <div class="preview-card">
+                  <div class="preview-label">{{ $t('Main Image') }}</div>
+                  <div class="preview-img-box">
+                    <img v-if="actor.image_url" :src="actor.image_url" alt="Main Image" />
+                    <span v-else class="preview-empty">未設定</span>
+                  </div>
+                </div>
+                <div class="preview-card">
+                  <div class="preview-label">{{ $t('Face Image') }}</div>
+                  <div class="preview-img-box">
+                    <img v-if="actor.face_image_url" :src="actor.face_image_url" alt="Face Image" />
+                    <span v-else class="preview-empty">未設定</span>
+                  </div>
                 </div>
               </div>
-              <div class="preview-card">
-                <div class="preview-label">{{ $t('Face Image') }}</div>
-                <div class="preview-img-box">
-                  <img v-if="actor.face_image_url" :src="actor.face_image_url" alt="Face Image" />
-                  <span v-else class="preview-empty">未設定</span>
+
+              <!-- 右側: メイン画像ステージ & サムネイルストリップ -->
+              <div class="actor-gallery-area">
+                <div v-if="images.length > 0" class="actor-stage" @wheel.prevent="onStageWheel">
+                  <button
+                    type="button"
+                    class="stage-nav-btn is-left"
+                    :disabled="carouselSlide <= 0"
+                    @click="prevSlide"
+                    aria-label="Previous image"
+                  >
+                    &#10094;
+                  </button>
+                  <img
+                    :src="getImageURL(currentSlideUrl, '700,fit')"
+                    class="stage-main-img"
+                    alt="Actor Image"
+                  />
+                  <button
+                    type="button"
+                    class="stage-nav-btn is-right"
+                    :disabled="carouselSlide >= images.length - 1"
+                    @click="nextSlide"
+                    aria-label="Next image"
+                  >
+                    &#10095;
+                  </button>
+                </div>
+                <div v-else class="actor-stage is-empty">
+                  <b-icon pack="mdi" icon="image-off-outline" size="is-large" class="mb-2" />
+                  <span>登録されている画像はありません。右側の Search から追加できます。</span>
+                </div>
+
+                <!-- サムネイルストリップ -->
+                <div v-if="images.length > 0" class="actor-thumbs" ref="actorThumbsRef">
+                  <div
+                    v-for="(imgUrl, i) in images"
+                    :key="`${imgUrl}-${i}`"
+                    class="actor-thumb-item"
+                    :class="{ 'is-active': carouselSlide === i, 'is-broken': isBrokenImage(imgUrl) }"
+                    @click="selectSlide(i)"
+                  >
+                    <span v-if="isBrokenImage(imgUrl)" class="thumb-broken-badge" title="リンク切れ">!</span>
+                    <vue-load-image>
+                      <img slot="image" :src="getIndicatorURL(i)" alt="Thumb" />
+                      <img slot="preloader" src="/ui/images/blank.png" alt="Loading" />
+                      <img slot="error" src="/ui/images/blank_female_profile.png" alt="Error" />
+                    </vue-load-image>
+                  </div>
                 </div>
               </div>
             </div>
@@ -2062,18 +2066,38 @@ export default {
   object-fit: cover;
 }
 
+.left-pane-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 0.6rem;
+  overflow: hidden;
+}
+
+.actor-gallery-area {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
 .current-images-preview {
-  flex-shrink: 0;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
+  flex: 0 0 148px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   gap: 0.5rem;
 }
 
 .preview-card {
+  flex: 1;
+  min-height: 0;
   background: #1b1e25;
   border: 1px solid #2d313d;
   border-radius: 6px;
-  padding: 0.35rem 0.5rem;
+  padding: 0.35rem 0.45rem;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2081,13 +2105,15 @@ export default {
 }
 
 .preview-label {
+  flex-shrink: 0;
   font-size: 0.72rem;
   font-weight: 600;
   color: #9ca3af;
 }
 
 .preview-img-box {
-  height: 92px;
+  flex: 1;
+  min-height: 0;
   width: 100%;
   display: flex;
   align-items: center;
