@@ -308,19 +308,69 @@ export function getForwardLeanCupMultiplier (cupSize) {
   return 1 + cupFactor * 0.85
 }
 
+function resolveVerticalOffset (verticalOffsetRatio, isInverted, poseMeta, fallback = 0.30) {
+  const raw = typeof verticalOffsetRatio === 'function'
+    ? verticalOffsetRatio(isInverted, poseMeta)
+    : verticalOffsetRatio
+  return Math.max(0.10, Math.min(0.55, Number(raw) || fallback))
+}
+
+function analyzeTorsoPoseMeta (lm, lSh, rSh, lHip, rHip, shoulderW, sx, sy, hx, hy, hipVis, canvas, cupSize) {
+  const nose = lm[0]
+  const noseVis = nose ? (nose.visibility ?? 0) : 0
+  let isInverted = false
+  if (hipVis >= 0.30) {
+    isInverted = hy < sy - shoulderW * 0.15
+  } else if (nose && noseVis >= 0.35) {
+    isInverted = nose.y > sy + shoulderW * 0.12
+  }
+
+  const isHorizontalLying = hipVis >= 0.30 && Math.abs(hx - sx) > Math.abs(hy - sy) * 1.15
+  const torsoToShoulderRatio = hipVis >= 0.30
+    ? Math.hypot(hx - sx, hy - sy) / shoulderW
+    : 1.5
+
+  let forwardLean = 0
+  if (!isInverted && !isHorizontalLying) {
+    const shZ = ((lSh.z ?? 0) + (rSh.z ?? 0)) * 0.5
+    const aspectRatio = canvas.height / Math.max(1, canvas.width)
+    if (hipVis >= 0.30) {
+      const hipZ = ((lHip.z ?? 0) + (rHip.z ?? 0)) * 0.5
+      const dz = hipZ - shZ
+      const torso2dWidthUnit = Math.hypot(hx - sx, (hy - sy) * aspectRatio)
+      const leanAngleDeg = dz > 0
+        ? (Math.atan2(dz, Math.max(1e-4, torso2dWidthUnit)) * 180) / Math.PI
+        : 0
+      if (leanAngleDeg >= 50 && torsoToShoulderRatio < 1.38) {
+        forwardLean = Math.max(0, Math.min(1, (leanAngleDeg - 50) / 28))
+      }
+    } else if (nose && noseVis >= 0.35) {
+      const headHeightNorm = (sy - nose.y) / shoulderW
+      const headForwardZ = (shZ - (nose.z ?? shZ)) / Math.max(0.08, shoulderW)
+      if (headHeightNorm <= 0.14 && headForwardZ >= 0.32) {
+        const dropPart = Math.max(0, Math.min(1, (0.14 - headHeightNorm) / 0.30))
+        const zPart = Math.max(0, Math.min(1, (headForwardZ - 0.32) / 0.45))
+        forwardLean = Math.min(1, dropPart * 0.5 + zPart * 0.5)
+      }
+    }
+  }
+
+  const cupMultiplier = getForwardLeanCupMultiplier(cupSize)
+  return {
+    isInverted,
+    isHorizontalLying,
+    torsoToShoulderRatio,
+    forwardLean,
+    cupMultiplier
+  }
+}
+
 export async function detectBustByPose (canvas, lastCenter = null, verticalOffsetRatio = 0.30, cupSize = '') {
   if (!canvas || canvas.width === 0 || canvas.height === 0) return null
   const landmarker = await getPoseLandmarker()
   const result = landmarker.detect(canvas)
   const poses = result && Array.isArray(result.landmarks) ? result.landmarks : []
   if (poses.length === 0) return null
-
-  const resolveOffset = (isInverted, poseMeta) => {
-    const raw = typeof verticalOffsetRatio === 'function'
-      ? verticalOffsetRatio(isInverted, poseMeta)
-      : verticalOffsetRatio
-    return Math.max(0.10, Math.min(0.55, Number(raw) || 0.30))
-  }
 
   let best = null
   let bestRank = -Infinity
@@ -373,57 +423,9 @@ export async function detectBustByPose (canvas, lastCenter = null, verticalOffse
       continue
     }
 
-    // 逆立ち状態（頭が下で体が上）の判定
-    const nose = lm[0]
-    const noseVis = nose ? (nose.visibility ?? 0) : 0
-    let isInverted = false
-    if (hipVis >= 0.30) {
-      isInverted = hy < sy - shoulderW * 0.15
-    } else if (nose && noseVis >= 0.35) {
-      isInverted = nose.y > sy + shoulderW * 0.12
-    }
-
-    const isHorizontalLying = hipVis >= 0.30 && Math.abs(hx - sx) > Math.abs(hy - sy) * 1.15
-    const torsoToShoulderRatio = hipVis >= 0.30
-      ? Math.hypot(hx - sx, hy - sy) / shoulderW
-      : 1.5
-
-    // 前かがみ度合い (0.0〜1.0): 通常姿勢(50°未満)では補正を行わず、50°以上の前かがみ時のみ有効化する
-    let forwardLean = 0
-    if (!isInverted && !isHorizontalLying) {
-      const shZ = ((lSh.z ?? 0) + (rSh.z ?? 0)) * 0.5
-      const aspectRatio = canvas.height / Math.max(1, canvas.width)
-      if (hipVis >= 0.30) {
-        const hipZ = ((lHip.z ?? 0) + (rHip.z ?? 0)) * 0.5
-        const dz = hipZ - shZ
-        const torso2dWidthUnit = Math.hypot(hx - sx, (hy - sy) * aspectRatio)
-        const leanAngleDeg = dz > 0
-          ? (Math.atan2(dz, Math.max(1e-4, torso2dWidthUnit)) * 180) / Math.PI
-          : 0
-        // 50°以上前かがみかつ2D胴体長がある程度圧縮されている場合のみ前かがみと判定
-        if (leanAngleDeg >= 50 && torsoToShoulderRatio < 1.38) {
-          forwardLean = Math.max(0, Math.min(1, (leanAngleDeg - 50) / 28))
-        }
-      } else if (nose && noseVis >= 0.35) {
-        // 腰が見えない場合は、顔が肩の高さ付近まで下がりかつ頭が大きく手前に出ている深い前かがみ(50°相当以上)のみ対象
-        const headHeightNorm = (sy - nose.y) / shoulderW
-        const headForwardZ = (shZ - (nose.z ?? shZ)) / Math.max(0.08, shoulderW)
-        if (headHeightNorm <= 0.14 && headForwardZ >= 0.32) {
-          const dropPart = Math.max(0, Math.min(1, (0.14 - headHeightNorm) / 0.30))
-          const zPart = Math.max(0, Math.min(1, (headForwardZ - 0.32) / 0.45))
-          forwardLean = Math.min(1, dropPart * 0.5 + zPart * 0.5)
-        }
-      }
-    }
-
-    const cupMultiplier = getForwardLeanCupMultiplier(cupSize)
-    const vOffset = resolveOffset(isInverted, {
-      isInverted,
-      isHorizontalLying,
-      torsoToShoulderRatio,
-      forwardLean,
-      cupMultiplier
-    })
+    const poseMeta = analyzeTorsoPoseMeta(lm, lSh, rSh, lHip, rHip, shoulderW, sx, sy, hx, hy, hipVis, canvas, cupSize)
+    const { isInverted, forwardLean, cupMultiplier } = poseMeta
+    const vOffset = resolveVerticalOffset(verticalOffsetRatio, isInverted, poseMeta, 0.30)
 
     let cx, cy, bustHeight
     if (hipVis >= 0.30) {
@@ -486,7 +488,9 @@ async function detectUpperRangeByPose (canvas, lastCenter = null, options = {}) 
     includeElbows = true,
     includeHips = true,
     torsoHipRatio = 0.88,
-    shoulderDownRatio = 1.15
+    shoulderDownRatio = 1.15,
+    verticalOffsetRatio = null,
+    cupSize = ''
   } = options
   const landmarker = await getPoseLandmarker()
   const result = landmarker.detect(canvas)
@@ -556,11 +560,21 @@ async function detectUpperRangeByPose (canvas, lastCenter = null, options = {}) 
         minY = Math.min(minY, hy - shoulderW * 0.15)
         maxY = Math.max(maxY, sy + (hy - sy) * torsoHipRatio, hy)
       } else {
-        // 胸下まで（胴体方向の torsoHipRatio 位置）
+        // 胸下まで（胸位置オフセットと自動補正を反映）
+        let effectiveHipRatio = torsoHipRatio
+        let forwardLeanBoost = 0
+        if (verticalOffsetRatio != null) {
+          const poseMeta = analyzeTorsoPoseMeta(lm, lSh, rSh, lHip, rHip, shoulderW, sx, sy, hx, hy, hipVis, canvas, cupSize)
+          const vOffset = resolveVerticalOffset(verticalOffsetRatio, poseMeta.isInverted, poseMeta, 0.45)
+          effectiveHipRatio = Math.max(0.25, Math.min(0.82, vOffset + 0.16))
+          if (poseMeta.forwardLean > 0.01) {
+            forwardLeanBoost = shoulderW * (0.18 * poseMeta.cupMultiplier * poseMeta.forwardLean)
+          }
+        }
         const torsoDx = hx - sx
         const torsoDy = hy - sy
-        const chestBotX = sx + torsoDx * torsoHipRatio
-        const chestBotY = sy + torsoDy * torsoHipRatio
+        const chestBotX = sx + torsoDx * effectiveHipRatio
+        const chestBotY = sy + torsoDy * effectiveHipRatio + forwardLeanBoost
         minX = Math.min(minX, chestBotX - shoulderW * 0.45)
         maxX = Math.max(maxX, chestBotX + shoulderW * 0.45)
         minY = Math.min(minY, chestBotY - shoulderW * 0.15)
@@ -579,8 +593,18 @@ async function detectUpperRangeByPose (canvas, lastCenter = null, options = {}) 
         downX = -downX
         downY = -downY
       }
-      const estBotX = sx + downX * shoulderW * shoulderDownRatio
-      const estBotY = sy + downY * shoulderW * shoulderDownRatio
+      let effectiveDownRatio = shoulderDownRatio
+      let forwardLeanBoost = 0
+      if (!includeHips && verticalOffsetRatio != null) {
+        const poseMeta = analyzeTorsoPoseMeta(lm, lSh, rSh, lHip, rHip, shoulderW, sx, sy, 0, 0, hipVis, canvas, cupSize)
+        const vOffset = resolveVerticalOffset(verticalOffsetRatio, poseMeta.isInverted, poseMeta, 0.45)
+        effectiveDownRatio = Math.max(0.32, (vOffset / 0.30) * 0.42 + 0.14)
+        if (poseMeta.forwardLean > 0.01) {
+          forwardLeanBoost = shoulderW * (0.15 * poseMeta.cupMultiplier * poseMeta.forwardLean)
+        }
+      }
+      const estBotX = sx + downX * shoulderW * effectiveDownRatio
+      const estBotY = sy + downY * shoulderW * effectiveDownRatio + forwardLeanBoost
       minX = Math.min(minX, estBotX - shoulderW * 0.5)
       maxX = Math.max(maxX, estBotX + shoulderW * 0.5)
       maxY = Math.max(maxY, estBotY)
@@ -626,12 +650,14 @@ export async function detectUpperBodyByPose (canvas, lastCenter = null) {
   })
 }
 
-export async function detectBustTopByPose (canvas, lastCenter = null) {
+export async function detectBustTopByPose (canvas, lastCenter = null, verticalOffsetRatio = 0.45, cupSize = '') {
   return detectUpperRangeByPose(canvas, lastCenter, {
     includeElbows: false,
     includeHips: false,
-    torsoHipRatio: 0.48,
-    shoulderDownRatio: 0.62
+    torsoHipRatio: 0.61,
+    shoulderDownRatio: 0.77,
+    verticalOffsetRatio,
+    cupSize
   })
 }
 

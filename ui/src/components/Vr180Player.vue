@@ -270,14 +270,14 @@
                 class="face-mini-btn tuning-target-btn"
                 :class="{ 'is-active': faceTrackTargetType === 'busttop' }"
                 @click.stop="setFaceTrackTargetType('busttop')"
-                title="顔から胸まで (バストトップ)"
+                title="顔から胸まで (バストアップ)"
               >
                 <svg class="tuning-target-svg" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
                   <circle cx="12" cy="6.5" r="3.1" fill="none" stroke="currentColor" stroke-width="1.9" />
                   <path d="M6.0 17.5 C6.5 13.5 8.8 12.0 12.0 12.0 C15.2 12.0 17.5 13.5 18.0 17.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
                   <path d="M6.2 17.8 Q12.0 20.5 17.8 17.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
                 </svg>
-                <span>バストトップ</span>
+                <span>バストアップ</span>
               </button>
               <button
                 type="button"
@@ -303,8 +303,8 @@
             </div>
           </div>
 
-          <div v-if="faceTrackTargetType === 'bust' || faceTrackTargetType === 'vzone'" class="tuning-subcard">
-            <div class="zoom-tuning-label">
+          <div v-if="faceTrackTargetType === 'bust' || faceTrackTargetType === 'vzone' || faceTrackTargetType === 'busttop'" class="tuning-subcard">
+            <div v-if="faceTrackTargetType === 'bust' || faceTrackTargetType === 'vzone'" class="zoom-tuning-label">
               <span>{{ faceTrackTargetType === 'vzone' ? 'Vゾーン検出方式' : 'バスト検出方式' }}</span>
               <div class="face-tuning-toggles">
                 <button
@@ -326,7 +326,11 @@
               </div>
             </div>
 
-            <div v-if="faceTrackTargetType === 'bust'" class="zoom-tuning-row mt-2 mb-0">
+            <div
+              v-if="faceTrackTargetType === 'bust' || faceTrackTargetType === 'busttop'"
+              class="zoom-tuning-row mb-0"
+              :class="{ 'mt-2': faceTrackTargetType === 'bust' }"
+            >
               <div class="zoom-tuning-label">
                 <span>胸位置オフセット (上下)</span>
                 <div class="face-tuning-toggles">
@@ -517,13 +521,13 @@
             </svg>
           </button>
 
-          <!-- バストトップ(顔から胸まで)自動追従 -->
+          <!-- バストアップ(顔から胸まで)自動追従 -->
           <button
             type="button"
             class="track-dock-btn"
             :class="{ 'is-active': paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'busttop' }"
             @click.stop="toggleTrackingMode('busttop', dock.pane)"
-            :title="`${dock.label ? dock.label + ': ' : ''}${paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'busttop' ? 'バストトップ自動追従 ON (クリックでOFF)' : 'バストトップ自動追従 OFF (クリックでON)'}`"
+            :title="`${dock.label ? dock.label + ': ' : ''}${paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'busttop' ? 'バストアップ自動追従 ON (クリックでOFF)' : 'バストアップ自動追従 OFF (クリックでON)'}`"
           >
             <svg class="bust-icon-svg" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
               <circle cx="12" cy="6.5" r="3.1" fill="none" stroke="currentColor" stroke-width="1.9" />
@@ -1208,7 +1212,7 @@ export default {
     targetSizeLabel() {
       if (this.faceTrackTargetType === 'body') return '全身サイズ目標 (ズーム率)';
       if (this.faceTrackTargetType === 'upper') return '上半身サイズ目標 (ズーム率)';
-      if (this.faceTrackTargetType === 'busttop') return 'バストトップサイズ目標 (ズーム率)';
+      if (this.faceTrackTargetType === 'busttop') return 'バストアップサイズ目標 (ズーム率)';
       if (this.faceTrackTargetType === 'vzone') return 'Vゾーンサイズ目標 (ズーム率)';
       if (this.faceTrackTargetType === 'bust') return 'バストサイズ目標 (ズーム率)';
       if (this.faceTrackTargetType === 'mouth') return '口サイズ目標 (ズーム率)';
@@ -1631,7 +1635,7 @@ export default {
         : (cfg.targetType === 'upper'
             ? '上半身追従'
             : (cfg.targetType === 'busttop'
-                ? 'バストトップ追従'
+                ? 'バストアップ追従'
                 : (cfg.targetType === 'vzone' ? 'Vゾーン追従' : 'バスト追従')));
       if (cfg.bustMode === 'roi') return `${prefix}(追従)`;
       if (cfg.bustMode === 'face') return `${prefix}(顔)`;
@@ -2414,7 +2418,7 @@ export default {
           }
         }
 
-        // Step 1: 広角パス上で MediaPipe PoseLandmarker を実行（ONNX が使用できない・未検出時のフォールバック、または全身/上半身/バストトップ用）
+        // Step 1: 広角パス上で MediaPipe PoseLandmarker を実行（ONNX が使用できない・未検出時のフォールバック、または全身/上半身/バストアップ用）
         const usePoseEngine = requestedType === 'body' || requestedType === 'upper' || requestedType === 'busttop' || ((requestedType === 'bust' || requestedType === 'vzone') && usePoseForTarget);
         if (usePoseEngine) {
           let poseResult = null;
@@ -2423,7 +2427,12 @@ export default {
           } else if (requestedType === 'upper') {
             poseResult = await detectUpperBodyByPose(this.faceTrackCanvas, rt.lastCenter);
           } else if (requestedType === 'busttop') {
-            poseResult = await detectBustTopByPose(this.faceTrackCanvas, rt.lastCenter);
+            poseResult = await detectBustTopByPose(
+              this.faceTrackCanvas,
+              rt.lastCenter,
+              (isInverted, poseMeta) => this.getEffectiveBustOffset(pane, isInverted, poseMeta),
+              this.resolvedActorCupSize
+            );
           } else if (requestedType === 'vzone') {
             poseResult = await detectVzoneByPose(this.faceTrackCanvas, rt.lastCenter);
           } else {
@@ -2737,7 +2746,7 @@ export default {
             const apparentHeight = result.useRealCam
               ? face.height
               : face.height * scaleRatio;
-            // 全身・上半身・バストトップは横幅も収める、Vゾーンは横幅に引っ張られすぎないよう係数を抑える
+            // 全身・上半身・バストアップは横幅も収める、Vゾーンは横幅に引っ張られすぎないよう係数を抑える
             let apparentSize = apparentHeight;
             if ((requestedType === 'body' || requestedType === 'upper' || requestedType === 'busttop' || requestedType === 'vzone') && face.width > 0.02) {
               const apparentWidth = face.width * scaleRatio * (srcAspect / liveAspect);
