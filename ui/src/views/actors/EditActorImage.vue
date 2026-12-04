@@ -386,6 +386,44 @@
                 </div>
               </div>
 
+              <!-- 検索結果フィルタバー -->
+              <div v-if="getImages.length > 0 || isAnalyzingSearch" class="search-filter-toolbar">
+                <div class="search-filter-pills">
+                  <button
+                    v-for="f in searchFilterDefs"
+                    :key="f.key"
+                    type="button"
+                    class="search-filter-btn"
+                    :class="`is-${searchFilters[f.key]}`"
+                    @click="cycleSearchFilter(f.key)"
+                    :title="`${f.label}: クリックで「指定なし → のみ → 除外」を切替`"
+                  >
+                    <b-icon pack="mdi" :icon="f.icon" size="is-small" />
+                    <span>{{ f.label }}</span>
+                    <span class="filter-mode-label">
+                      {{ searchFilters[f.key] === 'only' ? 'のみ' : (searchFilters[f.key] === 'exclude' ? '除外' : '全て') }}
+                    </span>
+                    <span class="filter-count-badge">{{ searchFilterCounts[f.key] }}</span>
+                  </button>
+                  <button
+                    v-if="hasActiveSearchFilter"
+                    type="button"
+                    class="search-filter-reset-btn"
+                    @click="resetSearchFilters"
+                  >
+                    解除
+                  </button>
+                </div>
+                <div class="face-detect-status">
+                  <span v-if="isAnalyzingSearch">
+                    解析中: {{ searchAnalyzeProgress.done }} / {{ searchAnalyzeProgress.total }} 枚
+                  </span>
+                  <span v-else-if="searchAnalyzeProgress.total > 0">
+                    表示: {{ filteredSearchImages.length }} / {{ getImages.length }} 件
+                  </span>
+                </div>
+              </div>
+
               <!-- 検索結果グリッド -->
               <div class="search-results-area" ref="searchResultsRef">
                 <div v-if="isSearching" class="search-empty-state">
@@ -396,10 +434,14 @@
                   <b-icon pack="mdi" icon="image-search-outline" size="is-large" class="mb-2" />
                   <span>キーワードを選択して Search を押してください</span>
                 </div>
+                <div v-else-if="filteredSearchImages.length === 0" class="search-empty-state">
+                  <b-icon pack="mdi" icon="filter-off-outline" size="is-large" class="mb-2" />
+                  <span>{{ isAnalyzingSearch ? '条件に一致する画像を解析中です...' : 'フィルタ条件に一致する画像がありません' }}</span>
+                </div>
                 <vue-select-image
-                  v-show="!isSearching && getImages.length > 0"
+                  v-show="!isSearching && filteredSearchImages.length > 0"
                   ref="vueSelectImage"
-                  :data-images="getImages"
+                  :data-images="filteredSearchImages"
                   :is-multiple="true"
                   @onselectmultipleimage="onSelectMultipleImage"
                 />
@@ -613,6 +655,7 @@ import ListEditor from '../../components/ListEditor'
 import VueLoadImage from 'vue-load-image'
 import VueSelectImage from 'vue-select-image'
 import { extractFaceCropsFromImage, extractBodyCropsFromImage } from '../../utils/faceTracker'
+import { classifySearchImage } from '../../utils/imageClassifier'
 
 const SiteEnum = Object.freeze({
   BING: 'Bing'
@@ -673,7 +716,22 @@ export default {
       isDetectingBodies: false,
       isSavingBodyCrop: false,
       bodyDetectLoaded: false,
-      bodyDetectProgress: { done: 0, total: 0 }
+      bodyDetectProgress: { done: 0, total: 0 },
+      searchFilters: {
+        face: 'all',
+        nude: 'all',
+        swimsuit: 'all',
+        text: 'all'
+      },
+      searchFilterDefs: [
+        { key: 'face', label: '顔写真', icon: 'face-recognition' },
+        { key: 'nude', label: '裸', icon: 'eye-outline' },
+        { key: 'swimsuit', label: '水着', icon: 'swim' },
+        { key: 'text', label: '文字', icon: 'format-text' }
+      ],
+      searchImageTags: {},
+      isAnalyzingSearch: false,
+      searchAnalyzeProgress: { done: 0, total: 0 }
     }
   },
   computed: {
@@ -718,6 +776,40 @@ export default {
     selectedBodyCrops () {
       const idSet = new Set(this.selectedBodyCropIds)
       return this.bodyCropCandidates.filter(c => idSet.has(c.id))
+    },
+    hasActiveSearchFilter () {
+      return Object.values(this.searchFilters).some(v => v !== 'all')
+    },
+    searchFilterCounts () {
+      const counts = { face: 0, nude: 0, swimsuit: 0, text: 0 }
+      this.getImages.forEach(img => {
+        const t = this.searchImageTags[img.id]
+        if (!t || t.broken) return
+        if (t.isFacePhoto) counts.face += 1
+        if (t.isNude) counts.nude += 1
+        if (t.isSwimsuit) counts.swimsuit += 1
+        if (t.hasText) counts.text += 1
+      })
+      return counts
+    },
+    filteredSearchImages () {
+      if (!this.hasActiveSearchFilter) {
+        return this.getImages
+      }
+      const f = this.searchFilters
+      return this.getImages.filter(img => {
+        const t = this.searchImageTags[img.id]
+        if (!t || t.broken) return false
+        if (f.face === 'only' && !t.isFacePhoto) return false
+        if (f.face === 'exclude' && t.isFacePhoto) return false
+        if (f.nude === 'only' && !t.isNude) return false
+        if (f.nude === 'exclude' && t.isNude) return false
+        if (f.swimsuit === 'only' && !t.isSwimsuit) return false
+        if (f.swimsuit === 'exclude' && t.isSwimsuit) return false
+        if (f.text === 'only' && !t.hasText) return false
+        if (f.text === 'exclude' && t.hasText) return false
+        return true
+      })
     }
   },
   watch: {
@@ -769,6 +861,7 @@ export default {
   beforeDestroy () {
     this._faceDetectRunId = (this._faceDetectRunId || 0) + 1
     this._bodyDetectRunId = (this._bodyDetectRunId || 0) + 1
+    this._searchAnalyzeRunId = (this._searchAnalyzeRunId || 0) + 1
     if (this._imgObserver) {
       this._imgObserver.disconnect()
       this._imgObserver = null
@@ -1317,8 +1410,9 @@ export default {
       }).json().then(data => {
         this.syncUpdatedActor(data)
         this.carouselSlide = 0
-        if (selectedId != null && this.getImages[selectedId - 1]) {
-          this.getImages[selectedId - 1].disabled = true
+        if (selectedId != null) {
+          const target = this.getImages.find(img => img.id === selectedId)
+          if (target) target.disabled = true
         }
         this.resetSelection()
       })
@@ -1335,8 +1429,9 @@ export default {
         }
       }).json().then(data => {
         this.syncUpdatedActor(data)
-        if (selectedId != null && this.getImages[selectedId - 1]) {
-          this.getImages[selectedId - 1].disabled = true
+        if (selectedId != null) {
+          const target = this.getImages.find(img => img.id === selectedId)
+          if (target) target.disabled = true
         }
         this.resetSelection()
       })
@@ -1372,8 +1467,9 @@ export default {
       const arr = []
       for (let i = 0; i < selected.length; i++) {
         const id = selected[i].id
-        if (this.getImages[id - 1]) {
-          arr.push({ id: id, url: this.getImages[id - 1].src })
+        const found = this.getImages.find(img => img.id === id)
+        if (found) {
+          arr.push({ id: id, url: found.src })
         }
       }
       this.SelectMultipleImage = arr
@@ -1391,9 +1487,64 @@ export default {
       }
       return '/ui/images/blank_female_profile.png'
     },
+    cycleSearchFilter (key) {
+      const order = ['all', 'only', 'exclude']
+      const cur = this.searchFilters[key] || 'all'
+      const next = order[(order.indexOf(cur) + 1) % order.length]
+      this.$set(this.searchFilters, key, next)
+      this.resetSelection()
+    },
+    resetSearchFilters () {
+      this.searchFilters = { face: 'all', nude: 'all', swimsuit: 'all', text: 'all' }
+      this.resetSelection()
+    },
+    async analyzeSearchResults (images) {
+      const runId = (this._searchAnalyzeRunId || 0) + 1
+      this._searchAnalyzeRunId = runId
+      this.searchImageTags = {}
+      this.searchAnalyzeProgress = { done: 0, total: Array.isArray(images) ? images.length : 0 }
+      if (!Array.isArray(images) || images.length === 0) {
+        this.isAnalyzingSearch = false
+        return
+      }
+
+      this.isAnalyzingSearch = true
+      try {
+        const batchSize = 3
+        for (let i = 0; i < images.length; i += batchSize) {
+          if (this._isDestroyed || this._searchAnalyzeRunId !== runId) return
+          const batch = images.slice(i, i + batchSize)
+          const loadedImgs = await Promise.all(
+            batch.map(async item => ({
+              item,
+              img: await this.loadImageElement(item.src, '700,fit')
+            }))
+          )
+          for (const { item, img } of loadedImgs) {
+            if (this._isDestroyed || this._searchAnalyzeRunId !== runId) return
+            if (!img) {
+              this.$set(this.searchImageTags, item.id, { broken: true })
+            } else {
+              const tags = await classifySearchImage(img)
+              if (this._isDestroyed || this._searchAnalyzeRunId !== runId) return
+              this.$set(this.searchImageTags, item.id, tags)
+            }
+            this.searchAnalyzeProgress.done += 1
+          }
+        }
+      } finally {
+        if (!this._isDestroyed && this._searchAnalyzeRunId === runId) {
+          this.isAnalyzingSearch = false
+        }
+      }
+    },
     scrapeActorImage (site, val) {
       this.resetSelection()
+      this._searchAnalyzeRunId = (this._searchAnalyzeRunId || 0) + 1
       this.getImages = []
+      this.searchImageTags = {}
+      this.searchAnalyzeProgress = { done: 0, total: 0 }
+      this.isAnalyzingSearch = false
       this.isSearching = true
       ky.post('/api_custom/images/searchImage', {
         json: {
@@ -1403,7 +1554,11 @@ export default {
           site: site
         }
       }).json().then(data => {
-        this.getImages = (data && Array.isArray(data.images)) ? data.images : []
+        const imgs = (data && Array.isArray(data.images)) ? data.images : []
+        this.getImages = imgs
+        if (imgs.length > 0) {
+          this.analyzeSearchResults(imgs)
+        }
       }).catch(() => {
         this.getImages = []
       }).finally(() => {
@@ -2175,6 +2330,85 @@ export default {
 
 .body-type-badge.is-knee {
   background: rgba(217, 119, 6, 0.88);
+}
+
+.search-filter-toolbar {
+  flex-shrink: 0;
+  background: #1b1e25;
+  border: 1px solid #2d313d;
+  border-radius: 8px;
+  padding: 0.4rem 0.65rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.search-filter-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-wrap: wrap;
+}
+
+.search-filter-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid #353945;
+  background: #232732;
+  color: #d1d5db;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.search-filter-btn:hover {
+  background: #2f3544;
+  color: #ffffff;
+}
+
+.search-filter-btn.is-only {
+  background: rgba(121, 87, 213, 0.25);
+  border-color: #7957d5;
+  color: #f3e8ff;
+}
+
+.search-filter-btn.is-exclude {
+  background: rgba(239, 68, 68, 0.2);
+  border-color: #ef4444;
+  color: #fecaca;
+}
+
+.filter-mode-label {
+  font-size: 0.68rem;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.28);
+}
+
+.filter-count-badge {
+  font-size: 0.68rem;
+  color: #9ca3af;
+}
+
+.search-filter-reset-btn {
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid #4b5563;
+  background: transparent;
+  color: #9ca3af;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+
+.search-filter-reset-btn:hover {
+  color: #ffffff;
+  border-color: #6b7280;
 }
 
 .face-crop-card:hover {

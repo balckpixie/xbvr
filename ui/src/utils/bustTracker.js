@@ -55,7 +55,21 @@ function nms (boxes, iouThreshold = 0.45) {
   return kept
 }
 
-export async function detectBestBust (canvas, lastCenter = null) {
+export const NUDENET_CLASSES = Object.freeze({
+  FEMALE_GENITALIA_COVERED: 0,
+  FACE_FEMALE: 1,
+  BUTTOCKS_EXPOSED: 2,
+  FEMALE_BREAST_EXPOSED: 3,
+  FEMALE_GENITALIA_EXPOSED: 4,
+  MALE_BREAST_EXPOSED: 5,
+  ANUS_EXPOSED: 6,
+  BELLY_COVERED: 8,
+  BELLY_EXPOSED: 13,
+  FEMALE_BREAST_COVERED: 16,
+  BUTTOCKS_COVERED: 17
+})
+
+async function runNudeNetInference (canvas) {
   if (!canvas || canvas.width === 0 || canvas.height === 0) return null
   const session = await getBustSession()
 
@@ -93,9 +107,43 @@ export async function detectBestBust (canvas, lastCenter = null) {
   const output = results[outName]
   if (!output || !output.data || !output.dims || output.dims.length < 3) return null
 
-  const data = output.data
-  const numAnchors = output.dims[2]
-  const scale = maxSize / MODEL_SIZE
+  return {
+    data: output.data,
+    numChannels: output.dims[1],
+    numAnchors: output.dims[2],
+    srcW,
+    srcH,
+    scale: maxSize / MODEL_SIZE
+  }
+}
+
+/**
+ * NudeNet v3 の全クラスについて画像内の最大信頼度スコアを返す
+ * @param {HTMLCanvasElement} canvas
+ * @returns {Promise<Object<number, number>|null>}
+ */
+export async function detectNudeNetMaxScores (canvas) {
+  const inf = await runNudeNetInference(canvas)
+  if (!inf) return null
+  const { data, numChannels, numAnchors } = inf
+  const numClasses = numChannels - 4
+  const maxScores = {}
+  for (let c = 0; c < numClasses; c++) {
+    const offset = (4 + c) * numAnchors
+    let maxVal = 0
+    for (let i = 0; i < numAnchors; i++) {
+      const s = data[offset + i]
+      if (s > maxVal) maxVal = s
+    }
+    maxScores[c] = maxVal
+  }
+  return maxScores
+}
+
+export async function detectBestBust (canvas, lastCenter = null) {
+  const inf = await runNudeNetInference(canvas)
+  if (!inf) return null
+  const { data, numAnchors, srcW, srcH, scale } = inf
   const scoreOffset = (4 + BREAST_EXPOSED_CLASS_ID) * numAnchors
 
   const rawBoxes = []
