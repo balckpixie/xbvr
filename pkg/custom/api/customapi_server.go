@@ -110,7 +110,12 @@ func BuildMagicPacket(hw net.HardwareAddr) ([]byte, error) {
 	return packet, nil
 }
 
-func collectBroadcastTargets(broadcastAddr string, port int) []string {
+type broadcastTarget struct {
+	localIP net.IP
+	remote  string
+}
+
+func collectBroadcastTargets(broadcastAddr string, port int) []broadcastTarget {
 	if port <= 0 || port > 65535 {
 		port = 9
 	}
@@ -120,19 +125,24 @@ func collectBroadcastTargets(broadcastAddr string, port int) []string {
 	}
 
 	seen := map[string]struct{}{}
-	var targets []string
-	addTarget := func(ip string) {
-		target := net.JoinHostPort(ip, strconv.Itoa(port))
-		if _, ok := seen[target]; !ok {
-			seen[target] = struct{}{}
-			targets = append(targets, target)
+	var targets []broadcastTarget
+	addTarget := func(localIP net.IP, ip string) {
+		remote := net.JoinHostPort(ip, strconv.Itoa(port))
+		localStr := ""
+		if localIP != nil {
+			localStr = localIP.String()
+		}
+		key := localStr + "->" + remote
+		if _, ok := seen[key]; !ok {
+			seen[key] = struct{}{}
+			targets = append(targets, broadcastTarget{localIP: localIP, remote: remote})
 		}
 	}
 
-	addTarget(addr)
+	addTarget(nil, addr)
 
-	// When using global broadcast, also send to each local IPv4 interface's directed broadcast
-	// so multi-NIC hosts (especially on Windows) deliver the packet on the target LAN.
+	// When using global broadcast, also send from each active IPv4 interface to its directed broadcast
+	// so multi-NIC Windows hosts (e.g. with WSL/Hyper-V/VPN) transmit the packet on the physical LAN.
 	if addr == "255.255.255.255" {
 		ifaces, err := net.Interfaces()
 		if err == nil {
@@ -157,7 +167,8 @@ func collectBroadcastTargets(broadcastAddr string, port int) []string {
 					for i := 0; i < 4; i++ {
 						bcast[i] = ip4[i] | ^ipNet.Mask[i]
 					}
-					addTarget(bcast.String())
+					addTarget(ip4, bcast.String())
+					addTarget(ip4, "255.255.255.255")
 				}
 			}
 		}
@@ -176,23 +187,28 @@ func sendMagicPacket(macStr, broadcastAddr string, port int) error {
 		return err
 	}
 
-	conn, err := net.ListenPacket("udp4", ":0")
-	if err != nil {
-		return fmt.Errorf("UDPソケットの作成に失敗しました: %w", err)
-	}
-	defer conn.Close()
-
 	targets := collectBroadcastTargets(broadcastAddr, port)
 	var lastErr error
 	sentCount := 0
 	for _, target := range targets {
-		udpAddr, err := net.ResolveUDPAddr("udp4", target)
+		udpAddr, err := net.ResolveUDPAddr("udp4", target.remote)
 		if err != nil {
 			lastErr = err
 			continue
 		}
-		if _, err := conn.WriteTo(packet, udpAddr); err != nil {
+		var laddr *net.UDPAddr
+		if target.localIP != nil {
+			laddr = &net.UDPAddr{IP: target.localIP, Port: 0}
+		}
+		conn, err := net.DialUDP("udp4", laddr, udpAddr)
+		if err != nil {
 			lastErr = err
+			continue
+		}
+		_, writeErr := conn.Write(packet)
+		conn.Close()
+		if writeErr != nil {
+			lastErr = writeErr
 			continue
 		}
 		sentCount++

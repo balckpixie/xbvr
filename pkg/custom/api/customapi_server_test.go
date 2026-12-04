@@ -96,3 +96,9 @@ func TestGetDiskSpace(t *testing.T) {
 		t.Fatalf("expected freeBytes (%d) <= totalBytes (%d)", free, total)
 	}
 }
+
+func TestSendMagicPacket(t *testing.T) {
+	if err := sendMagicPacket("AA:BB:CC:DD:EE:FF", "255.255.255.255", 9); err != nil {
+		t.Fatalf("sendMagicPacket failed: %v", err)
+	}
+}

@@ -258,8 +258,14 @@ export default {
         if (e.response) {
           try {
             const errData = await e.response.json()
-            if (errData && errData.error) msg = errData.error
-          } catch (_) {}
+            if (errData && errData.error) {
+              msg = errData.error
+            } else {
+              msg = `${msg} (HTTP ${e.response.status})`
+            }
+          } catch (_) {
+            msg = `${msg} (HTTP ${e.response.status})`
+          }
         }
         this.$buefy.toast.open({ message: msg, type: 'is-danger' })
       } finally {
