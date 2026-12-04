@@ -1,4 +1,4 @@
-import * as ort from 'onnxruntime-web/wasm'
+import * as ort from 'onnxruntime-web'
 
 const MODEL_SIZE = 320
 const BREAST_EXPOSED_CLASS_ID = 3 // NudeNet v3: "FEMALE_BREAST_EXPOSED"
@@ -13,9 +13,25 @@ async function getBustSession () {
   sessionPromise = (async () => {
     ort.env.wasm.wasmPaths = '/ui/onnx/'
     ort.env.wasm.numThreads = 1
-    return await ort.InferenceSession.create('/ui/onnx/320n.onnx', {
+
+    const hasWebGpu = typeof navigator !== 'undefined' && !!navigator.gpu
+    if (hasWebGpu) {
+      try {
+        const session = await ort.InferenceSession.create('/ui/onnx/320n.onnx', {
+          executionProviders: ['webgpu']
+        })
+        console.info('[bustTracker] ONNX session initialized with WebGPU')
+        return session
+      } catch (err) {
+        console.warn('[bustTracker] WebGPU unavailable, falling back to WASM:', err)
+      }
+    }
+
+    const session = await ort.InferenceSession.create('/ui/onnx/320n.onnx', {
       executionProviders: ['wasm']
     })
+    console.info('[bustTracker] ONNX session initialized with WASM')
+    return session
   })().catch(err => {
     console.error('[bustTracker] Failed to initialize ONNX session:', err)
     sessionPromise = null
