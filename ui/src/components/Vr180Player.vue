@@ -238,18 +238,6 @@
               <button
                 type="button"
                 class="face-mini-btn tuning-target-btn"
-                :class="{ 'is-active': faceTrackTargetType === 'upper' }"
-                @click.stop="setFaceTrackTargetType('upper')"
-              >
-                <svg class="tuning-target-svg" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-                  <circle cx="12" cy="6.5" r="3.2" fill="none" stroke="currentColor" stroke-width="1.9" />
-                  <path d="M5.0 20.5 C5.4 15.0 8.0 12.5 12.0 12.5 C16.0 12.5 18.6 15.0 19.0 20.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
-                </svg>
-                <span>上半身</span>
-              </button>
-              <button
-                type="button"
-                class="face-mini-btn tuning-target-btn"
                 :class="{ 'is-active': faceTrackTargetType === 'bust' }"
                 @click.stop="setFaceTrackTargetType('bust')"
               >
@@ -276,6 +264,18 @@
                   <path d="M12.0 16.5 L12.0 21.0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
                 </svg>
                 <span>Vゾーン</span>
+              </button>
+              <button
+                type="button"
+                class="face-mini-btn tuning-target-btn"
+                :class="{ 'is-active': faceTrackTargetType === 'upper' }"
+                @click.stop="setFaceTrackTargetType('upper')"
+              >
+                <svg class="tuning-target-svg" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                  <circle cx="12" cy="6.5" r="3.2" fill="none" stroke="currentColor" stroke-width="1.9" />
+                  <path d="M5.0 20.5 C5.4 15.0 8.0 12.5 12.0 12.5 C16.0 12.5 18.6 15.0 19.0 20.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+                </svg>
+                <span>上半身</span>
               </button>
               <button
                 type="button"
@@ -469,20 +469,6 @@
             </svg>
           </button>
 
-          <!-- 上半身(バストアップ)自動追従 -->
-          <button
-            type="button"
-            class="track-dock-btn"
-            :class="{ 'is-active': paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'upper' }"
-            @click.stop="toggleTrackingMode('upper', dock.pane)"
-            :title="`${dock.label ? dock.label + ': ' : ''}${paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'upper' ? '上半身自動追従 ON (クリックでOFF)' : '上半身自動追従 OFF (クリックでON)'}`"
-          >
-            <svg class="bust-icon-svg" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-              <circle cx="12" cy="6.5" r="3.2" fill="none" stroke="currentColor" stroke-width="1.9" />
-              <path d="M5.0 20.5 C5.4 15.0 8.0 12.5 12.0 12.5 C16.0 12.5 18.6 15.0 19.0 20.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
-            </svg>
-          </button>
-
           <!-- バスト自動追従 -->
           <button
             type="button"
@@ -514,6 +500,20 @@
               <path d="M19.5 4.0 Q20.8 12.0 18.5 21.0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
               <path d="M6.0 8.5 L12.0 16.5 L18.0 8.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
               <path d="M12.0 16.5 L12.0 21.0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+            </svg>
+          </button>
+
+          <!-- 上半身(バストアップ)自動追従 -->
+          <button
+            type="button"
+            class="track-dock-btn"
+            :class="{ 'is-active': paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'upper' }"
+            @click.stop="toggleTrackingMode('upper', dock.pane)"
+            :title="`${dock.label ? dock.label + ': ' : ''}${paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'upper' ? '上半身自動追従 ON (クリックでOFF)' : '上半身自動追従 OFF (クリックでON)'}`"
+          >
+            <svg class="bust-icon-svg" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+              <circle cx="12" cy="6.5" r="3.2" fill="none" stroke="currentColor" stroke-width="1.9" />
+              <path d="M5.0 20.5 C5.4 15.0 8.0 12.5 12.0 12.5 C16.0 12.5 18.6 15.0 19.0 20.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
             </svg>
           </button>
 
