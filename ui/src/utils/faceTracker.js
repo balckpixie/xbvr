@@ -480,8 +480,14 @@ export async function detectBustByPose (canvas, lastCenter = null, verticalOffse
   return best
 }
 
-export async function detectUpperBodyByPose (canvas, lastCenter = null) {
+async function detectUpperRangeByPose (canvas, lastCenter = null, options = {}) {
   if (!canvas || canvas.width === 0 || canvas.height === 0) return null
+  const {
+    includeElbows = true,
+    includeHips = true,
+    torsoHipRatio = 0.88,
+    shoulderDownRatio = 1.15
+  } = options
   const landmarker = await getPoseLandmarker()
   const result = landmarker.detect(canvas)
   const poses = result && Array.isArray(result.landmarks) ? result.landmarks : []
@@ -489,6 +495,10 @@ export async function detectUpperBodyByPose (canvas, lastCenter = null) {
 
   let best = null
   let bestRank = -Infinity
+
+  const upperIndices = includeElbows
+    ? [0, 2, 5, 7, 8, 9, 10, 11, 12, 13, 14]
+    : [0, 2, 5, 7, 8, 9, 10, 11, 12]
 
   for (let i = 0; i < poses.length; i++) {
     const lm = poses[i]
@@ -516,8 +526,6 @@ export async function detectUpperBodyByPose (canvas, lastCenter = null) {
     let minY = Infinity
     let maxY = -Infinity
 
-    // 顔・肩・肘を含めて上半身の幅と上端を求める
-    const upperIndices = [0, 2, 5, 7, 8, 9, 10, 11, 12, 13, 14]
     for (let k = 0; k < upperIndices.length; k++) {
       const p = lm[upperIndices[k]]
       if (!p || (p.visibility ?? 0) < 0.25) continue
@@ -539,15 +547,25 @@ export async function detectUpperBodyByPose (canvas, lastCenter = null) {
       minY = Math.min(minY, sy - shoulderW * 0.72)
     }
 
-    // 下端は腰（見えている場合）または肩から胸部・ウエスト付近まで外挿
     if (hipVis >= 0.30) {
       const hy = (lHip.y + rHip.y) * 0.5
       const hx = (lHip.x + rHip.x) * 0.5
-      minX = Math.min(minX, lHip.x, rHip.x)
-      maxX = Math.max(maxX, lHip.x, rHip.x)
-      // 逆立ちや横向きでも破綻しないよう、肩〜腰を収める
-      minY = Math.min(minY, hy - shoulderW * 0.15)
-      maxY = Math.max(maxY, sy + (hy - sy) * 0.88, hy)
+      if (includeHips) {
+        minX = Math.min(minX, lHip.x, rHip.x)
+        maxX = Math.max(maxX, lHip.x, rHip.x)
+        minY = Math.min(minY, hy - shoulderW * 0.15)
+        maxY = Math.max(maxY, sy + (hy - sy) * torsoHipRatio, hy)
+      } else {
+        // 胸下まで（胴体方向の torsoHipRatio 位置）
+        const torsoDx = hx - sx
+        const torsoDy = hy - sy
+        const chestBotX = sx + torsoDx * torsoHipRatio
+        const chestBotY = sy + torsoDy * torsoHipRatio
+        minX = Math.min(minX, chestBotX - shoulderW * 0.45)
+        maxX = Math.max(maxX, chestBotX + shoulderW * 0.45)
+        minY = Math.min(minY, chestBotY - shoulderW * 0.15)
+        maxY = Math.max(maxY, chestBotY)
+      }
       if (!Number.isFinite(minX)) {
         minX = Math.min(sx, hx) - shoulderW * 0.6
         maxX = Math.max(sx, hx) + shoulderW * 0.6
@@ -561,11 +579,11 @@ export async function detectUpperBodyByPose (canvas, lastCenter = null) {
         downX = -downX
         downY = -downY
       }
-      const estWaistX = sx + downX * shoulderW * 1.15
-      const estWaistY = sy + downY * shoulderW * 1.15
-      minX = Math.min(minX, estWaistX - shoulderW * 0.5)
-      maxX = Math.max(maxX, estWaistX + shoulderW * 0.5)
-      maxY = Math.max(maxY, estWaistY)
+      const estBotX = sx + downX * shoulderW * shoulderDownRatio
+      const estBotY = sy + downY * shoulderW * shoulderDownRatio
+      minX = Math.min(minX, estBotX - shoulderW * 0.5)
+      maxX = Math.max(maxX, estBotX + shoulderW * 0.5)
+      maxY = Math.max(maxY, estBotY)
     }
 
     minX = Math.max(0, minX - shoulderW * 0.14)
@@ -597,6 +615,24 @@ export async function detectUpperBodyByPose (canvas, lastCenter = null) {
   }
 
   return best
+}
+
+export async function detectUpperBodyByPose (canvas, lastCenter = null) {
+  return detectUpperRangeByPose(canvas, lastCenter, {
+    includeElbows: true,
+    includeHips: true,
+    torsoHipRatio: 0.88,
+    shoulderDownRatio: 1.15
+  })
+}
+
+export async function detectBustTopByPose (canvas, lastCenter = null) {
+  return detectUpperRangeByPose(canvas, lastCenter, {
+    includeElbows: false,
+    includeHips: false,
+    torsoHipRatio: 0.48,
+    shoulderDownRatio: 0.62
+  })
 }
 
 export async function detectBodyByPose (canvas, lastCenter = null) {

@@ -212,7 +212,7 @@
 
           <div class="tuning-seg-row">
             <span class="tuning-sub-caption">追従ターゲット</span>
-            <div class="tuning-seg-group tuning-seg-6">
+            <div class="tuning-seg-group tuning-seg-7">
               <button
                 type="button"
                 class="face-mini-btn tuning-target-btn"
@@ -264,6 +264,20 @@
                   <path d="M12.0 16.5 L12.0 21.0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
                 </svg>
                 <span>Vゾーン</span>
+              </button>
+              <button
+                type="button"
+                class="face-mini-btn tuning-target-btn"
+                :class="{ 'is-active': faceTrackTargetType === 'busttop' }"
+                @click.stop="setFaceTrackTargetType('busttop')"
+                title="顔から胸まで (バストトップ)"
+              >
+                <svg class="tuning-target-svg" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                  <circle cx="12" cy="6.5" r="3.1" fill="none" stroke="currentColor" stroke-width="1.9" />
+                  <path d="M6.0 17.5 C6.5 13.5 8.8 12.0 12.0 12.0 C15.2 12.0 17.5 13.5 18.0 17.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+                  <path d="M6.2 17.8 Q12.0 20.5 17.8 17.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+                </svg>
+                <span>バストトップ</span>
               </button>
               <button
                 type="button"
@@ -503,6 +517,21 @@
             </svg>
           </button>
 
+          <!-- バストトップ(顔から胸まで)自動追従 -->
+          <button
+            type="button"
+            class="track-dock-btn"
+            :class="{ 'is-active': paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'busttop' }"
+            @click.stop="toggleTrackingMode('busttop', dock.pane)"
+            :title="`${dock.label ? dock.label + ': ' : ''}${paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'busttop' ? 'バストトップ自動追従 ON (クリックでOFF)' : 'バストトップ自動追従 OFF (クリックでON)'}`"
+          >
+            <svg class="bust-icon-svg" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+              <circle cx="12" cy="6.5" r="3.1" fill="none" stroke="currentColor" stroke-width="1.9" />
+              <path d="M6.0 17.5 C6.5 13.5 8.8 12.0 12.0 12.0 C15.2 12.0 17.5 13.5 18.0 17.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+              <path d="M6.2 17.8 Q12.0 20.5 17.8 17.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+            </svg>
+          </button>
+
           <!-- 上半身(バストアップ)自動追従 -->
           <button
             type="button"
@@ -717,7 +746,7 @@
 <script>
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
-import { detectBestFace, detectBestMouth, detectBustByPose, detectUpperBodyByPose, detectBodyByPose, detectVzoneByPose, getForwardLeanCupMultiplier } from '@/utils/faceTracker';
+import { detectBestFace, detectBestMouth, detectBustByPose, detectBustTopByPose, detectUpperBodyByPose, detectBodyByPose, detectVzoneByPose, getForwardLeanCupMultiplier } from '@/utils/faceTracker';
 import { detectBestBust, detectBestVzone } from '@/utils/bustTracker';
 import { VisualRoiTracker } from '@/utils/roiTracker';
 
@@ -736,6 +765,7 @@ const POSE_DEBUG_CONNECTIONS = [
 function createPaneTrackConfig (defaultType = 'face') {
   const ratioFace = 0.60;
   const ratioMouth = 0.35;
+  const ratioBustTop = 0.62;
   const ratioUpper = 0.70;
   const ratioBust = 0.45;
   const ratioVzone = 0.45;
@@ -744,17 +774,20 @@ function createPaneTrackConfig (defaultType = 'face') {
     ? ratioBody
     : (defaultType === 'upper'
         ? ratioUpper
-        : (defaultType === 'bust'
-            ? ratioBust
-            : (defaultType === 'vzone'
-                ? ratioVzone
-                : (defaultType === 'mouth' ? ratioMouth : ratioFace))));
+        : (defaultType === 'busttop'
+            ? ratioBustTop
+            : (defaultType === 'bust'
+                ? ratioBust
+                : (defaultType === 'vzone'
+                    ? ratioVzone
+                    : (defaultType === 'mouth' ? ratioMouth : ratioFace)))));
   return {
     enabled: false,
     targetType: defaultType,
     targetRatio,
     ratioFace,
     ratioMouth,
+    ratioBustTop,
     ratioUpper,
     ratioBust,
     ratioVzone,
@@ -815,6 +848,7 @@ function createDefaultPartRatios () {
   return {
     ratioFace: 0.60,
     ratioMouth: 0.35,
+    ratioBustTop: 0.62,
     ratioUpper: 0.70,
     ratioBust: 0.45,
     ratioVzone: 0.45,
@@ -856,6 +890,7 @@ function applyPartRatiosToPaneConfig (cfg, ratios) {
   const typeMap = {
     body: cfg.ratioBody,
     upper: cfg.ratioUpper,
+    busttop: cfg.ratioBustTop,
     bust: cfg.ratioBust,
     vzone: cfg.ratioVzone,
     mouth: cfg.ratioMouth,
@@ -1173,6 +1208,7 @@ export default {
     targetSizeLabel() {
       if (this.faceTrackTargetType === 'body') return '全身サイズ目標 (ズーム率)';
       if (this.faceTrackTargetType === 'upper') return '上半身サイズ目標 (ズーム率)';
+      if (this.faceTrackTargetType === 'busttop') return 'バストトップサイズ目標 (ズーム率)';
       if (this.faceTrackTargetType === 'vzone') return 'Vゾーンサイズ目標 (ズーム率)';
       if (this.faceTrackTargetType === 'bust') return 'バストサイズ目標 (ズーム率)';
       if (this.faceTrackTargetType === 'mouth') return '口サイズ目標 (ズーム率)';
@@ -1181,6 +1217,7 @@ export default {
     targetRatioStandardLabel() {
       if (this.faceTrackTargetType === 'body') return '標準 (80%)';
       if (this.faceTrackTargetType === 'upper') return '標準 (70%)';
+      if (this.faceTrackTargetType === 'busttop') return '標準 (62%)';
       if (this.faceTrackTargetType === 'vzone') return '標準 (45%)';
       if (this.faceTrackTargetType === 'bust') return '標準 (45%)';
       if (this.faceTrackTargetType === 'mouth') return '標準 (35%)';
@@ -1468,6 +1505,7 @@ export default {
         const cfg = this.paneTrack[p];
         cfg.ratioFace = 0.60;
         cfg.ratioMouth = 0.35;
+        cfg.ratioBustTop = 0.62;
         cfg.ratioUpper = 0.70;
         cfg.ratioBust = 0.45;
         cfg.ratioVzone = 0.45;
@@ -1536,13 +1574,14 @@ export default {
       const cfg = this.paneTrack[pane || this.selectedTrackPane];
       if (type === 'body') return cfg.ratioBody;
       if (type === 'upper') return cfg.ratioUpper;
+      if (type === 'busttop') return cfg.ratioBustTop;
       if (type === 'vzone') return cfg.ratioVzone;
       if (type === 'bust') return cfg.ratioBust;
       if (type === 'mouth') return cfg.ratioMouth;
       return cfg.ratioFace;
     },
     toggleTrackingMode(type, pane = null) {
-      const next = (type === 'mouth' || type === 'upper' || type === 'bust' || type === 'vzone' || type === 'body') ? type : 'face';
+      const next = (type === 'mouth' || type === 'busttop' || type === 'upper' || type === 'bust' || type === 'vzone' || type === 'body') ? type : 'face';
       const targetPane = (pane === 'left' || pane === 'right')
         ? (this.doubleAngle ? pane : 'left')
         : this.selectedTrackPane;
@@ -1591,7 +1630,9 @@ export default {
         ? '全身追従'
         : (cfg.targetType === 'upper'
             ? '上半身追従'
-            : (cfg.targetType === 'vzone' ? 'Vゾーン追従' : 'バスト追従'));
+            : (cfg.targetType === 'busttop'
+                ? 'バストトップ追従'
+                : (cfg.targetType === 'vzone' ? 'Vゾーン追従' : 'バスト追従')));
       if (cfg.bustMode === 'roi') return `${prefix}(追従)`;
       if (cfg.bustMode === 'face') return `${prefix}(顔)`;
       if (cfg.bustMode === 'onnx') return `${prefix}(AI認識)`;
@@ -1637,6 +1678,7 @@ export default {
         const pick = (cfg) => ({
           ratioFace: cfg.ratioFace,
           ratioMouth: cfg.ratioMouth,
+          ratioBustTop: cfg.ratioBustTop,
           ratioUpper: cfg.ratioUpper,
           ratioBust: cfg.ratioBust,
           ratioVzone: cfg.ratioVzone,
@@ -1653,6 +1695,7 @@ export default {
     syncRatioToTypeField(cfg, type, ratio) {
       if (!cfg) return;
       if (type === 'bust') cfg.ratioBust = ratio;
+      else if (type === 'busttop') cfg.ratioBustTop = ratio;
       else if (type === 'upper') cfg.ratioUpper = ratio;
       else if (type === 'vzone') cfg.ratioVzone = ratio;
       else if (type === 'body') cfg.ratioBody = ratio;
@@ -1660,7 +1703,7 @@ export default {
       else cfg.ratioFace = ratio;
     },
     setFaceTrackTargetType(type, pane = null) {
-      const next = (type === 'mouth' || type === 'upper' || type === 'bust' || type === 'vzone' || type === 'body') ? type : 'face';
+      const next = (type === 'mouth' || type === 'busttop' || type === 'upper' || type === 'bust' || type === 'vzone' || type === 'body') ? type : 'face';
       const targetPane = pane || this.selectedTrackPane;
       const cfg = this.paneTrack[targetPane];
       if (cfg.targetType === next) return;
@@ -2371,14 +2414,16 @@ export default {
           }
         }
 
-        // Step 1: 広角パス上で MediaPipe PoseLandmarker を実行（ONNX が使用できない・未検出時のフォールバック、または全身/上半身用）
-        const usePoseEngine = requestedType === 'body' || requestedType === 'upper' || ((requestedType === 'bust' || requestedType === 'vzone') && usePoseForTarget);
+        // Step 1: 広角パス上で MediaPipe PoseLandmarker を実行（ONNX が使用できない・未検出時のフォールバック、または全身/上半身/バストトップ用）
+        const usePoseEngine = requestedType === 'body' || requestedType === 'upper' || requestedType === 'busttop' || ((requestedType === 'bust' || requestedType === 'vzone') && usePoseForTarget);
         if (usePoseEngine) {
           let poseResult = null;
           if (requestedType === 'body') {
             poseResult = await detectBodyByPose(this.faceTrackCanvas, rt.lastCenter);
           } else if (requestedType === 'upper') {
             poseResult = await detectUpperBodyByPose(this.faceTrackCanvas, rt.lastCenter);
+          } else if (requestedType === 'busttop') {
+            poseResult = await detectBustTopByPose(this.faceTrackCanvas, rt.lastCenter);
           } else if (requestedType === 'vzone') {
             poseResult = await detectVzoneByPose(this.faceTrackCanvas, rt.lastCenter);
           } else {
@@ -2650,7 +2695,7 @@ export default {
             if (exactTarget) {
               // 逆向き振動時のみブレンド率を下げて滑らかに抑え、目標更新自体は止めない（デッドロック防止）
               let jitterDamping = 1.0;
-              if ((requestedType === 'bust' || requestedType === 'upper' || requestedType === 'vzone' || requestedType === 'body') && rt.targetAngles) {
+              if ((requestedType === 'bust' || requestedType === 'busttop' || requestedType === 'upper' || requestedType === 'vzone' || requestedType === 'body') && rt.targetAngles) {
                 let dT = exactTarget.theta - rt.targetAngles.theta;
                 while (dT > Math.PI) dT -= Math.PI * 2;
                 while (dT < -Math.PI) dT += Math.PI * 2;
@@ -2692,9 +2737,9 @@ export default {
             const apparentHeight = result.useRealCam
               ? face.height
               : face.height * scaleRatio;
-            // 全身・上半身は横幅も収める、Vゾーンは横幅に引っ張られすぎないよう係数を抑える
+            // 全身・上半身・バストトップは横幅も収める、Vゾーンは横幅に引っ張られすぎないよう係数を抑える
             let apparentSize = apparentHeight;
-            if ((requestedType === 'body' || requestedType === 'upper' || requestedType === 'vzone') && face.width > 0.02) {
+            if ((requestedType === 'body' || requestedType === 'upper' || requestedType === 'busttop' || requestedType === 'vzone') && face.width > 0.02) {
               const apparentWidth = face.width * scaleRatio * (srcAspect / liveAspect);
               const widthFactor = requestedType === 'vzone' ? 0.72 : 1.0;
               apparentSize = Math.max(apparentHeight, apparentWidth * widthFactor);
@@ -4356,6 +4401,10 @@ export default {
 
 .tuning-seg-6 {
   grid-template-columns: repeat(3, 1fr);
+}
+
+.tuning-seg-7 {
+  grid-template-columns: repeat(4, 1fr);
 }
 
 .tuning-seg-group .face-mini-btn {
