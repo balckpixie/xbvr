@@ -289,9 +289,9 @@
             </div>
           </div>
 
-          <div v-if="faceTrackTargetType === 'bust'" class="tuning-subcard">
+          <div v-if="faceTrackTargetType === 'bust' || faceTrackTargetType === 'vzone'" class="tuning-subcard">
             <div class="zoom-tuning-label">
-              <span>バスト検出方式</span>
+              <span>{{ faceTrackTargetType === 'vzone' ? 'Vゾーン検出方式' : 'バスト検出方式' }}</span>
               <div class="face-tuning-toggles">
                 <button
                   type="button"
@@ -312,7 +312,7 @@
               </div>
             </div>
 
-            <div class="zoom-tuning-row mt-2 mb-0">
+            <div v-if="faceTrackTargetType === 'bust'" class="zoom-tuning-row mt-2 mb-0">
               <div class="zoom-tuning-label">
                 <span>胸位置オフセット (上下)</span>
                 <div class="face-tuning-toggles">
@@ -704,7 +704,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
 import { detectBestFace, detectBestMouth, detectBustByPose, detectUpperBodyByPose, detectBodyByPose, detectVzoneByPose, getForwardLeanCupMultiplier } from '@/utils/faceTracker';
-import { detectBestBust } from '@/utils/bustTracker';
+import { detectBestBust, detectBestVzone } from '@/utils/bustTracker';
 import { VisualRoiTracker } from '@/utils/roiTracker';
 
 const POSE_DEBUG_CONNECTIONS = [
@@ -2123,13 +2123,15 @@ export default {
           return res ? { box: res, useRealCam: false } : null;
         }
 
-        // Step 0: デフォルト ONNX (AI画像認識) — バスト追従かつ有効時はこちらを優先
-        if (requestedType === 'bust' && this.bustUseOnnx && !rt.onnxUnavailable) {
+        // Step 0: デフォルト ONNX (AI画像認識) — バスト/Vゾーン追従かつ有効時はこちらを優先
+        if ((requestedType === 'bust' || requestedType === 'vzone') && this.bustUseOnnx && !rt.onnxUnavailable) {
           const onnxInterval = 180;
           if (now - rt.lastOnnxAt >= onnxInterval) {
             rt.lastOnnxAt = now;
             try {
-              const onnxResult = await detectBestBust(this.faceTrackCanvas, rt.lastCenter);
+              const onnxResult = requestedType === 'vzone'
+                ? await detectBestVzone(this.faceTrackCanvas, rt.lastCenter)
+                : await detectBestBust(this.faceTrackCanvas, rt.lastCenter);
               if (onnxResult) {
                 cfg.bustMode = 'onnx';
                 rt.poseMissCount = 0;
@@ -2167,8 +2169,8 @@ export default {
           }
         }
 
-        // Step 1: 広角パス上で MediaPipe PoseLandmarker を実行（ONNX が使用できない・未検出時のフォールバック、または全身/上半身/Vゾーン用）
-        const usePoseEngine = requestedType === 'body' || requestedType === 'upper' || requestedType === 'vzone' || this.bustUsePose;
+        // Step 1: 広角パス上で MediaPipe PoseLandmarker を実行（ONNX が使用できない・未検出時のフォールバック、または全身/上半身用）
+        const usePoseEngine = requestedType === 'body' || requestedType === 'upper' || ((requestedType === 'bust' || requestedType === 'vzone') && this.bustUsePose);
         if (usePoseEngine) {
           let poseResult = null;
           if (requestedType === 'body') {
@@ -2435,9 +2437,14 @@ export default {
             if ((requestedType === 'body' || requestedType === 'upper' || requestedType === 'vzone') && face.width > 0.02) {
               const apparentWidth = face.width * scaleRatio * (srcAspect / liveAspect);
               apparentSize = Math.max(apparentHeight, apparentWidth);
-            } else if (requestedType === 'bust' && cfg.bustMode === 'onnx') {
-              // ONNX (FEMALE_BREAST_EXPOSED) は露出胸部のみのタイトな枠になるため、姿勢推定のバスト枠相当にスケール補正する
-              apparentSize = apparentHeight * 1.38;
+            }
+            if (cfg.bustMode === 'onnx') {
+              // ONNX は露出部位のみのタイトな枠になるため、姿勢推定の枠相当にスケール補正する
+              if (requestedType === 'bust') {
+                apparentSize *= 1.38;
+              } else if (requestedType === 'vzone') {
+                apparentSize *= 1.55;
+              }
             }
 
             rt.smoothHeight = rt.smoothHeight == null

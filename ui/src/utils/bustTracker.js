@@ -181,53 +181,57 @@ export async function detectNudeNetMaxScores (canvas) {
   return maxScores
 }
 
-export async function detectBestBust (canvas, lastCenter = null) {
-  const inf = await runNudeNetInference(canvas)
-  if (!inf) return null
+function extractNudeNetBoxes (inf, classConfigs) {
   const { data, numAnchors, srcW, srcH, scale } = inf
-  const scoreOffset = (4 + BREAST_EXPOSED_CLASS_ID) * numAnchors
-
   const rawBoxes = []
-  for (let i = 0; i < numAnchors; i++) {
-    const score = data[scoreOffset + i]
-    if (score < 0.22) continue
 
-    const cx = data[i]
-    const cy = data[numAnchors + i]
-    const w = data[numAnchors * 2 + i]
-    const h = data[numAnchors * 3 + i]
+  for (let c = 0; c < classConfigs.length; c++) {
+    const { classId, minScore = 0.22, priorityBonus = 0 } = classConfigs[c]
+    const scoreOffset = (4 + classId) * numAnchors
 
-    const x1 = Math.max(0, Math.min(srcW, (cx - w * 0.5) * scale)) / srcW
-    const y1 = Math.max(0, Math.min(srcH, (cy - h * 0.5) * scale)) / srcH
-    const x2 = Math.max(0, Math.min(srcW, (cx + w * 0.5) * scale)) / srcW
-    const y2 = Math.max(0, Math.min(srcH, (cy + h * 0.5) * scale)) / srcH
-    const bw = x2 - x1
-    const bh = y2 - y1
-    if (bw <= 0.01 || bh <= 0.01) continue
+    for (let i = 0; i < numAnchors; i++) {
+      const score = data[scoreOffset + i]
+      if (score < minScore) continue
 
-    rawBoxes.push({
-      x1,
-      y1,
-      x2,
-      y2,
-      cx: (x1 + x2) * 0.5,
-      cy: (y1 + y2) * 0.5,
-      w: bw,
-      h: bh,
-      score
-    })
+      const cx = data[i]
+      const cy = data[numAnchors + i]
+      const w = data[numAnchors * 2 + i]
+      const h = data[numAnchors * 3 + i]
+
+      const x1 = Math.max(0, Math.min(srcW, (cx - w * 0.5) * scale)) / srcW
+      const y1 = Math.max(0, Math.min(srcH, (cy - h * 0.5) * scale)) / srcH
+      const x2 = Math.max(0, Math.min(srcW, (cx + w * 0.5) * scale)) / srcW
+      const y2 = Math.max(0, Math.min(srcH, (cy + h * 0.5) * scale)) / srcH
+      const bw = x2 - x1
+      const bh = y2 - y1
+      if (bw <= 0.01 || bh <= 0.01) continue
+
+      rawBoxes.push({
+        classId,
+        x1,
+        y1,
+        x2,
+        y2,
+        cx: (x1 + x2) * 0.5,
+        cy: (y1 + y2) * 0.5,
+        w: bw,
+        h: bh,
+        score,
+        priorityBonus
+      })
+    }
   }
 
-  if (rawBoxes.length === 0) return null
-  const boxes = nms(rawBoxes, 0.45)
-  if (boxes.length === 0) return null
+  if (rawBoxes.length === 0) return []
+  return nms(rawBoxes, 0.45)
+}
 
-  // 最も有力な候補（前回位置に近い候補を優先）を選択
+function selectPrimaryBox (boxes, lastCenter = null) {
   let primary = null
   let bestRank = -Infinity
   for (let i = 0; i < boxes.length; i++) {
     const b = boxes[i]
-    let rank = b.score + Math.sqrt(b.w * b.h) * 1.1
+    let rank = b.score + Math.sqrt(b.w * b.h) * 1.1 + (b.priorityBonus || 0)
     if (lastCenter) {
       const dist = Math.hypot(b.cx - lastCenter.cx, b.cy - lastCenter.cy)
       rank -= dist * 1.8
@@ -237,6 +241,19 @@ export async function detectBestBust (canvas, lastCenter = null) {
       primary = b
     }
   }
+  return primary
+}
+
+export async function detectBestBust (canvas, lastCenter = null) {
+  const inf = await runNudeNetInference(canvas)
+  if (!inf) return null
+
+  const boxes = extractNudeNetBoxes(inf, [
+    { classId: BREAST_EXPOSED_CLASS_ID, minScore: 0.22, priorityBonus: 0 }
+  ])
+  if (boxes.length === 0) return null
+
+  const primary = selectPrimaryBox(boxes, lastCenter)
   if (!primary) return null
 
   // もう片方の胸が近接して検出されている場合はペアとして統合し、左右のブレを防ぐ
@@ -278,5 +295,35 @@ export async function detectBestBust (canvas, lastCenter = null) {
     width: primary.w,
     height: primary.h,
     score: primary.score
+  }
+}
+
+/**
+ * Vゾーン（陰部・局部・露出部位）を NudeNet v3 (ONNX) で検出する
+ * @param {HTMLCanvasElement} canvas
+ * @param {{ cx: number, cy: number }|null} lastCenter
+ * @returns {Promise<{ cx: number, cy: number, width: number, height: number, score: number, classId: number }|null>}
+ */
+export async function detectBestVzone (canvas, lastCenter = null) {
+  const inf = await runNudeNetInference(canvas)
+  if (!inf) return null
+
+  const boxes = extractNudeNetBoxes(inf, [
+    { classId: NUDENET_CLASSES.FEMALE_GENITALIA_EXPOSED, minScore: 0.20, priorityBonus: 0.35 },
+    { classId: NUDENET_CLASSES.ANUS_EXPOSED, minScore: 0.24, priorityBonus: 0.15 },
+    { classId: NUDENET_CLASSES.FEMALE_GENITALIA_COVERED, minScore: 0.25, priorityBonus: 0 }
+  ])
+  if (boxes.length === 0) return null
+
+  const primary = selectPrimaryBox(boxes, lastCenter)
+  if (!primary) return null
+
+  return {
+    cx: primary.cx,
+    cy: primary.cy,
+    width: primary.w,
+    height: primary.h,
+    score: primary.score,
+    classId: primary.classId
   }
 }
