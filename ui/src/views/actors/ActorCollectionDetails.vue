@@ -621,11 +621,11 @@
                           <img :src="getHeatmapURL(f.id)" />
                         </div>
 
-                        <!-- サムネイル抜粋表示 (10個・100x100) -->
+                        <!-- サムネイル抜粋表示 (12個・100x100) -->
                         <div v-if="f.type === 'video' && f.has_thumbnail" class="file-row-previews">
                           <FileThumbnailStrip
                             :file="f"
-                            :max-count="10"
+                            :max-count="12"
                             @thumbnail-clicked="sec => playFileAt(scene, f, sec)"
                           />
                         </div>
