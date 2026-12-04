@@ -2435,6 +2435,9 @@ export default {
             if ((requestedType === 'body' || requestedType === 'upper' || requestedType === 'vzone') && face.width > 0.02) {
               const apparentWidth = face.width * scaleRatio * (srcAspect / liveAspect);
               apparentSize = Math.max(apparentHeight, apparentWidth);
+            } else if (requestedType === 'bust' && cfg.bustMode === 'onnx') {
+              // ONNX (FEMALE_BREAST_EXPOSED) は露出胸部のみのタイトな枠になるため、姿勢推定のバスト枠相当にスケール補正する
+              apparentSize = apparentHeight * 1.38;
             }
 
             rt.smoothHeight = rt.smoothHeight == null
