@@ -83,7 +83,7 @@
                 <button
                   type="button"
                   class="action-btn is-warning"
-                  :disabled="images.length === 0 || isDeletingBroken"
+                  :disabled="brokenImageUrls.length === 0 || isDeletingBroken || isCheckingBroken"
                   @click="deleteBrokenImages()"
                   title="リンクが切れている画像を一括削除"
                 >
@@ -1378,7 +1378,7 @@ export default {
       return promise
     },
     async deleteBrokenImages () {
-      if (this.images.length === 0 || this.isDeletingBroken) return
+      if (this.brokenImageUrls.length === 0 || this.isDeletingBroken || this.isCheckingBroken) return
       const broken = this.isCheckingBroken && this._brokenCheckPromise
         ? await this._brokenCheckPromise
         : await this.detectBrokenImages(this.images)
