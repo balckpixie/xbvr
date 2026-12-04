@@ -4,6 +4,8 @@ const MODEL_SIZE = 320
 const BREAST_EXPOSED_CLASS_ID = 3 // NudeNet v3: "FEMALE_BREAST_EXPOSED"
 
 let sessionPromise = null
+let activeProvider = null
+let webgpuFailed = false
 let padCanvas = null
 let padCtx = null
 let inputBuffer = null
@@ -13,16 +15,19 @@ async function getBustSession () {
   sessionPromise = (async () => {
     ort.env.wasm.wasmPaths = '/ui/onnx/'
     ort.env.wasm.numThreads = 1
+    ort.env.wasm.proxy = false
 
-    const hasWebGpu = typeof navigator !== 'undefined' && !!navigator.gpu
+    const hasWebGpu = !webgpuFailed && typeof navigator !== 'undefined' && !!navigator.gpu
     if (hasWebGpu) {
       try {
         const session = await ort.InferenceSession.create('/ui/onnx/320n.onnx', {
           executionProviders: ['webgpu']
         })
+        activeProvider = 'webgpu'
         console.info('[bustTracker] ONNX session initialized with WebGPU')
         return session
       } catch (err) {
+        webgpuFailed = true
         console.warn('[bustTracker] WebGPU unavailable, falling back to WASM:', err)
       }
     }
@@ -30,11 +35,13 @@ async function getBustSession () {
     const session = await ort.InferenceSession.create('/ui/onnx/320n.onnx', {
       executionProviders: ['wasm']
     })
+    activeProvider = 'wasm'
     console.info('[bustTracker] ONNX session initialized with WASM')
     return session
   })().catch(err => {
     console.error('[bustTracker] Failed to initialize ONNX session:', err)
     sessionPromise = null
+    activeProvider = null
     throw err
   })
   return sessionPromise
@@ -118,13 +125,31 @@ async function runNudeNetInference (canvas) {
 
   const inputName = session.inputNames[0]
   const tensor = new ort.Tensor('float32', inputBuffer, [1, 3, MODEL_SIZE, MODEL_SIZE])
-  const results = await session.run({ [inputName]: tensor })
-  const outName = session.outputNames[0]
+  let results
+  try {
+    results = await session.run({ [inputName]: tensor })
+  } catch (err) {
+    if (activeProvider === 'webgpu' && !webgpuFailed) {
+      console.warn('[bustTracker] WebGPU inference failed, retrying with WASM:', err)
+      webgpuFailed = true
+      sessionPromise = null
+      activeProvider = null
+      const fallbackSession = await getBustSession()
+      const fallbackInput = fallbackSession.inputNames[0]
+      results = await fallbackSession.run({ [fallbackInput]: tensor })
+    } else {
+      throw err
+    }
+  }
+  const activeSession = await getBustSession()
+  const outName = activeSession.outputNames[0]
   const output = results[outName]
-  if (!output || !output.data || !output.dims || output.dims.length < 3) return null
+  if (!output || !output.dims || output.dims.length < 3) return null
+  const data = typeof output.getData === 'function' ? await output.getData() : output.data
+  if (!data) return null
 
   return {
-    data: output.data,
+    data,
     numChannels: output.dims[1],
     numAnchors: output.dims[2],
     srcW,
