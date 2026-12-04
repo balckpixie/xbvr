@@ -308,14 +308,40 @@ export async function detectBestVzone (canvas, lastCenter = null) {
   const inf = await runNudeNetInference(canvas)
   if (!inf) return null
 
-  const boxes = extractNudeNetBoxes(inf, [
+  const femaleGenitaliaBoxes = extractNudeNetBoxes(inf, [
     { classId: NUDENET_CLASSES.FEMALE_GENITALIA_EXPOSED, minScore: 0.20, priorityBonus: 0.35 },
-    { classId: NUDENET_CLASSES.ANUS_EXPOSED, minScore: 0.24, priorityBonus: 0.15 },
     { classId: NUDENET_CLASSES.FEMALE_GENITALIA_COVERED, minScore: 0.25, priorityBonus: 0 }
   ])
-  if (boxes.length === 0) return null
 
-  const primary = selectPrimaryBox(boxes, lastCenter)
+  let candidates = femaleGenitaliaBoxes
+  if (candidates.length === 0) {
+    // ANUS_EXPOSED は男女区別のないクラスのため単独採用せず、女性特徴が確認でき男性側でない場合のみ補助採用する
+    const anusBoxes = extractNudeNetBoxes(inf, [
+      { classId: NUDENET_CLASSES.ANUS_EXPOSED, minScore: 0.24, priorityBonus: 0 }
+    ])
+    if (anusBoxes.length > 0) {
+      const femaleMarkers = extractNudeNetBoxes(inf, [
+        { classId: NUDENET_CLASSES.FEMALE_BREAST_EXPOSED, minScore: 0.22 },
+        { classId: NUDENET_CLASSES.FEMALE_BREAST_COVERED, minScore: 0.25 },
+        { classId: NUDENET_CLASSES.FACE_FEMALE, minScore: 0.25 }
+      ])
+      if (femaleMarkers.length > 0) {
+        const maleMarkers = extractNudeNetBoxes(inf, [
+          { classId: NUDENET_CLASSES.MALE_BREAST_EXPOSED, minScore: 0.25 }
+        ])
+        candidates = anusBoxes.filter(a => {
+          const minFemaleDist = Math.min(...femaleMarkers.map(f => Math.hypot(a.cx - f.cx, a.cy - f.cy)))
+          const minMaleDist = maleMarkers.length > 0
+            ? Math.min(...maleMarkers.map(m => Math.hypot(a.cx - m.cx, a.cy - m.cy)))
+            : Infinity
+          return minFemaleDist <= minMaleDist
+        })
+      }
+    }
+  }
+  if (candidates.length === 0) return null
+
+  const primary = selectPrimaryBox(candidates, lastCenter)
   if (!primary) return null
 
   return {
