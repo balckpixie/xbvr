@@ -419,7 +419,7 @@
             />
             <div class="face-ratio-hints">
               <span>高感度 (3%)</span>
-              <span>標準 (12%)</span>
+              <span>標準 (5%)</span>
               <span>安定 (25%)</span>
             </div>
           </div>
@@ -861,7 +861,7 @@ export default {
       faceTrackAutoZoom: true,
       faceTrackSpeed: 1.8,
       faceTrackZoomSpeed: 0.8,
-      faceTrackZoomDeadzone: 0.12,
+      faceTrackZoomDeadzone: 0.05,
       faceTrackPane: 'left',
       isPoseDebug: false,
       faceTrackBusy: false,
@@ -1317,7 +1317,7 @@ export default {
       });
       this.faceTrackSpeed = 1.8;
       this.faceTrackZoomSpeed = 0.8;
-      this.faceTrackZoomDeadzone = 0.12;
+      this.faceTrackZoomDeadzone = 0.05;
       this.bustUsePose = true;
       this.bustUseOnnx = true;
       this.bustVerticalOffset = 0.45;
@@ -2362,14 +2362,15 @@ export default {
 
             rt.smoothHeight = rt.smoothHeight == null
               ? apparentSize
-              : rt.smoothHeight * 0.72 + apparentSize * 0.28;
+              : rt.smoothHeight * 0.62 + apparentSize * 0.38;
 
             const targetRatio = Math.max(0.15, Math.min(0.90, Number(cfg.targetRatio) || 0.45));
-            const baseDeadzone = Math.max(0.03, Math.min(0.25, Number(this.faceTrackZoomDeadzone) || 0.12));
+            const baseDeadzone = Math.max(0.03, Math.min(0.25, Number(this.faceTrackZoomDeadzone) || 0.05));
             const isFaceOrMouth = requestedType === 'face' || requestedType === 'mouth';
-            const deadzone = isFaceOrMouth ? Math.min(baseDeadzone, 0.08) : baseDeadzone;
-            const triggerNeeded = isFaceOrMouth ? 2 : 3;
+            const deadzone = isFaceOrMouth ? Math.min(baseDeadzone, 0.05) : baseDeadzone;
             const sizeDiff = Math.abs(rt.smoothHeight - targetRatio);
+            const isTooSmall = rt.smoothHeight < targetRatio - deadzone;
+            const triggerNeeded = (isFaceOrMouth || isTooSmall || sizeDiff >= deadzone * 1.6) ? 1 : 2;
 
             if (sizeDiff >= deadzone) {
               rt.zoomTriggerCount += 1;
