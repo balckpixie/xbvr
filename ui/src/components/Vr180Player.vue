@@ -296,18 +296,18 @@
                 <button
                   type="button"
                   class="face-mini-btn"
-                  :class="{ 'is-active': bustUsePose }"
-                  @click.stop="toggleBustEngine('pose')"
+                  :class="{ 'is-active': bustUseOnnx }"
+                  @click.stop="toggleBustEngine('onnx')"
                 >
-                  案1:骨格 {{ bustUsePose ? 'ON' : 'OFF' }}
+                  AI画像認識 {{ bustUseOnnx ? 'ON' : 'OFF' }}
                 </button>
                 <button
                   type="button"
                   class="face-mini-btn"
-                  :class="{ 'is-active': bustUseOnnx }"
-                  @click.stop="toggleBustEngine('onnx')"
+                  :class="{ 'is-active': bustUsePose }"
+                  @click.stop="toggleBustEngine('pose')"
                 >
-                  案2:ONNX {{ bustUseOnnx ? 'ON' : 'OFF' }}
+                  姿勢推定 {{ bustUsePose ? 'ON' : 'OFF' }}
                 </button>
               </div>
             </div>
@@ -778,8 +778,37 @@ function createPaneRuntime () {
     debugPose: null,
     roiCanvas: null,
     roiCtx: null,
-    roiTracker: null
+    roiTracker: null,
+    onnxUnavailable: false,
+    onnxMissCount: 0
   };
+}
+
+const BUST_SETTINGS_STORAGE_KEY = 'xbvr_vr180_bust_settings';
+
+function loadBustSettings () {
+  const defaults = {
+    bustUseOnnx: true,
+    bustUsePose: true,
+    bustVerticalOffset: 0.45,
+    bustAutoOffset: true
+  };
+  try {
+    const raw = localStorage.getItem(BUST_SETTINGS_STORAGE_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return defaults;
+    return {
+      bustUseOnnx: typeof parsed.bustUseOnnx === 'boolean' ? parsed.bustUseOnnx : defaults.bustUseOnnx,
+      bustUsePose: typeof parsed.bustUsePose === 'boolean' ? parsed.bustUsePose : defaults.bustUsePose,
+      bustVerticalOffset: typeof parsed.bustVerticalOffset === 'number'
+        ? Math.max(0.15, Math.min(0.55, parsed.bustVerticalOffset))
+        : defaults.bustVerticalOffset,
+      bustAutoOffset: typeof parsed.bustAutoOffset === 'boolean' ? parsed.bustAutoOffset : defaults.bustAutoOffset
+    };
+  } catch (e) {
+    return defaults;
+  }
 }
 
 export default {
@@ -792,6 +821,7 @@ export default {
     actorCupSize: { type: String, default: '' }
   },
   data() {
+    const savedBustSettings = loadBustSettings();
     return {
       isReady: false,
       isPaused: true,
@@ -824,10 +854,10 @@ export default {
       tuningMaxDist: 1200,
       activePane: 'left',
       isResizingSplit: false,
-      bustUsePose: true,
-      bustUseOnnx: false,
-      bustVerticalOffset: 0.45,
-      bustAutoOffset: true,
+      bustUsePose: savedBustSettings.bustUsePose,
+      bustUseOnnx: savedBustSettings.bustUseOnnx,
+      bustVerticalOffset: savedBustSettings.bustVerticalOffset,
+      bustAutoOffset: savedBustSettings.bustAutoOffset,
       faceTrackAutoZoom: true,
       faceTrackSpeed: 1.8,
       faceTrackZoomSpeed: 0.8,
@@ -883,6 +913,18 @@ export default {
           this.updateVideoSource(newFile);
         }
       }
+    },
+    bustUsePose() {
+      this.saveBustSettings();
+    },
+    bustUseOnnx() {
+      this.saveBustSettings();
+    },
+    bustVerticalOffset() {
+      this.saveBustSettings();
+    },
+    bustAutoOffset() {
+      this.saveBustSettings();
     },
     doubleAngle(enabled) {
       if (!enabled) {
@@ -1277,9 +1319,10 @@ export default {
       this.faceTrackZoomSpeed = 0.8;
       this.faceTrackZoomDeadzone = 0.12;
       this.bustUsePose = true;
-      this.bustUseOnnx = false;
+      this.bustUseOnnx = true;
       this.bustVerticalOffset = 0.45;
       this.bustAutoOffset = true;
+      this.saveBustSettings();
       this.onRecenter();
       this.updateControlsDistanceLimits();
       this.currentDistance = 100;
@@ -1360,11 +1403,23 @@ export default {
         : (cfg.targetType === 'upper'
             ? '上半身追従'
             : (cfg.targetType === 'vzone' ? 'Vゾーン追従' : 'バスト追従'));
-      if (cfg.bustMode === 'roi') return `${prefix}(ROI)`;
+      if (cfg.bustMode === 'roi') return `${prefix}(追従)`;
       if (cfg.bustMode === 'face') return `${prefix}(顔)`;
-      if (cfg.bustMode === 'onnx') return `${prefix}(ONNX)`;
+      if (cfg.bustMode === 'onnx') return `${prefix}(AI認識)`;
       if (cfg.bustMode === 'recover') return `${prefix}(再探索)`;
-      return `${prefix}(骨格)`;
+      return `${prefix}(姿勢推定)`;
+    },
+    saveBustSettings() {
+      try {
+        localStorage.setItem(BUST_SETTINGS_STORAGE_KEY, JSON.stringify({
+          bustUseOnnx: !!this.bustUseOnnx,
+          bustUsePose: !!this.bustUsePose,
+          bustVerticalOffset: Number(this.bustVerticalOffset) || 0.45,
+          bustAutoOffset: !!this.bustAutoOffset
+        }));
+      } catch (e) {
+        // ignore storage quota errors
+      }
     },
     setFaceTrackPane(pane) {
       this.faceTrackPane = pane === 'right' && this.doubleAngle ? 'right' : 'left';
@@ -1415,6 +1470,8 @@ export default {
       rt.poseMissCount = 0;
       rt.poseSpikeCount = 0;
       rt.poseRecoverCount = 0;
+      rt.onnxMissCount = 0;
+      rt.onnxUnavailable = false;
       rt.instabilityScore = 0;
       rt.lastDelta = null;
       rt.recoverUntil = 0;
@@ -1725,6 +1782,8 @@ export default {
       rt.poseMissCount = 0;
       rt.poseSpikeCount = 0;
       rt.poseRecoverCount = 0;
+      rt.onnxMissCount = 0;
+      rt.onnxUnavailable = false;
       rt.instabilityScore = 0;
       rt.lastDelta = null;
       cfg.bustMode = 'recover';
@@ -1987,7 +2046,51 @@ export default {
           return res ? { box: res, useRealCam: false } : null;
         }
 
-        // Step 1: 広角パス上で MediaPipe PoseLandmarker を常時実行しておく（バスト・上半身・Vゾーン・全身共通）
+        // Step 0: デフォルト ONNX (AI画像認識) — バスト追従かつ有効時はこちらを優先
+        if (requestedType === 'bust' && this.bustUseOnnx && !rt.onnxUnavailable) {
+          const onnxInterval = 180;
+          if (now - rt.lastOnnxAt >= onnxInterval) {
+            rt.lastOnnxAt = now;
+            try {
+              const onnxResult = await detectBestBust(this.faceTrackCanvas, rt.lastCenter);
+              if (onnxResult) {
+                cfg.bustMode = 'onnx';
+                rt.poseMissCount = 0;
+                rt.onnxMissCount = 0;
+                if (hasRealRoiFrame && rt.roiTracker && realCamSnapshot) {
+                  const realBox = this.projectWideBoxToRealCamera(onnxResult, wideCamSnapshot, realCamSnapshot);
+                  if (
+                    realBox &&
+                    realBox.cx >= 0.15 && realBox.cx <= 0.85 &&
+                    realBox.cy >= 0.15 && realBox.cy <= 0.85 &&
+                    realBox.width >= 0.10 && realBox.height >= 0.10 &&
+                    realBox.width <= 0.72 && realBox.height <= 0.72
+                  ) {
+                    const focusedBox = {
+                      cx: realBox.cx,
+                      cy: realBox.cy,
+                      width: Math.max(0.10, realBox.width * 0.78),
+                      height: Math.max(0.10, realBox.height * 0.78)
+                    };
+                    if (rt.roiTracker.init(rt.roiCanvas, focusedBox)) {
+                      rt.roiWorldPoint = this.screenToSpherePoint(onnxResult.cx, onnxResult.cy, wideCamSnapshot);
+                      rt.roiLastFov = realCamSnapshot.fov;
+                    }
+                  }
+                }
+                return { box: onnxResult, useRealCam: false };
+              }
+              rt.onnxMissCount += 1;
+            } catch (err) {
+              console.warn('[bustTracker] ONNX detection unavailable, falling back to pose estimation:', err);
+              rt.onnxUnavailable = true;
+            }
+          } else if (cfg.bustMode === 'onnx' || !this.bustUsePose) {
+            return { hold: true };
+          }
+        }
+
+        // Step 1: 広角パス上で MediaPipe PoseLandmarker を実行（ONNX が使用できない・未検出時のフォールバック、または全身/上半身/Vゾーン用）
         const usePoseEngine = requestedType === 'body' || requestedType === 'upper' || requestedType === 'vzone' || this.bustUsePose;
         if (usePoseEngine) {
           let poseResult = null;
@@ -2151,20 +2254,6 @@ export default {
               }
             }
             return { hold: true };
-          }
-        }
-
-        // 案2: ONNX (バスト追従かつオプション有効時のみ)
-        if (requestedType === 'bust' && this.bustUseOnnx) {
-          const onnxInterval = this.bustUsePose ? 500 : 350;
-          const canRunOnnx = !this.bustUsePose || rt.poseMissCount >= 2;
-          if (canRunOnnx && now - rt.lastOnnxAt >= onnxInterval) {
-            rt.lastOnnxAt = now;
-            const onnxResult = await detectBestBust(this.faceTrackCanvas, rt.lastCenter);
-            if (onnxResult) {
-              cfg.bustMode = 'onnx';
-              return { box: onnxResult, useRealCam: false };
-            }
           }
         }
 
