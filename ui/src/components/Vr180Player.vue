@@ -203,9 +203,9 @@
                 class="face-mini-btn"
                 :class="{ 'is-active': isPoseDebug }"
                 @click.stop="togglePoseDebug"
-                title="PoseLandmarkerの骨格ポイント・ラインとターゲット枠を表示"
+                title="AI認識枠や骨格ラインを映像上に表示"
               >
-                骨格DBG
+                認識枠表示 {{ isPoseDebug ? 'ON' : 'OFF' }}
               </button>
             </div>
           </div>
@@ -431,13 +431,14 @@
         <div
           v-for="dock in trackingDocks"
           :key="dock.side"
-          class="track-edge-dock"
+          class="track-edge-stack"
           :class="[`is-${dock.side}`, { 'vr-controls-hide': !uiVisible }]"
           @mousedown.stop
           @mouseup.stop
           @pointerdown.stop
           @pointerup.stop
         >
+          <div class="track-edge-dock">
           <span v-if="dock.label" class="track-dock-pane-tag" :class="{ 'is-tracking-on': paneTrack[dock.pane].enabled }">
             {{ dock.label }}
           </span>
@@ -525,6 +526,19 @@
             :title="`${dock.label ? dock.label + ': ' : ''}${paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'body' ? '全身自動追従 ON (クリックでOFF)' : '全身自動追従 OFF (クリックでON)'}`"
           >
             <span class="material-icons">accessibility_new</span>
+          </button>
+          </div>
+
+          <!-- 認識枠・骨格表示 ON/OFF（独立ボタン） -->
+          <button
+            v-if="dock.side === 'right'"
+            type="button"
+            class="track-dock-standalone-btn"
+            :class="{ 'is-active': isPoseDebug }"
+            @click.stop="togglePoseDebug"
+            :title="isPoseDebug ? '認識枠・骨格表示 ON (クリックでOFF)' : '認識枠・骨格表示 OFF (クリックでON)'"
+          >
+            <span class="material-icons">center_focus_weak</span>
           </button>
         </div>
       </template>
@@ -3852,11 +3866,32 @@ export default {
   gap: 6px;
 }
 
-.track-edge-dock {
+.track-edge-stack {
   position: absolute;
   top: 50%;
   transform: translateY(-50%);
   z-index: 115;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  transition: opacity 0.35s ease;
+  pointer-events: none;
+}
+
+.track-edge-stack.is-left {
+  left: 12px;
+}
+
+.track-edge-stack.is-right {
+  right: 12px;
+}
+
+.track-edge-stack.vr-controls-hide {
+  opacity: 0;
+}
+
+.track-edge-dock {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -3867,21 +3902,48 @@ export default {
   border: 1px solid rgba(148, 163, 184, 0.28);
   backdrop-filter: blur(8px);
   box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42);
-  transition: opacity 0.35s ease;
   pointer-events: auto;
 }
 
-.track-edge-dock.is-left {
-  left: 12px;
-}
-
-.track-edge-dock.is-right {
-  right: 12px;
-}
-
-.track-edge-dock.vr-controls-hide {
-  opacity: 0;
+.track-edge-stack.vr-controls-hide .track-edge-dock,
+.track-edge-stack.vr-controls-hide .track-dock-standalone-btn {
   pointer-events: none;
+}
+
+.track-dock-standalone-btn {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 12px;
+  background: rgba(13, 19, 27, 0.58);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42);
+  color: rgba(241, 245, 249, 0.88);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.14s ease, box-shadow 0.18s ease;
+}
+
+.track-dock-standalone-btn .material-icons {
+  font-size: 21px;
+}
+
+.track-dock-standalone-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(148, 163, 184, 0.45);
+  color: #ffffff;
+}
+
+.track-dock-standalone-btn.is-active {
+  color: #00e5ff;
+  background: rgba(0, 229, 255, 0.18);
+  border-color: rgba(0, 229, 255, 0.78);
+  box-shadow: 0 0 12px rgba(0, 229, 255, 0.32), 0 8px 22px rgba(0, 0, 0, 0.42);
+  transform: scale(1.04);
 }
 
 .track-dock-pane-tag {
