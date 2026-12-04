@@ -952,6 +952,7 @@ export default {
         this.scrollActiveActorIntoView()
         this.updateActorHeaderHeight()
         this.recordRecentCollectionActor(this.actor)
+        this.refreshCurrentActorFromServer()
       }
     }
   },
@@ -975,6 +976,20 @@ export default {
     }
   },
   methods: {
+    async refreshCurrentActorFromServer () {
+      const targetId = this.actor && this.actor.id
+      if (!targetId) return
+      try {
+        const fresh = await ky.get(`/api/actor/${targetId}`).json()
+        if (!fresh || !fresh.id || !this.actor || this.actor.id !== fresh.id) return
+        this.$store.commit('overlay/updateActorCollectionActor', fresh)
+        this.$store.commit('actorList/updateActor', fresh)
+        this.recordRecentCollectionActor(fresh)
+        window.dispatchEvent(new CustomEvent('xbvr-actor-updated', { detail: fresh }))
+      } catch (e) {
+        // ignore network errors
+      }
+    },
     recordRecentCollectionActor (actor) {
       if (!actor || !actor.id) return
       const key = 'xbvr_recent_collection_actors'
@@ -989,6 +1004,7 @@ export default {
           furigana: actor.furigana,
           image_url: actor.image_url,
           face_image_url: actor.face_image_url,
+          image_arr: actor.image_arr || '',
           star_rating: actor.star_rating,
           rating_face: actor.rating_face || 0,
           rating_style: actor.rating_style || 0,

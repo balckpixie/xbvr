@@ -555,6 +555,13 @@ export default {
     }
   },
   mounted () {
+    if (this.actor && this.actor.id) {
+      ky.get(`/api/actor/${this.actor.id}`).json().then(data => {
+        if (!this._isDestroyed && data && data.id === this.actor.id) {
+          this.syncUpdatedActor(data)
+        }
+      }).catch(() => {})
+    }
     // 検索結果の NotFound 画像のみ非表示にする
     const target = this.$refs.searchResultsRef
     if (target) {
@@ -830,6 +837,7 @@ export default {
         this.$store.state.overlay.actorcollection.actor = data
       }
       this.$store.commit('actorList/updateActor', data)
+      window.dispatchEvent(new CustomEvent('xbvr-actor-updated', { detail: data }))
     },
     changeActorImage () {
       if (!this.currentSlideUrl) return
