@@ -773,9 +773,10 @@ function createPaneRuntime () {
     vzoneStablePoseAnchor: null,
     initialSearchPending: false,
     initialMissCount: 0,
+    fallbackStage: 0,
     pendingRestoreTargetType: null,
     pendingRestoreAt: 0,
-    pendingRestoreBodyDetectedAt: 0,
+    pendingRestoreStageDetectedAt: 0,
     poseMissCount: 0,
     poseSpikeCount: 0,
     poseRecoverCount: 0,
@@ -1520,7 +1521,7 @@ export default {
       }
       this.handleMouseMove();
     },
-    armInitialBodyFallback(pane = null) {
+    armInitialBodyFallback(pane = null, stage = 0) {
       const targetPane = pane || this.selectedTrackPane;
       const cfg = this.paneTrack[targetPane];
       const rt = this.paneRuntime[targetPane];
@@ -1528,6 +1529,7 @@ export default {
       if (cfg.targetType === 'face' || cfg.targetType === 'mouth' || cfg.targetType === 'bust' || cfg.targetType === 'vzone') {
         rt.initialSearchPending = true;
         rt.initialMissCount = 0;
+        rt.fallbackStage = stage;
       }
     },
     getDefaultRatioForType(type, pane = null) {
@@ -1572,15 +1574,16 @@ export default {
     getBadgeLabelForPane(paneKey) {
       const cfg = this.paneTrack[paneKey] || this.paneTrack.left;
       const rt = this.paneRuntime[paneKey];
-      if (cfg.targetType === 'body' && rt && rt.pendingRestoreTargetType) {
+      if ((cfg.targetType === 'upper' || cfg.targetType === 'body') && rt && rt.pendingRestoreTargetType) {
         const targetNames = {
           face: '顔',
           mouth: '口',
           bust: 'バスト',
           vzone: 'Vゾーン'
         };
+        const stageName = cfg.targetType === 'upper' ? '上半身探索' : '全身探索';
         const nextName = targetNames[rt.pendingRestoreTargetType] || rt.pendingRestoreTargetType;
-        return `全身探索 → ${nextName}`;
+        return `${stageName} → ${nextName}`;
       }
       if (cfg.targetType === 'face') return '顔追従';
       if (cfg.targetType === 'mouth') return '口追従';
@@ -1701,9 +1704,10 @@ export default {
       rt.initialSearchPending = false;
       rt.initialMissCount = 0;
       if (!preservePendingRestore) {
+        rt.fallbackStage = 0;
         rt.pendingRestoreTargetType = null;
         rt.pendingRestoreAt = 0;
-        rt.pendingRestoreBodyDetectedAt = 0;
+        rt.pendingRestoreStageDetectedAt = 0;
       }
       rt.poseMissCount = 0;
       rt.poseSpikeCount = 0;
@@ -2266,15 +2270,22 @@ export default {
       const requestedType = cfg.targetType;
       const debugOnly = !cfg.enabled;
 
-      // 初期未検出による一時的な全身探索から数秒後に元のターゲットへ戻る
-      if (cfg.enabled && requestedType === 'body' && rt.pendingRestoreTargetType) {
+      // 初期未検出による一時的な上半身→全身探索から数秒後に元のターゲットへ戻る
+      if (cfg.enabled && (requestedType === 'upper' || requestedType === 'body') && rt.pendingRestoreTargetType) {
         const elapsedTotal = now - (rt.pendingRestoreAt || now);
-        const elapsedAfterBody = rt.pendingRestoreBodyDetectedAt ? (now - rt.pendingRestoreBodyDetectedAt) : 0;
-        if ((rt.pendingRestoreBodyDetectedAt && elapsedAfterBody >= 2500) || elapsedTotal >= 4000) {
+        const elapsedAfterDetected = rt.pendingRestoreStageDetectedAt ? (now - rt.pendingRestoreStageDetectedAt) : 0;
+        const waitAfterDetect = requestedType === 'upper' ? 2000 : 2500;
+        const maxWait = requestedType === 'upper' ? 3000 : 3500;
+        if ((rt.pendingRestoreStageDetectedAt && elapsedAfterDetected >= waitAfterDetect) || elapsedTotal >= maxWait) {
           const restoreType = rt.pendingRestoreTargetType;
+          const currentStage = rt.fallbackStage;
           this.resetTrackingRuntimeState(pane);
           cfg.targetType = restoreType;
           cfg.targetRatio = this.getDefaultRatioForType(restoreType, pane);
+          // 第1段階(上半身)からの復帰時は、まだ見つからなければ第2段階(全身)へ進めるよう待機を有効にする
+          if (currentStage === 1) {
+            this.armInitialBodyFallback(pane, 1);
+          }
           this.faceTrackBusy = false;
           this.needsUpdate = true;
           return;
@@ -2584,19 +2595,23 @@ export default {
           }
           if (!result || !result.box) {
             cfg.detected = false;
-            // 顔・口・胸・Vゾーンの開始直後に見つからない場合は一度全身モードへ切り替えて全体から捉え直す
+            // 顔・口・胸・Vゾーンの開始直後に見つからない場合は、まず上半身(Stage1)、それでも見つからなければ全身(Stage2)へ切り替えて捉え直す
             if (
               rt.initialSearchPending &&
+              rt.fallbackStage < 2 &&
               (requestedType === 'face' || requestedType === 'mouth' || requestedType === 'bust' || requestedType === 'vzone')
             ) {
               rt.initialMissCount += 1;
               if (rt.initialMissCount >= 2) {
+                const nextStage = rt.fallbackStage + 1;
+                const stageType = nextStage === 1 ? 'upper' : 'body';
+                rt.fallbackStage = nextStage;
                 rt.pendingRestoreTargetType = requestedType;
                 rt.pendingRestoreAt = performance.now();
-                rt.pendingRestoreBodyDetectedAt = 0;
+                rt.pendingRestoreStageDetectedAt = 0;
                 this.resetTrackingRuntimeState(pane, true);
-                cfg.targetType = 'body';
-                cfg.targetRatio = this.getDefaultRatioForType('body', pane);
+                cfg.targetType = stageType;
+                cfg.targetRatio = this.getDefaultRatioForType(stageType, pane);
                 this.needsUpdate = true;
               }
             }
@@ -2608,8 +2623,11 @@ export default {
           cfg.detected = true;
           rt.initialSearchPending = false;
           rt.initialMissCount = 0;
-          if (requestedType === 'body' && rt.pendingRestoreTargetType && !rt.pendingRestoreBodyDetectedAt) {
-            rt.pendingRestoreBodyDetectedAt = performance.now();
+          if (requestedType === 'face' || requestedType === 'mouth' || requestedType === 'bust' || requestedType === 'vzone') {
+            rt.fallbackStage = 0;
+          }
+          if ((requestedType === 'upper' || requestedType === 'body') && rt.pendingRestoreTargetType && !rt.pendingRestoreStageDetectedAt) {
+            rt.pendingRestoreStageDetectedAt = performance.now();
           }
           if (!result.useRealCam) {
             rt.lastCenter = { cx: face.cx, cy: face.cy };
