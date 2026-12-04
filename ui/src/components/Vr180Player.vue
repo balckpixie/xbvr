@@ -785,6 +785,61 @@ function createPaneRuntime () {
 }
 
 const BUST_SETTINGS_STORAGE_KEY = 'xbvr_vr180_bust_settings';
+const PART_ZOOM_RATIOS_STORAGE_KEY = 'xbvr_vr180_part_zoom_ratios';
+
+function createDefaultPartRatios () {
+  return {
+    ratioFace: 0.60,
+    ratioMouth: 0.35,
+    ratioUpper: 0.70,
+    ratioBust: 0.45,
+    ratioVzone: 0.45,
+    ratioBody: 0.80
+  };
+}
+
+function sanitizePartRatios (src, fallback) {
+  const out = { ...fallback };
+  if (!src || typeof src !== 'object') return out;
+  Object.keys(fallback).forEach(k => {
+    const num = Number(src[k]);
+    if (Number.isFinite(num)) {
+      out[k] = Math.max(0.15, Math.min(0.90, num));
+    }
+  });
+  return out;
+}
+
+function loadPartZoomRatios () {
+  const def = createDefaultPartRatios();
+  try {
+    const raw = localStorage.getItem(PART_ZOOM_RATIOS_STORAGE_KEY);
+    if (!raw) return { left: { ...def }, right: { ...def } };
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return { left: { ...def }, right: { ...def } };
+    return {
+      left: sanitizePartRatios(parsed.left, def),
+      right: sanitizePartRatios(parsed.right, def)
+    };
+  } catch (e) {
+    return { left: { ...def }, right: { ...def } };
+  }
+}
+
+function applyPartRatiosToPaneConfig (cfg, ratios) {
+  if (!cfg || !ratios) return cfg;
+  Object.assign(cfg, ratios);
+  const typeMap = {
+    body: cfg.ratioBody,
+    upper: cfg.ratioUpper,
+    bust: cfg.ratioBust,
+    vzone: cfg.ratioVzone,
+    mouth: cfg.ratioMouth,
+    face: cfg.ratioFace
+  };
+  cfg.targetRatio = typeMap[cfg.targetType] != null ? typeMap[cfg.targetType] : cfg.ratioFace;
+  return cfg;
+}
 
 function loadBustSettings () {
   const defaults = {
@@ -822,6 +877,7 @@ export default {
   },
   data() {
     const savedBustSettings = loadBustSettings();
+    const savedPartRatios = loadPartZoomRatios();
     return {
       isReady: false,
       isPaused: true,
@@ -868,8 +924,8 @@ export default {
       faceTrackCanvas: null,
       faceTrackCtx: null,
       paneTrack: {
-        left: createPaneTrackConfig('face'),
-        right: createPaneTrackConfig('face')
+        left: applyPartRatiosToPaneConfig(createPaneTrackConfig('face'), savedPartRatios.left),
+        right: applyPartRatiosToPaneConfig(createPaneTrackConfig('face'), savedPartRatios.right)
       },
       paneRuntime: {
         left: createPaneRuntime(),
@@ -990,7 +1046,11 @@ export default {
         return this.paneTrack[this.selectedTrackPane].targetRatio;
       },
       set(val) {
-        this.paneTrack[this.selectedTrackPane].targetRatio = val;
+        const cfg = this.paneTrack[this.selectedTrackPane];
+        const ratio = Math.max(0.15, Math.min(0.90, Number(val) || 0.45));
+        cfg.targetRatio = ratio;
+        this.syncRatioToTypeField(cfg, cfg.targetType, ratio);
+        this.savePartZoomRatios();
       }
     },
     faceTrackDetected() {
@@ -1323,6 +1383,7 @@ export default {
       this.bustVerticalOffset = 0.45;
       this.bustAutoOffset = true;
       this.saveBustSettings();
+      this.savePartZoomRatios();
       this.onRecenter();
       this.updateControlsDistanceLimits();
       this.currentDistance = 100;
@@ -1425,24 +1486,40 @@ export default {
       this.faceTrackPane = pane === 'right' && this.doubleAngle ? 'right' : 'left';
       this.needsUpdate = true;
     },
+    savePartZoomRatios() {
+      try {
+        const pick = (cfg) => ({
+          ratioFace: cfg.ratioFace,
+          ratioMouth: cfg.ratioMouth,
+          ratioUpper: cfg.ratioUpper,
+          ratioBust: cfg.ratioBust,
+          ratioVzone: cfg.ratioVzone,
+          ratioBody: cfg.ratioBody
+        });
+        localStorage.setItem(PART_ZOOM_RATIOS_STORAGE_KEY, JSON.stringify({
+          left: pick(this.paneTrack.left),
+          right: pick(this.paneTrack.right)
+        }));
+      } catch (e) {
+        // ignore storage quota errors
+      }
+    },
+    syncRatioToTypeField(cfg, type, ratio) {
+      if (!cfg) return;
+      if (type === 'bust') cfg.ratioBust = ratio;
+      else if (type === 'upper') cfg.ratioUpper = ratio;
+      else if (type === 'vzone') cfg.ratioVzone = ratio;
+      else if (type === 'body') cfg.ratioBody = ratio;
+      else if (type === 'mouth') cfg.ratioMouth = ratio;
+      else cfg.ratioFace = ratio;
+    },
     setFaceTrackTargetType(type, pane = null) {
       const next = (type === 'mouth' || type === 'upper' || type === 'bust' || type === 'vzone' || type === 'body') ? type : 'face';
       const targetPane = pane || this.selectedTrackPane;
       const cfg = this.paneTrack[targetPane];
       if (cfg.targetType === next) return;
-      if (cfg.targetType === 'bust') {
-        cfg.ratioBust = cfg.targetRatio;
-      } else if (cfg.targetType === 'upper') {
-        cfg.ratioUpper = cfg.targetRatio;
-      } else if (cfg.targetType === 'vzone') {
-        cfg.ratioVzone = cfg.targetRatio;
-      } else if (cfg.targetType === 'body') {
-        cfg.ratioBody = cfg.targetRatio;
-      } else if (cfg.targetType === 'mouth') {
-        cfg.ratioMouth = cfg.targetRatio;
-      } else {
-        cfg.ratioFace = cfg.targetRatio;
-      }
+      this.syncRatioToTypeField(cfg, cfg.targetType, cfg.targetRatio);
+      this.savePartZoomRatios();
       cfg.targetRatio = this.getDefaultRatioForType(next, targetPane);
       cfg.targetType = next;
       this.resetTrackingRuntimeState(targetPane);
