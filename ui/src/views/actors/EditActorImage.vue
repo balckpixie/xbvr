@@ -166,15 +166,35 @@
             </div>
           </div>
 
-          <!-- 右ペイン: 画像検索エリア -->
+          <!-- 右ペイン: 画像検索 / 顔切り出しエリア -->
           <div class="right-search-pane">
             <div class="pane-section-header">
               <div class="pane-title-group">
-                <span class="pane-badge is-search">SEARCH</span>
-                <span class="pane-title">{{ $t('Search') }}</span>
-                <span v-if="getImages.length > 0" class="pane-counter">{{ getImages.length }} 件</span>
+                <div class="right-tab-pills">
+                  <button
+                    type="button"
+                    class="right-tab-btn"
+                    :class="{ 'is-active': rightTab === 'search' }"
+                    @click="switchRightTab('search')"
+                  >
+                    <b-icon pack="mdi" icon="magnify" size="is-small" />
+                    <span>{{ $t('Search') }}</span>
+                    <span v-if="getImages.length > 0" class="tab-count-badge">{{ getImages.length }}</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="right-tab-btn"
+                    :class="{ 'is-active': rightTab === 'faceCrop' }"
+                    @click="switchRightTab('faceCrop')"
+                  >
+                    <b-icon pack="mdi" icon="face-recognition" size="is-small" />
+                    <span>Face Crop</span>
+                    <span v-if="faceCropCandidates.length > 0" class="tab-count-badge">{{ faceCropCandidates.length }}</span>
+                  </button>
+                </div>
               </div>
-              <div class="search-action-btns">
+
+              <div v-if="rightTab === 'search'" class="search-action-btns">
                 <button
                   type="button"
                   class="action-btn is-accent"
@@ -211,88 +231,193 @@
                   <span>{{ $t('Clear') }}</span>
                 </button>
               </div>
-            </div>
 
-            <!-- 検索キーワード & 操作パネル -->
-            <div class="search-controls-box">
-              <div class="search-controls-top">
-                <div class="site-pills">
-                  <label
-                    v-for="(label, key) in SiteEnum"
-                    :key="key"
-                    class="site-pill"
-                    :class="{ 'is-active': selectedSite === label }"
-                  >
-                    <input type="radio" :value="label" v-model="selectedSite" />
-                    <span>{{ label }}</span>
-                  </label>
-                </div>
-                <div class="keyword-add-group">
-                  <input
-                    v-model.trim="newKeyword"
-                    class="keyword-input"
-                    type="text"
-                    placeholder="キーワードを追加"
-                    @keyup.enter="addKeyword"
-                  />
-                  <button type="button" class="action-btn is-neutral" @click="addKeyword">
-                    追加
-                  </button>
-                </div>
-                <div class="search-exec-group">
-                  <button
-                    type="button"
-                    class="action-btn is-primary-solid"
-                    :disabled="isSearching"
-                    @click="searchWithSelectedKeywords()"
-                  >
-                    <b-icon pack="mdi" :icon="isSearching ? 'loading' : 'magnify'" size="is-small" :custom-class="isSearching ? 'mdi-spin' : ''" />
-                    <span>{{ $t('Search') }}</span>
-                  </button>
-                  <button
-                    type="button"
-                    class="action-btn is-neutral"
-                    :disabled="selectedKeywords.length === 0"
-                    @click="clearSelection()"
-                  >
-                    <span>{{ $t('Clear All') }}</span>
-                  </button>
-                </div>
-              </div>
-
-              <div class="keyword-pills-wrap">
+              <div v-else class="search-action-btns">
                 <button
-                  v-for="category in categories"
-                  :key="category"
                   type="button"
-                  class="keyword-pill"
-                  :class="{ 'is-selected': selectedKeywords.includes(category) }"
-                  :aria-pressed="selectedKeywords.includes(category).toString()"
-                  @click="toggleKeyword(category)"
+                  class="action-btn is-accent"
+                  :disabled="!selectedFaceCrop || isSavingFaceCrop"
+                  @click="setCroppedFaceImage()"
                 >
-                  {{ $t(category) }}
+                  <b-icon
+                    pack="mdi"
+                    :icon="isSavingFaceCrop ? 'loading' : 'face-recognition'"
+                    size="is-small"
+                    :custom-class="isSavingFaceCrop ? 'mdi-spin' : ''"
+                  />
+                  <span>{{ $t('Set Face') }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="action-btn is-primary-solid"
+                  :disabled="isDetectingFaces"
+                  @click="loadAndDetectFaces(true)"
+                >
+                  <b-icon
+                    pack="mdi"
+                    :icon="isDetectingFaces ? 'loading' : 'refresh'"
+                    size="is-small"
+                    :custom-class="isDetectingFaces ? 'mdi-spin' : ''"
+                  />
+                  <span>{{ isDetectingFaces ? '検出中...' : '再検出' }}</span>
                 </button>
               </div>
             </div>
 
-            <!-- 検索結果グリッド -->
-            <div class="search-results-area" ref="searchResultsRef">
-              <div v-if="isSearching" class="search-empty-state">
-                <b-icon pack="mdi" icon="loading" size="is-large" custom-class="mdi-spin mb-2" />
-                <span>画像を検索中...</span>
+            <!-- Search タブ -->
+            <template v-if="rightTab === 'search'">
+              <!-- 検索キーワード & 操作パネル -->
+              <div class="search-controls-box">
+                <div class="search-controls-top">
+                  <div class="site-pills">
+                    <label
+                      v-for="(label, key) in SiteEnum"
+                      :key="key"
+                      class="site-pill"
+                      :class="{ 'is-active': selectedSite === label }"
+                    >
+                      <input type="radio" :value="label" v-model="selectedSite" />
+                      <span>{{ label }}</span>
+                    </label>
+                  </div>
+                  <div class="keyword-add-group">
+                    <input
+                      v-model.trim="newKeyword"
+                      class="keyword-input"
+                      type="text"
+                      placeholder="キーワードを追加"
+                      @keyup.enter="addKeyword"
+                    />
+                    <button type="button" class="action-btn is-neutral" @click="addKeyword">
+                      追加
+                    </button>
+                  </div>
+                  <div class="search-exec-group">
+                    <button
+                      type="button"
+                      class="action-btn is-primary-solid"
+                      :disabled="isSearching"
+                      @click="searchWithSelectedKeywords()"
+                    >
+                      <b-icon pack="mdi" :icon="isSearching ? 'loading' : 'magnify'" size="is-small" :custom-class="isSearching ? 'mdi-spin' : ''" />
+                      <span>{{ $t('Search') }}</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="action-btn is-neutral"
+                      :disabled="selectedKeywords.length === 0"
+                      @click="clearSelection()"
+                    >
+                      <span>{{ $t('Clear All') }}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="keyword-pills-wrap">
+                  <button
+                    v-for="category in categories"
+                    :key="category"
+                    type="button"
+                    class="keyword-pill"
+                    :class="{ 'is-selected': selectedKeywords.includes(category) }"
+                    :aria-pressed="selectedKeywords.includes(category).toString()"
+                    @click="toggleKeyword(category)"
+                  >
+                    {{ $t(category) }}
+                  </button>
+                </div>
               </div>
-              <div v-else-if="getImages.length === 0" class="search-empty-state">
-                <b-icon pack="mdi" icon="image-search-outline" size="is-large" class="mb-2" />
-                <span>キーワードを選択して Search を押してください</span>
+
+              <!-- 検索結果グリッド -->
+              <div class="search-results-area" ref="searchResultsRef">
+                <div v-if="isSearching" class="search-empty-state">
+                  <b-icon pack="mdi" icon="loading" size="is-large" custom-class="mdi-spin mb-2" />
+                  <span>画像を検索中...</span>
+                </div>
+                <div v-else-if="getImages.length === 0" class="search-empty-state">
+                  <b-icon pack="mdi" icon="image-search-outline" size="is-large" class="mb-2" />
+                  <span>キーワードを選択して Search を押してください</span>
+                </div>
+                <vue-select-image
+                  v-show="!isSearching && getImages.length > 0"
+                  ref="vueSelectImage"
+                  :data-images="getImages"
+                  :is-multiple="true"
+                  @onselectmultipleimage="onSelectMultipleImage"
+                />
               </div>
-              <vue-select-image
-                v-show="!isSearching && getImages.length > 0"
-                ref="vueSelectImage"
-                :data-images="getImages"
-                :is-multiple="true"
-                @onselectmultipleimage="onSelectMultipleImage"
-              />
-            </div>
+            </template>
+
+            <!-- Face Crop タブ -->
+            <template v-else>
+              <div class="face-crop-toolbar">
+                <div class="face-filter-pills">
+                  <button
+                    type="button"
+                    class="face-filter-btn"
+                    :class="{ 'is-active': faceCropSourceFilter === 'all' }"
+                    @click="faceCropSourceFilter = 'all'"
+                  >
+                    All ({{ faceCropCandidates.length }})
+                  </button>
+                  <button
+                    type="button"
+                    class="face-filter-btn"
+                    :class="{ 'is-active': faceCropSourceFilter === 'actor' }"
+                    @click="faceCropSourceFilter = 'actor'"
+                  >
+                    Actor ({{ actorFaceCropCount }})
+                  </button>
+                  <button
+                    type="button"
+                    class="face-filter-btn"
+                    :class="{ 'is-active': faceCropSourceFilter === 'scene' }"
+                    @click="faceCropSourceFilter = 'scene'"
+                  >
+                    Scene ({{ sceneFaceCropCount }})
+                  </button>
+                </div>
+                <div class="face-detect-status">
+                  <span v-if="isDetectingFaces">
+                    検出中: {{ faceDetectProgress.done }} / {{ faceDetectProgress.total }} 枚（{{ faceCropCandidates.length }} 件）
+                  </span>
+                  <span v-else-if="faceDetectProgress.total > 0">
+                    {{ faceDetectProgress.total }} 枚から {{ faceCropCandidates.length }} 件の顔を検出
+                  </span>
+                  <span v-else>
+                    Actor・出演シーンの画像から顔を検出します
+                  </span>
+                </div>
+              </div>
+
+              <div class="search-results-area">
+                <div v-if="isDetectingFaces && filteredFaceCrops.length === 0" class="search-empty-state">
+                  <b-icon pack="mdi" icon="loading" size="is-large" custom-class="mdi-spin mb-2" />
+                  <span>画像を解析して顔を検出中... ({{ faceDetectProgress.done }} / {{ faceDetectProgress.total }})</span>
+                </div>
+                <div v-else-if="filteredFaceCrops.length === 0" class="search-empty-state">
+                  <b-icon pack="mdi" icon="face-recognition" size="is-large" class="mb-2" />
+                  <span>検出された顔画像がありません</span>
+                </div>
+                <div v-else class="face-crop-grid">
+                  <div
+                    v-for="crop in filteredFaceCrops"
+                    :key="crop.id"
+                    class="face-crop-card"
+                    :class="{ 'is-selected': selectedFaceCrop && selectedFaceCrop.id === crop.id }"
+                    @click="selectedFaceCrop = crop"
+                    @dblclick="selectedFaceCrop = crop; setCroppedFaceImage()"
+                    :title="crop.sceneTitle ? `${crop.sceneTitle} (${Math.round(crop.score * 100)}%)` : `Actor Image (${Math.round(crop.score * 100)}%)`"
+                  >
+                    <img :src="crop.dataUrl" alt="Detected Face" class="face-crop-img" />
+                    <span class="face-source-badge" :class="crop.sourceType === 'actor' ? 'is-actor' : 'is-scene'">
+                      {{ crop.sourceType === 'actor' ? 'Actor' : 'Scene' }}
+                    </span>
+                    <span class="face-score-badge">{{ Math.round(crop.score * 100) }}%</span>
+                  </div>
+                </div>
+              </div>
+            </template>
           </div>
         </div>
 
@@ -331,6 +456,7 @@ import GlobalEvents from 'vue-global-events'
 import ListEditor from '../../components/ListEditor'
 import VueLoadImage from 'vue-load-image'
 import VueSelectImage from 'vue-select-image'
+import { extractFaceCropsFromImage } from '../../utils/faceTracker'
 
 const SiteEnum = Object.freeze({
   BING: 'Bing'
@@ -375,7 +501,15 @@ export default {
       viewMode: 'integrated',
       brokenImageUrls: [],
       isCheckingBroken: false,
-      isDeletingBroken: false
+      isDeletingBroken: false,
+      rightTab: 'search',
+      faceCropCandidates: [],
+      selectedFaceCrop: null,
+      faceCropSourceFilter: 'all',
+      isDetectingFaces: false,
+      isSavingFaceCrop: false,
+      faceDetectLoaded: false,
+      faceDetectProgress: { done: 0, total: 0 }
     }
   },
   computed: {
@@ -391,6 +525,18 @@ export default {
     },
     currentSlideUrl () {
       return this.images[this.carouselSlide] || ''
+    },
+    actorFaceCropCount () {
+      return this.faceCropCandidates.filter(c => c.sourceType === 'actor').length
+    },
+    sceneFaceCropCount () {
+      return this.faceCropCandidates.filter(c => c.sourceType === 'scene').length
+    },
+    filteredFaceCrops () {
+      if (this.faceCropSourceFilter === 'all') {
+        return this.faceCropCandidates
+      }
+      return this.faceCropCandidates.filter(c => c.sourceType === this.faceCropSourceFilter)
     }
   },
   watch: {
@@ -433,12 +579,174 @@ export default {
     }
   },
   beforeDestroy () {
+    this._faceDetectRunId = (this._faceDetectRunId || 0) + 1
     if (this._imgObserver) {
       this._imgObserver.disconnect()
       this._imgObserver = null
     }
   },
   methods: {
+    switchRightTab (tab) {
+      this.rightTab = tab
+      if (tab === 'faceCrop' && !this.faceDetectLoaded && !this.isDetectingFaces) {
+        this.loadAndDetectFaces(false)
+      }
+    },
+    loadImageElementForFace (url) {
+      return new Promise(resolve => {
+        const img = new Image()
+        img.crossOrigin = 'anonymous'
+        let settled = false
+        const finish = (result) => {
+          if (settled) return
+          settled = true
+          clearTimeout(timer)
+          img.onload = null
+          img.onerror = null
+          resolve(result)
+        }
+        const timer = setTimeout(() => finish(null), 12000)
+        img.onload = () => finish(img)
+        img.onerror = () => finish(null)
+        img.src = this.getImageURL(url, '700,fit')
+      })
+    },
+    async collectActorAndSceneImageSources () {
+      let actorDetail = this.actor
+      try {
+        const fetched = await ky.get(`/api/actor/${this.actor.id}`).json()
+        if (fetched && fetched.id) {
+          actorDetail = fetched
+        }
+      } catch {
+        // fallback to existing actor object
+      }
+
+      const seen = new Set()
+      const sources = []
+      const pushSource = (url, sourceType, sceneTitle = '') => {
+        if (!url || typeof url !== 'string') return
+        const trimmed = url.trim()
+        if (!trimmed || trimmed.startsWith('/myfiles/actor_faces/')) return
+        if (seen.has(trimmed)) return
+        seen.add(trimmed)
+        sources.push({ url: trimmed, sourceType, sceneTitle })
+      }
+
+      this.images.forEach(u => pushSource(u, 'actor'))
+
+      const scenes = Array.isArray(actorDetail.scenes) ? actorDetail.scenes : []
+      scenes.forEach(sc => {
+        if (!sc) return
+        if (sc.cover_url) pushSource(sc.cover_url, 'scene', sc.title || '')
+        if (sc.images) {
+          try {
+            const parsed = typeof sc.images === 'string' ? JSON.parse(sc.images) : sc.images
+            if (Array.isArray(parsed)) {
+              parsed.forEach(item => {
+                if (item && item.url) {
+                  pushSource(item.url, 'scene', sc.title || '')
+                }
+              })
+            }
+          } catch {
+            // ignore malformed JSON
+          }
+        }
+      })
+
+      return sources
+    },
+    async loadAndDetectFaces (force = false) {
+      if (this.isDetectingFaces && !force) return
+      const runId = (this._faceDetectRunId || 0) + 1
+      this._faceDetectRunId = runId
+
+      this.isDetectingFaces = true
+      this.faceCropCandidates = []
+      this.selectedFaceCrop = null
+      this.faceDetectProgress = { done: 0, total: 0 }
+
+      try {
+        const sources = await this.collectActorAndSceneImageSources()
+        if (this._isDestroyed || this._faceDetectRunId !== runId) return
+
+        this.faceDetectProgress = { done: 0, total: sources.length }
+        if (sources.length === 0) {
+          this.faceDetectLoaded = true
+          return
+        }
+
+        const batchSize = 4
+        let candidateIdx = 0
+        for (let i = 0; i < sources.length; i += batchSize) {
+          if (this._isDestroyed || this._faceDetectRunId !== runId) return
+          const batch = sources.slice(i, i + batchSize)
+          const loadedImgs = await Promise.all(
+            batch.map(async srcItem => ({
+              srcItem,
+              img: await this.loadImageElementForFace(srcItem.url)
+            }))
+          )
+
+          for (const { srcItem, img } of loadedImgs) {
+            if (this._isDestroyed || this._faceDetectRunId !== runId) return
+            this.faceDetectProgress.done += 1
+            if (!img) continue
+            try {
+              const crops = await extractFaceCropsFromImage(img, {
+                outputSize: 320,
+                paddingScale: 1.45,
+                minScore: 0.45
+              })
+              if (this._isDestroyed || this._faceDetectRunId !== runId) return
+              crops.forEach(c => {
+                candidateIdx += 1
+                this.faceCropCandidates.push({
+                  id: `${runId}-${candidateIdx}`,
+                  dataUrl: c.dataUrl,
+                  score: c.score,
+                  sourceUrl: srcItem.url,
+                  sourceType: srcItem.sourceType,
+                  sceneTitle: srcItem.sceneTitle
+                })
+              })
+            } catch {
+              // ignore detection error for single image
+            }
+          }
+        }
+        this.faceDetectLoaded = true
+      } finally {
+        if (!this._isDestroyed && this._faceDetectRunId === runId) {
+          this.isDetectingFaces = false
+        }
+      }
+    },
+    async setCroppedFaceImage () {
+      if (!this.selectedFaceCrop || this.isSavingFaceCrop) return
+      this.isSavingFaceCrop = true
+      try {
+        const data = await ky.post('/api_custom/actor/setfacecrop', {
+          json: {
+            actor_id: this.actor.id,
+            image_data: this.selectedFaceCrop.dataUrl
+          }
+        }).json()
+        this.syncUpdatedActor(data)
+        this.$buefy.toast.open({
+          message: 'Face Image を設定しました',
+          type: 'is-success'
+        })
+      } catch {
+        this.$buefy.toast.open({
+          message: 'Face Image の設定に失敗しました',
+          type: 'is-danger'
+        })
+      } finally {
+        this.isSavingFaceCrop = false
+      }
+    },
     selectSlide (idx) {
       this.carouselSlide = idx
       this.scrollThumbIntoView()
@@ -1383,6 +1691,160 @@ export default {
   justify-content: center;
   color: #9ca3af;
   font-size: 0.85rem;
+}
+
+.right-tab-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  background: #14161c;
+  border: 1px solid #353945;
+  border-radius: 8px;
+}
+
+.right-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 5px 12px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #9ca3af;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.right-tab-btn:hover {
+  color: #ffffff;
+  background: #272b36;
+}
+
+.right-tab-btn.is-active {
+  background: #7957d5;
+  color: #ffffff;
+}
+
+.tab-count-badge {
+  font-size: 0.7rem;
+  background: rgba(0, 0, 0, 0.25);
+  border-radius: 999px;
+  padding: 0 6px;
+}
+
+.face-crop-toolbar {
+  flex-shrink: 0;
+  background: #1b1e25;
+  border: 1px solid #2d313d;
+  border-radius: 8px;
+  padding: 0.45rem 0.65rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.face-filter-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.face-filter-btn {
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid #353945;
+  background: #232732;
+  color: #d1d5db;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+
+.face-filter-btn:hover {
+  background: #2f3544;
+  color: #ffffff;
+}
+
+.face-filter-btn.is-active {
+  background: #7957d5;
+  border-color: #8b6ce0;
+  color: #ffffff;
+}
+
+.face-detect-status {
+  font-size: 0.75rem;
+  color: #9ca3af;
+}
+
+.face-crop-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 10px;
+}
+
+.face-crop-card {
+  position: relative;
+  aspect-ratio: 1 / 1;
+  background: #1b1e25;
+  border: 2px solid #2d313d;
+  border-radius: 8px;
+  overflow: hidden;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.face-crop-card:hover {
+  border-color: #6b7280;
+  transform: translateY(-1px);
+}
+
+.face-crop-card.is-selected {
+  border-color: #7957d5;
+  box-shadow: 0 0 0 2px rgba(121, 87, 213, 0.45);
+}
+
+.face-crop-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.face-source-badge {
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  font-size: 0.65rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  color: #ffffff;
+}
+
+.face-source-badge.is-actor {
+  background: rgba(0, 168, 225, 0.85);
+}
+
+.face-source-badge.is-scene {
+  background: rgba(121, 87, 213, 0.85);
+}
+
+.face-score-badge {
+  position: absolute;
+  bottom: 5px;
+  right: 5px;
+  font-size: 0.66rem;
+  font-weight: 700;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(17, 19, 24, 0.78);
+  color: #e5e7eb;
 }
 
 /* フッター */

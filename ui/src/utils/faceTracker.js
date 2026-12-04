@@ -872,3 +872,69 @@ export async function detectVzoneByPose (canvas, lastCenter = null) {
 
   return best
 }
+
+/**
+ * 画像内のすべての顔を FaceDetector で検出し、顔写真用にパディング付きの正方形で切り出した Data URL 一覧を返す
+ * @param {HTMLImageElement|HTMLCanvasElement} imageSource
+ * @param {Object} [options]
+ * @param {number} [options.outputSize=320] 出力正方形サイズ(px)
+ * @param {number} [options.paddingScale=1.45] バウンディングボックスに対する余白倍率
+ * @param {number} [options.minScore=0.45] 最小信頼度
+ * @param {number} [options.quality=0.92] JPEG品質
+ * @returns {Promise<Array<{ dataUrl: string, score: number, box: { x: number, y: number, size: number } }>>}
+ */
+export async function extractFaceCropsFromImage (imageSource, options = {}) {
+  if (!imageSource) return []
+  const imgW = imageSource.naturalWidth || imageSource.width || 0
+  const imgH = imageSource.naturalHeight || imageSource.height || 0
+  if (imgW === 0 || imgH === 0) return []
+
+  const outputSize = options.outputSize || 320
+  const paddingScale = options.paddingScale || 1.45
+  const minScore = options.minScore != null ? options.minScore : 0.45
+  const quality = options.quality || 0.92
+
+  const detector = await getFaceDetector()
+  const result = detector.detect(imageSource)
+  const detections = result && Array.isArray(result.detections) ? result.detections : []
+  if (detections.length === 0) return []
+
+  const crops = []
+  const outCanvas = document.createElement('canvas')
+  outCanvas.width = outputSize
+  outCanvas.height = outputSize
+  const ctx = outCanvas.getContext('2d')
+  if (!ctx) return []
+
+  for (let i = 0; i < detections.length; i++) {
+    const det = detections[i]
+    const box = det.boundingBox
+    if (!box || box.width <= 0 || box.height <= 0) continue
+
+    const score = (det.categories && det.categories[0] && typeof det.categories[0].score === 'number')
+      ? det.categories[0].score
+      : 0
+    if (score < minScore) continue
+
+    const baseSize = Math.max(box.width, box.height) * paddingScale
+    const cropSize = Math.min(baseSize, imgW, imgH)
+    if (cropSize < 16) continue
+
+    const cx = box.originX + box.width * 0.5
+    const cy = box.originY + box.height * 0.42
+    const sx = Math.max(0, Math.min(imgW - cropSize, cx - cropSize * 0.5))
+    const sy = Math.max(0, Math.min(imgH - cropSize, cy - cropSize * 0.5))
+
+    ctx.clearRect(0, 0, outputSize, outputSize)
+    ctx.drawImage(imageSource, sx, sy, cropSize, cropSize, 0, 0, outputSize, outputSize)
+    const dataUrl = outCanvas.toDataURL('image/jpeg', quality)
+
+    crops.push({
+      dataUrl,
+      score,
+      box: { x: Math.round(sx), y: Math.round(sy), size: Math.round(cropSize) }
+    })
+  }
+
+  return crops
+}
