@@ -156,7 +156,7 @@ export default {
       cupSizes.forEach(cup => {
         chips.push({
           key: `cup-${cup}`,
-          label: `カップ: ${cup}`,
+          label: `カップ: ${cup === '__UNSET__' ? '未設定' : cup}`,
           clear: () => {
             this.$set(f, 'cup_sizes', cupSizes.filter(c => c !== cup))
             this.reloadFilters()

@@ -600,13 +600,20 @@ func QueryActors(r RequestActorList, enablePreload bool) ResponseActorList {
 
 	// Custom Black（カップサイズ複数選択フィルタ）
 	var cupSizes []string
+	includeUnsetCup := false
 	for _, c := range r.CupSizes {
 		cup := strings.ToUpper(strings.TrimSpace(c.OrElse("")))
-		if cup != "" {
+		if cup == "__UNSET__" {
+			includeUnsetCup = true
+		} else if cup != "" {
 			cupSizes = append(cupSizes, cup)
 		}
 	}
-	if len(cupSizes) > 0 {
+	if includeUnsetCup && len(cupSizes) > 0 {
+		tx = tx.Where("(actors.cup_size IS NULL OR TRIM(actors.cup_size) = '' OR UPPER(TRIM(actors.cup_size)) IN (?))", cupSizes)
+	} else if includeUnsetCup {
+		tx = tx.Where("(actors.cup_size IS NULL OR TRIM(actors.cup_size) = '')")
+	} else if len(cupSizes) > 0 {
 		tx = tx.Where("UPPER(TRIM(actors.cup_size)) IN (?)", cupSizes)
 	}
 	// Custom END

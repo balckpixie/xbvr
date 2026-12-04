@@ -101,7 +101,7 @@
             :class="{ 'is-selected': cupSizes.includes(cup) }"
             @click="toggleCupSize(cup)"
           >
-            {{ cup }}
+            {{ cup === '__UNSET__' ? '未設定' : cup }}
           </button>
         </div>
       </div>
@@ -982,7 +982,7 @@ export default {
       this.cupSizes.forEach(cup => {
         chips.push({
           key: `cup-${cup}`,
-          label: `カップ: ${cup}`,
+          label: `カップ: ${cup === '__UNSET__' ? '未設定' : cup}`,
           clear: () => {
             this.cupSizes = this.cupSizes.filter(c => c !== cup)
           }
@@ -1146,10 +1146,11 @@ export default {
       const merged = [...base]
       fromDb.forEach(c => {
         const val = (c || '').toString().trim().toUpperCase()
-        if (val && !merged.includes(val)) {
+        if (val && val !== '__UNSET__' && !merged.includes(val)) {
           merged.push(val)
         }
       })
+      merged.push('__UNSET__')
       return merged
     },
     cupSizes: {
