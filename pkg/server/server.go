@@ -103,6 +103,7 @@ func StartServer(version, commit, branch, date string) {
 	restful.Add(customapi.ImagesResource{}.WebService())
 	restful.Add(customapi.ActorResource{}.WebService())
 	restful.Add(customapi.SceneResource{}.WebService())
+	restful.Add(customapi.ServerResource{}.WebService())
 	// Custom END
 
 	restConfig := restfulspec.Config{

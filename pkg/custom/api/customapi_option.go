@@ -2,6 +2,7 @@ package api
 
 import (
 	"net/http"
+	"strings"
 
 	restfulspec "github.com/emicklei/go-restful-openapi/v2"
 	"github.com/emicklei/go-restful/v3"
@@ -23,6 +24,7 @@ type RequestSaveOptions struct {
 	SaveGoogleSettings       bool                            `json:"saveGoogleSettings"`
 	SaveThumbnailSettings    bool                            `json:"saveThumbnailSettings"`
 	SaveActorRatingSettings  bool                            `json:"saveActorRatingSettings"`
+	SaveServerSettings       bool                            `json:"saveServerSettings"`
 	DmmApiId                 string                          `json:"dmmApiId"`
 	DmmAffiliateId           string                          `json:"dmmAffiliateId"`
 	GoogleApiKey             string                          `json:"googleApiKey"`
@@ -40,6 +42,7 @@ type RequestSaveOptions struct {
 	ThumbnailUseCUDAEncode   bool                            `json:"thumbnailUseCUDAEncode"`
 	ActorRatingWeights       customconfig.ActorRatingWeights `json:"actorRatingWeights"`
 	ActorRatingEnabled       customconfig.ActorRatingEnabled `json:"actorRatingEnabled"`
+	ServerControl            customconfig.ServerControl      `json:"serverControl"`
 }
 
 type ConfigResource struct{}
@@ -95,6 +98,32 @@ func (i ConfigResource) saveOptionsTaskSchedule(req *restful.Request, resp *rest
 	if r.SaveGoogleSettings {
 		config.Config.Custom.GoogleAPIKey.GoogleApiKey = r.GoogleApiKey
 		config.Config.Custom.GoogleAPIKey.GoogleSearchEngineId = r.GoogleSearchEngineId
+	}
+
+	if r.SaveServerSettings {
+		sc := r.ServerControl
+		sc.ServerName = strings.TrimSpace(sc.ServerName)
+		sc.MacAddress = strings.TrimSpace(sc.MacAddress)
+		sc.BroadcastAddress = strings.TrimSpace(sc.BroadcastAddress)
+		sc.Host = strings.TrimSpace(sc.Host)
+		if sc.MacAddress != "" {
+			if _, err := ParseMACAddress(sc.MacAddress); err != nil {
+				resp.WriteHeaderAndEntity(http.StatusBadRequest, map[string]string{
+					"error": "MACアドレスの形式が不正です（例: AA:BB:CC:DD:EE:FF）",
+				})
+				return
+			}
+		}
+		if sc.BroadcastAddress == "" {
+			sc.BroadcastAddress = "255.255.255.255"
+		}
+		if sc.WolPort <= 0 || sc.WolPort > 65535 {
+			sc.WolPort = 9
+		}
+		if sc.StatusPort < 0 || sc.StatusPort > 65535 {
+			sc.StatusPort = 0
+		}
+		config.Config.Custom.ServerControl = sc
 	}
 	
 	if r.SaveThumbnailSettings {

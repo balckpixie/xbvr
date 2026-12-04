@@ -44,3 +44,12 @@ type ActorRatingEnabled struct {
 	Preference bool `default:"true" json:"preference"`
 	Erotic     bool `default:"true" json:"erotic"`
 }
+
+type ServerControl struct {
+	ServerName       string `default:"Server" json:"serverName"`
+	MacAddress       string `json:"macAddress"`
+	BroadcastAddress string `default:"255.255.255.255" json:"broadcastAddress"`
+	WolPort          int    `default:"9" json:"wolPort"`
+	Host             string `json:"host"`
+	StatusPort       int    `default:"0" json:"statusPort"`
+}

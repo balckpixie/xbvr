@@ -33,6 +33,7 @@
             <b-menu-item :label="$t('DMM API')" :active="active==='custom_dmm'" @click="setActive('custom_dmm')"/>
             <b-menu-item :label="$t('Google Image API')" :active="active==='custom_google'" @click="setActive('custom_google')"/>
             <b-menu-item label="Actor 評価係数" :active="active==='custom_actor_rating'" @click="setActive('custom_actor_rating')"/>
+            <b-menu-item label="サーバ / WOL" :active="active==='custom_server'" @click="setActive('custom_server')"/>
           </b-menu-list>
           <!-- Custom End -->
         </b-menu>
@@ -58,6 +59,7 @@
           <CustomGoogle v-show="active==='custom_google'"/>
           <CustomThumbnail v-show="active==='custom_thumbnail'"/>
           <CustomActorRating v-show="active==='custom_actor_rating'"/>
+          <CustomServer v-show="active==='custom_server'"/>
           <!-- Custom End -->
         </div>
       </div>
@@ -85,10 +87,11 @@ import CustomThumbnail from './sections/CustomThumbnail.vue'
 import CustomDMM from './sections/CustomDMM.vue'
 import CustomGoogle from './sections/CustomGoogle.vue'
 import CustomActorRating from './sections/CustomActorRating.vue'
+import CustomServer from './sections/CustomServer.vue'
 
 export default {
   components: { Storage, SceneDataScrapers, SceneCreate, Funscripts, SceneDataImportExport, InterfaceWeb, InterfaceDLNA, InterfaceDeoVR, Cache, Previews, Schedules, InterfaceAdvanced,SceneMatchParams
-    ,CustomThumbnail, CustomDMM, CustomGoogle, CustomActorRating },
+    ,CustomThumbnail, CustomDMM, CustomGoogle, CustomActorRating, CustomServer },
 // Custom End
   data: function () {
     return {

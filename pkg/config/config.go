@@ -32,6 +32,7 @@ type ObjectConfig struct {
 		ThumbnailParams    customconfig.ThumbnailParams    `json:"thumbnailParams"`
 		ActorRatingWeights customconfig.ActorRatingWeights `json:"actorRatingWeights"`
 		ActorRatingEnabled customconfig.ActorRatingEnabled `json:"actorRatingEnabled"`
+		ServerControl      customconfig.ServerControl      `json:"serverControl"`
 	} `json:"custom"`
 	// Custom END
 	Server struct {
@@ -242,6 +243,13 @@ func LoadConfig() {
 			e.Vibe = true
 			e.Preference = true
 			e.Erotic = true
+		}
+		sc := &Config.Custom.ServerControl
+		if sc.WolPort <= 0 {
+			sc.WolPort = 9
+		}
+		if sc.BroadcastAddress == "" {
+			sc.BroadcastAddress = "255.255.255.255"
 		}
 		if common.WebPort != 0 && common.WebPort != Config.Server.Port {
 			Config.Server.Port = common.WebPort
