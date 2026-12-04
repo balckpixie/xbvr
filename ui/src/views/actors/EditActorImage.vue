@@ -191,6 +191,16 @@
                     <span>Face Crop</span>
                     <span v-if="faceCropCandidates.length > 0" class="tab-count-badge">{{ faceCropCandidates.length }}</span>
                   </button>
+                  <button
+                    type="button"
+                    class="right-tab-btn"
+                    :class="{ 'is-active': rightTab === 'bodyCrop' }"
+                    @click="switchRightTab('bodyCrop')"
+                  >
+                    <b-icon pack="mdi" icon="human" size="is-small" />
+                    <span>Body Crop</span>
+                    <span v-if="bodyCropCandidates.length > 0" class="tab-count-badge">{{ bodyCropCandidates.length }}</span>
+                  </button>
                 </div>
               </div>
 
@@ -232,7 +242,7 @@
                 </button>
               </div>
 
-              <div v-else class="search-action-btns">
+              <div v-else-if="rightTab === 'faceCrop'" class="search-action-btns">
                 <button
                   type="button"
                   class="action-btn is-accent"
@@ -260,6 +270,54 @@
                     :custom-class="isDetectingFaces ? 'mdi-spin' : ''"
                   />
                   <span>{{ isDetectingFaces ? '検出中...' : '再検出' }}</span>
+                </button>
+              </div>
+
+              <div v-else class="search-action-btns">
+                <button
+                  type="button"
+                  class="action-btn is-accent"
+                  :disabled="selectedBodyCrops.length !== 1 || isSavingBodyCrop"
+                  @click="setCroppedMainImage()"
+                >
+                  <b-icon
+                    pack="mdi"
+                    :icon="isSavingBodyCrop ? 'loading' : 'account-box'"
+                    size="is-small"
+                    :custom-class="isSavingBodyCrop ? 'mdi-spin' : ''"
+                  />
+                  <span>{{ $t('Set Main') }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="action-btn is-success"
+                  :disabled="selectedBodyCrops.length === 0 || isSavingBodyCrop"
+                  @click="addCroppedBodyImages()"
+                >
+                  <b-icon pack="mdi" icon="image-plus" size="is-small" />
+                  <span>{{ $t('Add Images') }}<template v-if="selectedBodyCrops.length > 0"> ({{ selectedBodyCrops.length }})</template></span>
+                </button>
+                <button
+                  type="button"
+                  class="action-btn is-neutral"
+                  :disabled="selectedBodyCropIds.length === 0"
+                  @click="selectedBodyCropIds = []"
+                >
+                  <span>{{ $t('Clear') }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="action-btn is-primary-solid"
+                  :disabled="isDetectingBodies"
+                  @click="loadAndDetectBodies(true)"
+                >
+                  <b-icon
+                    pack="mdi"
+                    :icon="isDetectingBodies ? 'loading' : 'refresh'"
+                    size="is-small"
+                    :custom-class="isDetectingBodies ? 'mdi-spin' : ''"
+                  />
+                  <span>{{ isDetectingBodies ? '検出中...' : '再検出' }}</span>
                 </button>
               </div>
             </div>
@@ -349,7 +407,7 @@
             </template>
 
             <!-- Face Crop タブ -->
-            <template v-else>
+            <template v-else-if="rightTab === 'faceCrop'">
               <div class="face-crop-toolbar">
                 <div class="face-filter-pills">
                   <button
@@ -418,6 +476,104 @@
                 </div>
               </div>
             </template>
+
+            <!-- Body Crop タブ -->
+            <template v-else>
+              <div class="face-crop-toolbar">
+                <div class="face-filter-pills">
+                  <button
+                    type="button"
+                    class="face-filter-btn"
+                    :class="{ 'is-active': bodyCropTypeFilter === 'all' }"
+                    @click="bodyCropTypeFilter = 'all'"
+                  >
+                    All ({{ bodyCropCandidates.length }})
+                  </button>
+                  <button
+                    type="button"
+                    class="face-filter-btn"
+                    :class="{ 'is-active': bodyCropTypeFilter === 'waist' }"
+                    @click="bodyCropTypeFilter = 'waist'"
+                  >
+                    腰上 ({{ waistBodyCropCount }})
+                  </button>
+                  <button
+                    type="button"
+                    class="face-filter-btn"
+                    :class="{ 'is-active': bodyCropTypeFilter === 'knee' }"
+                    @click="bodyCropTypeFilter = 'knee'"
+                  >
+                    膝上 ({{ kneeBodyCropCount }})
+                  </button>
+                  <span class="toolbar-divider"></span>
+                  <button
+                    type="button"
+                    class="face-filter-btn"
+                    :class="{ 'is-active': bodyCropSourceFilter === 'all' }"
+                    @click="bodyCropSourceFilter = 'all'"
+                  >
+                    全ソース
+                  </button>
+                  <button
+                    type="button"
+                    class="face-filter-btn"
+                    :class="{ 'is-active': bodyCropSourceFilter === 'actor' }"
+                    @click="bodyCropSourceFilter = 'actor'"
+                  >
+                    Actor
+                  </button>
+                  <button
+                    type="button"
+                    class="face-filter-btn"
+                    :class="{ 'is-active': bodyCropSourceFilter === 'scene' }"
+                    @click="bodyCropSourceFilter = 'scene'"
+                  >
+                    Scene
+                  </button>
+                </div>
+                <div class="face-detect-status">
+                  <span v-if="isDetectingBodies">
+                    検出中: {{ bodyDetectProgress.done }} / {{ bodyDetectProgress.total }} 枚（{{ bodyCropCandidates.length }} 件）
+                  </span>
+                  <span v-else-if="bodyDetectProgress.total > 0">
+                    {{ bodyDetectProgress.total }} 枚から {{ bodyCropCandidates.length }} 件のBODYを検出
+                  </span>
+                  <span v-else>
+                    Actor・出演シーンの画像から腰上・膝上を抽出します
+                  </span>
+                </div>
+              </div>
+
+              <div class="search-results-area">
+                <div v-if="isDetectingBodies && filteredBodyCrops.length === 0" class="search-empty-state">
+                  <b-icon pack="mdi" icon="loading" size="is-large" custom-class="mdi-spin mb-2" />
+                  <span>画像を解析してBODYを検出中... ({{ bodyDetectProgress.done }} / {{ bodyDetectProgress.total }})</span>
+                </div>
+                <div v-else-if="filteredBodyCrops.length === 0" class="search-empty-state">
+                  <b-icon pack="mdi" icon="human" size="is-large" class="mb-2" />
+                  <span>検出されたBODY画像がありません</span>
+                </div>
+                <div v-else class="face-crop-grid">
+                  <div
+                    v-for="crop in filteredBodyCrops"
+                    :key="crop.id"
+                    class="face-crop-card is-body"
+                    :class="{ 'is-selected': selectedBodyCropIds.includes(crop.id) }"
+                    @click="toggleBodyCropSelection(crop.id)"
+                    :title="`${crop.label} (${crop.width}x${crop.height})${crop.sceneTitle ? ' - ' + crop.sceneTitle : ''}`"
+                  >
+                    <img :src="crop.dataUrl" alt="Detected Body" class="face-crop-img" />
+                    <span class="face-source-badge" :class="crop.sourceType === 'actor' ? 'is-actor' : 'is-scene'">
+                      {{ crop.sourceType === 'actor' ? 'Actor' : 'Scene' }}
+                    </span>
+                    <span class="body-type-badge" :class="crop.type === 'waist' ? 'is-waist' : 'is-knee'">
+                      {{ crop.label }}
+                    </span>
+                    <span class="face-score-badge">{{ crop.width }}×{{ crop.height }}</span>
+                  </div>
+                </div>
+              </div>
+            </template>
           </div>
         </div>
 
@@ -456,7 +612,7 @@ import GlobalEvents from 'vue-global-events'
 import ListEditor from '../../components/ListEditor'
 import VueLoadImage from 'vue-load-image'
 import VueSelectImage from 'vue-select-image'
-import { extractFaceCropsFromImage } from '../../utils/faceTracker'
+import { extractFaceCropsFromImage, extractBodyCropsFromImage } from '../../utils/faceTracker'
 
 const SiteEnum = Object.freeze({
   BING: 'Bing'
@@ -509,7 +665,15 @@ export default {
       isDetectingFaces: false,
       isSavingFaceCrop: false,
       faceDetectLoaded: false,
-      faceDetectProgress: { done: 0, total: 0 }
+      faceDetectProgress: { done: 0, total: 0 },
+      bodyCropCandidates: [],
+      selectedBodyCropIds: [],
+      bodyCropTypeFilter: 'all',
+      bodyCropSourceFilter: 'all',
+      isDetectingBodies: false,
+      isSavingBodyCrop: false,
+      bodyDetectLoaded: false,
+      bodyDetectProgress: { done: 0, total: 0 }
     }
   },
   computed: {
@@ -537,6 +701,23 @@ export default {
         return this.faceCropCandidates
       }
       return this.faceCropCandidates.filter(c => c.sourceType === this.faceCropSourceFilter)
+    },
+    waistBodyCropCount () {
+      return this.bodyCropCandidates.filter(c => c.type === 'waist').length
+    },
+    kneeBodyCropCount () {
+      return this.bodyCropCandidates.filter(c => c.type === 'knee').length
+    },
+    filteredBodyCrops () {
+      return this.bodyCropCandidates.filter(c => {
+        if (this.bodyCropTypeFilter !== 'all' && c.type !== this.bodyCropTypeFilter) return false
+        if (this.bodyCropSourceFilter !== 'all' && c.sourceType !== this.bodyCropSourceFilter) return false
+        return true
+      })
+    },
+    selectedBodyCrops () {
+      const idSet = new Set(this.selectedBodyCropIds)
+      return this.bodyCropCandidates.filter(c => idSet.has(c.id))
     }
   },
   watch: {
@@ -587,6 +768,7 @@ export default {
   },
   beforeDestroy () {
     this._faceDetectRunId = (this._faceDetectRunId || 0) + 1
+    this._bodyDetectRunId = (this._bodyDetectRunId || 0) + 1
     if (this._imgObserver) {
       this._imgObserver.disconnect()
       this._imgObserver = null
@@ -597,9 +779,11 @@ export default {
       this.rightTab = tab
       if (tab === 'faceCrop' && !this.faceDetectLoaded && !this.isDetectingFaces) {
         this.loadAndDetectFaces(false)
+      } else if (tab === 'bodyCrop' && !this.bodyDetectLoaded && !this.isDetectingBodies) {
+        this.loadAndDetectBodies(false)
       }
     },
-    loadImageElementForFace (url) {
+    loadImageElement (url, size = '700,fit') {
       return new Promise(resolve => {
         const img = new Image()
         img.crossOrigin = 'anonymous'
@@ -612,10 +796,10 @@ export default {
           img.onerror = null
           resolve(result)
         }
-        const timer = setTimeout(() => finish(null), 12000)
+        const timer = setTimeout(() => finish(null), 15000)
         img.onload = () => finish(img)
         img.onerror = () => finish(null)
-        img.src = this.getImageURL(url, '700,fit')
+        img.src = this.getImageURL(url, size)
       })
     },
     async collectActorAndSceneImageSources () {
@@ -634,7 +818,7 @@ export default {
       const pushSource = (url, sourceType, sceneTitle = '') => {
         if (!url || typeof url !== 'string') return
         const trimmed = url.trim()
-        if (!trimmed || trimmed.startsWith('/myfiles/actor_faces/')) return
+        if (!trimmed || trimmed.startsWith('/myfiles/actor_faces/') || trimmed.startsWith('/myfiles/actor_bodies/')) return
         if (seen.has(trimmed)) return
         seen.add(trimmed)
         sources.push({ url: trimmed, sourceType, sceneTitle })
@@ -692,7 +876,7 @@ export default {
           const loadedImgs = await Promise.all(
             batch.map(async srcItem => ({
               srcItem,
-              img: await this.loadImageElementForFace(srcItem.url)
+              img: await this.loadImageElement(srcItem.url, '700,fit')
             }))
           )
 
@@ -760,6 +944,154 @@ export default {
         })
       } finally {
         this.isSavingFaceCrop = false
+      }
+    },
+    toggleBodyCropSelection (cropId) {
+      const idx = this.selectedBodyCropIds.indexOf(cropId)
+      if (idx === -1) {
+        this.selectedBodyCropIds.push(cropId)
+      } else {
+        this.selectedBodyCropIds.splice(idx, 1)
+      }
+    },
+    async loadAndDetectBodies (force = false) {
+      if (this.isDetectingBodies && !force) return
+      const runId = (this._bodyDetectRunId || 0) + 1
+      this._bodyDetectRunId = runId
+
+      this.isDetectingBodies = true
+      this.bodyCropCandidates = []
+      this.selectedBodyCropIds = []
+      this.bodyDetectProgress = { done: 0, total: 0 }
+
+      try {
+        const sources = await this.collectActorAndSceneImageSources()
+        if (this._isDestroyed || this._bodyDetectRunId !== runId) return
+
+        this.bodyDetectProgress = { done: 0, total: sources.length }
+        if (sources.length === 0) {
+          this.bodyDetectLoaded = true
+          return
+        }
+
+        const batchSize = 3
+        let candidateIdx = 0
+        for (let i = 0; i < sources.length; i += batchSize) {
+          if (this._isDestroyed || this._bodyDetectRunId !== runId) return
+          const batch = sources.slice(i, i + batchSize)
+          const loadedImgs = await Promise.all(
+            batch.map(async srcItem => ({
+              srcItem,
+              img: await this.loadImageElement(srcItem.url, '0x')
+            }))
+          )
+
+          for (const { srcItem, img } of loadedImgs) {
+            if (this._isDestroyed || this._bodyDetectRunId !== runId) return
+            this.bodyDetectProgress.done += 1
+            if (!img) continue
+            try {
+              const crops = await extractBodyCropsFromImage(img, {
+                aspectRatio: 0.75,
+                minWidth: 720,
+                minHeight: 960
+              })
+              if (this._isDestroyed || this._bodyDetectRunId !== runId) return
+              crops.forEach(c => {
+                candidateIdx += 1
+                this.bodyCropCandidates.push({
+                  id: `body-${runId}-${candidateIdx}`,
+                  type: c.type,
+                  label: c.label,
+                  dataUrl: c.dataUrl,
+                  width: c.width,
+                  height: c.height,
+                  score: c.score,
+                  sourceUrl: srcItem.url,
+                  sourceType: srcItem.sourceType,
+                  sceneTitle: srcItem.sceneTitle
+                })
+              })
+            } catch {
+              // ignore detection error for single image
+            }
+          }
+        }
+        this.bodyDetectLoaded = true
+      } finally {
+        if (!this._isDestroyed && this._bodyDetectRunId === runId) {
+          this.isDetectingBodies = false
+        }
+      }
+    },
+    async setCroppedMainImage () {
+      if (this.selectedBodyCrops.length !== 1 || this.isSavingBodyCrop) return
+      const target = this.selectedBodyCrops[0]
+      this.isSavingBodyCrop = true
+      try {
+        const data = await ky.post('/api_custom/actor/setmaincrop', {
+          json: {
+            actor_id: this.actor.id,
+            image_data: target.dataUrl
+          }
+        }).json()
+        this.syncUpdatedActor(data)
+        this.carouselSlide = 0
+        this.selectedBodyCropIds = []
+        this.$buefy.toast.open({
+          message: 'Main Image を設定しました',
+          type: 'is-success'
+        })
+      } catch (err) {
+        console.error('setCroppedMainImage failed:', err)
+        const status = err && err.response ? err.response.status : null
+        const detail = status === 404
+          ? 'APIが見つかりません (404)。バックエンドを再ビルド・再起動してください'
+          : (status ? `Main Image の設定に失敗しました (${status})` : 'Main Image の設定に失敗しました')
+        this.$buefy.toast.open({
+          message: detail,
+          type: 'is-danger',
+          duration: 5000
+        })
+      } finally {
+        this.isSavingBodyCrop = false
+      }
+    },
+    async addCroppedBodyImages () {
+      if (this.selectedBodyCrops.length === 0 || this.isSavingBodyCrop) return
+      const prevLen = this.images.length
+      const count = this.selectedBodyCrops.length
+      this.isSavingBodyCrop = true
+      try {
+        const data = await ky.post('/api_custom/actor/addbodycrops', {
+          json: {
+            actor_id: this.actor.id,
+            image_datas: this.selectedBodyCrops.map(c => c.dataUrl)
+          }
+        }).json()
+        this.syncUpdatedActor(data)
+        if (this.images.length > prevLen) {
+          this.carouselSlide = prevLen
+          this.scrollThumbIntoView()
+        }
+        this.selectedBodyCropIds = []
+        this.$buefy.toast.open({
+          message: `${count}件のBODY画像を追加しました`,
+          type: 'is-success'
+        })
+      } catch (err) {
+        console.error('addCroppedBodyImages failed:', err)
+        const status = err && err.response ? err.response.status : null
+        const detail = status === 404
+          ? 'APIが見つかりません (404)。バックエンドを再ビルド・再起動してください'
+          : (status ? `BODY画像の追加に失敗しました (${status})` : 'BODY画像の追加に失敗しました')
+        this.$buefy.toast.open({
+          message: detail,
+          type: 'is-danger',
+          duration: 5000
+        })
+      } finally {
+        this.isSavingBodyCrop = false
       }
     },
     selectSlide (idx) {
@@ -1813,6 +2145,36 @@ export default {
   overflow: hidden;
   cursor: pointer;
   transition: all 0.15s ease;
+}
+
+.face-crop-card.is-body {
+  aspect-ratio: 3 / 4;
+}
+
+.toolbar-divider {
+  width: 1px;
+  height: 18px;
+  background: #353945;
+  margin: 0 4px;
+}
+
+.body-type-badge {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  font-size: 0.65rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px;
+  color: #ffffff;
+}
+
+.body-type-badge.is-waist {
+  background: rgba(16, 185, 129, 0.88);
+}
+
+.body-type-badge.is-knee {
+  background: rgba(217, 119, 6, 0.88);
 }
 
 .face-crop-card:hover {

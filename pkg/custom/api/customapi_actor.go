@@ -51,6 +51,14 @@ func (i ActorResource) WebService() *restful.WebService {
 		Metadata(restfulspec.KeyOpenAPITags, tags).
 		Writes(models.Actor{}))
 
+	ws.Route(ws.POST("/setmaincrop").To(i.setActorMainCrop).
+		Metadata(restfulspec.KeyOpenAPITags, tags).
+		Writes(models.Actor{}))
+
+	ws.Route(ws.POST("/addbodycrops").To(i.addActorBodyCrops).
+		Metadata(restfulspec.KeyOpenAPITags, tags).
+		Writes(models.Actor{}))
+
 	ws.Route(ws.POST("/ratings/{actor-id}").To(i.setActorDetailedRatings).
 		Metadata(restfulspec.KeyOpenAPITags, tags).
 		Writes(models.Actor{}))
@@ -82,6 +90,11 @@ type RequestSetActorImage struct {
 type RequestSetActorFaceCrop struct {
 	ActorID   uint   `json:"actor_id"`
 	ImageData string `json:"image_data"`
+}
+
+type RequestAddActorBodyCrops struct {
+	ActorID    uint     `json:"actor_id"`
+	ImageDatas []string `json:"image_datas"`
 }
 
 type RequestSetActorImages struct {
@@ -174,20 +187,8 @@ func (i ActorResource) setActorFaceImage(req *restful.Request, resp *restful.Res
 	resp.WriteHeaderAndEntity(http.StatusOK, actor)
 }
 
-func (i ActorResource) setActorFaceCrop(req *restful.Request, resp *restful.Response) {
-	var r RequestSetActorFaceCrop
-	if err := req.ReadEntity(&r); err != nil {
-		log.Error(err)
-		resp.WriteErrorString(http.StatusBadRequest, err.Error())
-		return
-	}
-
-	if r.ActorID == 0 || strings.TrimSpace(r.ImageData) == "" {
-		resp.WriteErrorString(http.StatusBadRequest, "actor_id and image_data are required")
-		return
-	}
-
-	rawBase64 := strings.TrimSpace(r.ImageData)
+func decodeAndSaveActorCrop(subDir, filenamePrefix, imageData string) (string, error) {
+	rawBase64 := strings.TrimSpace(imageData)
 	ext := ".jpg"
 	if idx := strings.Index(rawBase64, "base64,"); idx != -1 {
 		header := strings.ToLower(rawBase64[:idx])
@@ -201,12 +202,36 @@ func (i ActorResource) setActorFaceCrop(req *restful.Request, resp *restful.Resp
 
 	imgBytes, err := base64.StdEncoding.DecodeString(rawBase64)
 	if err != nil {
+		return "", fmt.Errorf("invalid base64 image data: %w", err)
+	}
+	if len(imgBytes) == 0 || len(imgBytes) > 15*1024*1024 {
+		return "", fmt.Errorf("image size must be between 1 byte and 15MB")
+	}
+
+	targetDir := filepath.Join(common.MyFilesDir, subDir)
+	if err := os.MkdirAll(targetDir, os.ModePerm); err != nil {
+		return "", err
+	}
+
+	filename := fmt.Sprintf("%s%s", filenamePrefix, ext)
+	dstPath := filepath.Join(targetDir, filename)
+	if err := os.WriteFile(dstPath, imgBytes, 0644); err != nil {
+		return "", err
+	}
+
+	return "/myfiles/" + subDir + "/" + filename, nil
+}
+
+func (i ActorResource) setActorFaceCrop(req *restful.Request, resp *restful.Response) {
+	var r RequestSetActorFaceCrop
+	if err := req.ReadEntity(&r); err != nil {
 		log.Error(err)
-		resp.WriteErrorString(http.StatusBadRequest, "invalid base64 image data")
+		resp.WriteErrorString(http.StatusBadRequest, err.Error())
 		return
 	}
-	if len(imgBytes) == 0 || len(imgBytes) > 10*1024*1024 {
-		resp.WriteErrorString(http.StatusBadRequest, "image size must be between 1 byte and 10MB")
+
+	if r.ActorID == 0 || strings.TrimSpace(r.ImageData) == "" {
+		resp.WriteErrorString(http.StatusBadRequest, "actor_id and image_data are required")
 		return
 	}
 
@@ -220,14 +245,8 @@ func (i ActorResource) setActorFaceCrop(req *restful.Request, resp *restful.Resp
 		return
 	}
 
-	facesDir := filepath.Join(common.MyFilesDir, "actor_faces")
-	if err := os.MkdirAll(facesDir, os.ModePerm); err != nil {
-		log.Error(err)
-		resp.WriteErrorString(http.StatusInternalServerError, err.Error())
-		return
-	}
-
 	// Remove previous cropped face files for this actor to avoid stale files piling up
+	facesDir := filepath.Join(common.MyFilesDir, "actor_faces")
 	oldPattern := filepath.Join(facesDir, fmt.Sprintf("actor_%d_*", actor.ID))
 	if oldFiles, globErr := filepath.Glob(oldPattern); globErr == nil {
 		for _, oldPath := range oldFiles {
@@ -235,15 +254,14 @@ func (i ActorResource) setActorFaceCrop(req *restful.Request, resp *restful.Resp
 		}
 	}
 
-	filename := fmt.Sprintf("actor_%d_%d%s", actor.ID, time.Now().UnixMilli(), ext)
-	dstPath := filepath.Join(facesDir, filename)
-	if err := os.WriteFile(dstPath, imgBytes, 0644); err != nil {
+	publicURL, err := decodeAndSaveActorCrop("actor_faces", fmt.Sprintf("actor_%d_%d", actor.ID, time.Now().UnixMilli()), r.ImageData)
+	if err != nil {
 		log.Error(err)
-		resp.WriteErrorString(http.StatusInternalServerError, err.Error())
+		resp.WriteErrorString(http.StatusBadRequest, err.Error())
 		return
 	}
 
-	actor.FaceImageUrl = "/myfiles/actor_faces/" + filename
+	actor.FaceImageUrl = publicURL
 	if err := actor.Save(); err != nil {
 		log.Error(err)
 		resp.WriteErrorString(http.StatusInternalServerError, err.Error())
@@ -252,6 +270,95 @@ func (i ActorResource) setActorFaceCrop(req *restful.Request, resp *restful.Resp
 
 	aa := models.ActionActor{ActorID: actor.ID, ActionType: "setimage", Source: "edit_actor", ChangedColumn: "face_image_url", NewValue: actor.FaceImageUrl}
 	aa.Save()
+	resp.WriteHeaderAndEntity(http.StatusOK, actor)
+}
+
+func (i ActorResource) setActorMainCrop(req *restful.Request, resp *restful.Response) {
+	var r RequestSetActorFaceCrop
+	if err := req.ReadEntity(&r); err != nil {
+		log.Error(err)
+		resp.WriteErrorString(http.StatusBadRequest, err.Error())
+		return
+	}
+
+	if r.ActorID == 0 || strings.TrimSpace(r.ImageData) == "" {
+		resp.WriteErrorString(http.StatusBadRequest, "actor_id and image_data are required")
+		return
+	}
+
+	db, _ := models.GetDB()
+	defer db.Close()
+
+	var actor models.Actor
+	if err := actor.GetIfExistByPKWithSceneAvg(r.ActorID); err != nil {
+		log.Error(err)
+		resp.WriteErrorString(http.StatusNotFound, err.Error())
+		return
+	}
+
+	publicURL, err := decodeAndSaveActorCrop("actor_bodies", fmt.Sprintf("actor_%d_main_%d", actor.ID, time.Now().UnixMilli()), r.ImageData)
+	if err != nil {
+		log.Error(err)
+		resp.WriteErrorString(http.StatusBadRequest, err.Error())
+		return
+	}
+
+	actor.ImageUrl = publicURL
+	actor.AddToImageArray(publicURL)
+	if err := actor.Save(); err != nil {
+		log.Error(err)
+		resp.WriteErrorString(http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	aa := models.ActionActor{ActorID: actor.ID, ActionType: "setimage", Source: "edit_actor", ChangedColumn: "image_url", NewValue: actor.ImageUrl}
+	aa.Save()
+	resp.WriteHeaderAndEntity(http.StatusOK, actor)
+}
+
+func (i ActorResource) addActorBodyCrops(req *restful.Request, resp *restful.Response) {
+	var r RequestAddActorBodyCrops
+	if err := req.ReadEntity(&r); err != nil {
+		log.Error(err)
+		resp.WriteErrorString(http.StatusBadRequest, err.Error())
+		return
+	}
+
+	if r.ActorID == 0 || len(r.ImageDatas) == 0 {
+		resp.WriteErrorString(http.StatusBadRequest, "actor_id and image_datas are required")
+		return
+	}
+
+	db, _ := models.GetDB()
+	defer db.Close()
+
+	var actor models.Actor
+	if err := actor.GetIfExistByPKWithSceneAvg(r.ActorID); err != nil {
+		log.Error(err)
+		resp.WriteErrorString(http.StatusNotFound, err.Error())
+		return
+	}
+
+	ts := time.Now().UnixMilli()
+	for idx, imgData := range r.ImageDatas {
+		if strings.TrimSpace(imgData) == "" {
+			continue
+		}
+		publicURL, err := decodeAndSaveActorCrop("actor_bodies", fmt.Sprintf("actor_%d_%d_%d", actor.ID, ts, idx), imgData)
+		if err != nil {
+			log.Error(err)
+			resp.WriteErrorString(http.StatusBadRequest, err.Error())
+			return
+		}
+		actor.AddToImageArray(publicURL)
+	}
+
+	if err := actor.Save(); err != nil {
+		log.Error(err)
+		resp.WriteErrorString(http.StatusInternalServerError, err.Error())
+		return
+	}
+
 	resp.WriteHeaderAndEntity(http.StatusOK, actor)
 }
 

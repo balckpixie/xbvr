@@ -954,3 +954,147 @@ export async function extractFaceCropsFromImage (imageSource, options = {}) {
 
   return crops
 }
+
+function getVisibleLandmarks (lm, indices, minVis = 0.35) {
+  const out = []
+  for (let i = 0; i < indices.length; i++) {
+    const p = lm[indices[i]]
+    if (p && (p.visibility == null || p.visibility >= minVis)) {
+      out.push(p)
+    }
+  }
+  return out
+}
+
+function renderBodyCropCandidate (imageSource, imgW, imgH, centerXNorm, topNorm, bottomNorm, aspectRatio, minOutW, minOutH, quality) {
+  const rawH = (bottomNorm - topNorm) * imgH
+  if (rawH < 80) return null
+
+  let cropH = rawH
+  let cropW = cropH * aspectRatio
+  const fitScale = Math.min(1, imgW / cropW, imgH / cropH)
+  cropW *= fitScale
+  cropH *= fitScale
+
+  if (cropW < 60 || cropH < 80) return null
+
+  const sx = Math.max(0, Math.min(imgW - cropW, centerXNorm * imgW - cropW * 0.5))
+  const sy = Math.max(0, Math.min(imgH - cropH, topNorm * imgH))
+
+  const outW = Math.max(minOutW, Math.round(cropW))
+  const outH = Math.max(minOutH, Math.round(cropH))
+
+  const canvas = document.createElement('canvas')
+  canvas.width = outW
+  canvas.height = outH
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return null
+
+  ctx.drawImage(imageSource, sx, sy, cropW, cropH, 0, 0, outW, outH)
+  const dataUrl = canvas.toDataURL('image/jpeg', quality)
+
+  return {
+    dataUrl,
+    width: outW,
+    height: outH,
+    box: {
+      x: Math.round(sx),
+      y: Math.round(sy),
+      width: Math.round(cropW),
+      height: Math.round(cropH)
+    }
+  }
+}
+
+/**
+ * 画像内のすべての人物を PoseLandmarker で検出し、「腰上」「膝上」の BODY 画像（比率 0.75, 最小 720x960）を切り出す
+ * @param {HTMLImageElement|HTMLCanvasElement} imageSource
+ * @param {Object} [options]
+ * @returns {Promise<Array<{ type: 'waist'|'knee', label: string, dataUrl: string, width: number, height: number, score: number, box: Object }>>}
+ */
+export async function extractBodyCropsFromImage (imageSource, options = {}) {
+  if (!imageSource) return []
+  const imgW = imageSource.naturalWidth || imageSource.width || 0
+  const imgH = imageSource.naturalHeight || imageSource.height || 0
+  if (imgW === 0 || imgH === 0) return []
+
+  const aspectRatio = options.aspectRatio || 0.75
+  const minOutW = options.minWidth || 720
+  const minOutH = options.minHeight || 960
+  const quality = options.quality || 0.92
+
+  const poseLandmarker = await getPoseLandmarker()
+  const result = poseLandmarker.detect(imageSource)
+  const poses = result && Array.isArray(result.landmarks) ? result.landmarks : []
+  if (poses.length === 0) return []
+
+  const candidates = []
+
+  for (let i = 0; i < poses.length; i++) {
+    const lm = poses[i]
+    if (!Array.isArray(lm) || lm.length < 27) continue
+
+    const shoulders = getVisibleLandmarks(lm, [11, 12], 0.35)
+    const heads = getVisibleLandmarks(lm, [0, 2, 5, 7, 8], 0.35)
+    if (shoulders.length === 0 || heads.length === 0) continue
+
+    const shoulderY = shoulders.reduce((s, p) => s + p.y, 0) / shoulders.length
+    const shoulderX = shoulders.reduce((s, p) => s + p.x, 0) / shoulders.length
+    const headMinY = Math.min(...heads.map(p => p.y))
+    const headX = heads.reduce((s, p) => s + p.x, 0) / heads.length
+
+    if (headMinY >= shoulderY) continue
+    const headToShoulder = Math.max(0.035, shoulderY - headMinY)
+    const headTopY = Math.max(0, headMinY - headToShoulder * 0.7)
+
+    const avgVis = [...shoulders, ...heads].reduce((s, p) => s + (p.visibility != null ? p.visibility : 0.7), 0) / (shoulders.length + heads.length)
+
+    // 腰上 (waist-up): 肩(11,12)と腰(23,24)が画面内に収まっている場合
+    const hips = getVisibleLandmarks(lm, [23, 24], 0.3)
+    if (hips.length > 0) {
+      const hipY = hips.reduce((s, p) => s + p.y, 0) / hips.length
+      const hipX = hips.reduce((s, p) => s + p.x, 0) / hips.length
+      if (hipY > shoulderY && hipY <= 1.02) {
+        const torsoH = hipY - shoulderY
+        const waistBottomY = Math.min(1, hipY + torsoH * 0.12)
+        const centerX = (shoulderX * 0.5 + hipX * 0.3 + headX * 0.2)
+        const rendered = renderBodyCropCandidate(
+          imageSource, imgW, imgH, centerX, headTopY, waistBottomY, aspectRatio, minOutW, minOutH, quality
+        )
+        if (rendered) {
+          candidates.push({
+            type: 'waist',
+            label: '腰上',
+            score: avgVis,
+            ...rendered
+          })
+        }
+      }
+    }
+
+    // 膝上 (knee-up): 膝(25,26)が画面内に収まっている場合
+    const knees = getVisibleLandmarks(lm, [25, 26], 0.3)
+    if (knees.length > 0) {
+      const kneeY = knees.reduce((s, p) => s + p.y, 0) / knees.length
+      const kneeX = knees.reduce((s, p) => s + p.x, 0) / knees.length
+      if (kneeY > shoulderY && kneeY <= 1.02) {
+        const refLen = kneeY - shoulderY
+        const kneeBottomY = Math.min(1, kneeY + refLen * 0.06)
+        const centerX = (shoulderX * 0.45 + kneeX * 0.35 + headX * 0.2)
+        const rendered = renderBodyCropCandidate(
+          imageSource, imgW, imgH, centerX, headTopY, kneeBottomY, aspectRatio, minOutW, minOutH, quality
+        )
+        if (rendered) {
+          candidates.push({
+            type: 'knee',
+            label: '膝上',
+            score: avgVis,
+            ...rendered
+          })
+        }
+      }
+    }
+  }
+
+  return candidates
+}
