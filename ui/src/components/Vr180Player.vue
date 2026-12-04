@@ -296,18 +296,18 @@
                 <button
                   type="button"
                   class="face-mini-btn"
-                  :class="{ 'is-active': bustUseOnnx }"
+                  :class="{ 'is-active': currentEngineUseOnnx }"
                   @click.stop="toggleBustEngine('onnx')"
                 >
-                  AI画像認識 {{ bustUseOnnx ? 'ON' : 'OFF' }}
+                  AI画像認識 {{ currentEngineUseOnnx ? 'ON' : 'OFF' }}
                 </button>
                 <button
                   type="button"
                   class="face-mini-btn"
-                  :class="{ 'is-active': bustUsePose }"
+                  :class="{ 'is-active': currentEngineUsePose }"
                   @click.stop="toggleBustEngine('pose')"
                 >
-                  姿勢推定 {{ bustUsePose ? 'ON' : 'OFF' }}
+                  姿勢推定 {{ currentEngineUsePose ? 'ON' : 'OFF' }}
                 </button>
               </div>
             </div>
@@ -862,6 +862,8 @@ function loadBustSettings () {
   const defaults = {
     bustUseOnnx: true,
     bustUsePose: true,
+    vzoneUseOnnx: true,
+    vzoneUsePose: true,
     bustVerticalOffset: 0.45,
     bustAutoOffset: true
   };
@@ -873,6 +875,8 @@ function loadBustSettings () {
     return {
       bustUseOnnx: typeof parsed.bustUseOnnx === 'boolean' ? parsed.bustUseOnnx : defaults.bustUseOnnx,
       bustUsePose: typeof parsed.bustUsePose === 'boolean' ? parsed.bustUsePose : defaults.bustUsePose,
+      vzoneUseOnnx: typeof parsed.vzoneUseOnnx === 'boolean' ? parsed.vzoneUseOnnx : defaults.vzoneUseOnnx,
+      vzoneUsePose: typeof parsed.vzoneUsePose === 'boolean' ? parsed.vzoneUsePose : defaults.vzoneUsePose,
       bustVerticalOffset: typeof parsed.bustVerticalOffset === 'number'
         ? Math.max(0.15, Math.min(0.55, parsed.bustVerticalOffset))
         : defaults.bustVerticalOffset,
@@ -929,6 +933,8 @@ export default {
       isResizingSplit: false,
       bustUsePose: savedBustSettings.bustUsePose,
       bustUseOnnx: savedBustSettings.bustUseOnnx,
+      vzoneUsePose: savedBustSettings.vzoneUsePose,
+      vzoneUseOnnx: savedBustSettings.vzoneUseOnnx,
       bustVerticalOffset: savedBustSettings.bustVerticalOffset,
       bustAutoOffset: savedBustSettings.bustAutoOffset,
       faceTrackAutoZoom: true,
@@ -991,6 +997,12 @@ export default {
       this.saveBustSettings();
     },
     bustUseOnnx() {
+      this.saveBustSettings();
+    },
+    vzoneUsePose() {
+      this.saveBustSettings();
+    },
+    vzoneUseOnnx() {
       this.saveBustSettings();
     },
     bustVerticalOffset() {
@@ -1075,6 +1087,12 @@ export default {
     },
     faceTrackBustMode() {
       return this.paneTrack[this.selectedTrackPane].bustMode;
+    },
+    currentEngineUseOnnx() {
+      return this.faceTrackTargetType === 'vzone' ? this.vzoneUseOnnx : this.bustUseOnnx;
+    },
+    currentEngineUsePose() {
+      return this.faceTrackTargetType === 'vzone' ? this.vzoneUsePose : this.bustUsePose;
     },
     isAnyPaneTracking() {
       return this.paneTrack.left.enabled || (this.doubleAngle && this.paneTrack.right.enabled);
@@ -1397,6 +1415,8 @@ export default {
       this.faceTrackZoomDeadzone = 0.05;
       this.bustUsePose = true;
       this.bustUseOnnx = true;
+      this.vzoneUsePose = true;
+      this.vzoneUseOnnx = true;
       this.bustVerticalOffset = 0.45;
       this.bustAutoOffset = true;
       this.saveBustSettings();
@@ -1492,6 +1512,8 @@ export default {
         localStorage.setItem(BUST_SETTINGS_STORAGE_KEY, JSON.stringify({
           bustUseOnnx: !!this.bustUseOnnx,
           bustUsePose: !!this.bustUsePose,
+          vzoneUseOnnx: !!this.vzoneUseOnnx,
+          vzoneUsePose: !!this.vzoneUsePose,
           bustVerticalOffset: Number(this.bustVerticalOffset) || 0.45,
           bustAutoOffset: !!this.bustAutoOffset
         }));
@@ -1542,11 +1564,19 @@ export default {
       this.resetTrackingRuntimeState(targetPane);
       this.needsUpdate = true;
     },
-    toggleBustEngine(engine) {
-      if (engine === 'pose') {
-        this.bustUsePose = !this.bustUsePose;
+    toggleBustEngine(engine, targetType = this.faceTrackTargetType) {
+      if (targetType === 'vzone') {
+        if (engine === 'pose') {
+          this.vzoneUsePose = !this.vzoneUsePose;
+        } else {
+          this.vzoneUseOnnx = !this.vzoneUseOnnx;
+        }
       } else {
-        this.bustUseOnnx = !this.bustUseOnnx;
+        if (engine === 'pose') {
+          this.bustUsePose = !this.bustUsePose;
+        } else {
+          this.bustUseOnnx = !this.bustUseOnnx;
+        }
       }
       this.resetTrackingRuntimeState('left');
       this.resetTrackingRuntimeState('right');
@@ -2145,7 +2175,9 @@ export default {
         }
 
         // Step 0: デフォルト ONNX (AI画像認識) — バスト/Vゾーン追従かつ有効時はこちらを優先
-        if ((requestedType === 'bust' || requestedType === 'vzone') && this.bustUseOnnx && !rt.onnxUnavailable) {
+        const useOnnxForTarget = requestedType === 'vzone' ? this.vzoneUseOnnx : this.bustUseOnnx;
+        const usePoseForTarget = requestedType === 'vzone' ? this.vzoneUsePose : this.bustUsePose;
+        if ((requestedType === 'bust' || requestedType === 'vzone') && useOnnxForTarget && !rt.onnxUnavailable) {
           const onnxInterval = 180;
           if (now - rt.lastOnnxAt >= onnxInterval) {
             rt.lastOnnxAt = now;
@@ -2190,7 +2222,7 @@ export default {
               console.warn('[bustTracker] ONNX detection unavailable, falling back to pose estimation:', err);
               rt.onnxUnavailable = true;
             }
-          } else if (cfg.bustMode === 'onnx' || !this.bustUsePose) {
+          } else if (cfg.bustMode === 'onnx' || !usePoseForTarget) {
             return { hold: true };
           }
           // Vゾーン追従時: 直近で ONNX 認識位置がある場合は短時間の未検出で姿勢推定へ切り替えない
@@ -2200,7 +2232,7 @@ export default {
         }
 
         // Step 1: 広角パス上で MediaPipe PoseLandmarker を実行（ONNX が使用できない・未検出時のフォールバック、または全身/上半身用）
-        const usePoseEngine = requestedType === 'body' || requestedType === 'upper' || ((requestedType === 'bust' || requestedType === 'vzone') && this.bustUsePose);
+        const usePoseEngine = requestedType === 'body' || requestedType === 'upper' || ((requestedType === 'bust' || requestedType === 'vzone') && usePoseForTarget);
         if (usePoseEngine) {
           let poseResult = null;
           if (requestedType === 'body') {
@@ -2273,7 +2305,7 @@ export default {
 
             // Vゾーンは姿勢変化で認識位置がぶれやすいため、直接腰ランドマークを一定確度・定点識別できた場合のみ採用する
             if (requestedType === 'vzone') {
-              const hasOnnxHistory = Boolean(rt.lastOnnxWorldPoint && this.bustUseOnnx && !rt.onnxUnavailable);
+              const hasOnnxHistory = Boolean(rt.lastOnnxWorldPoint && useOnnxForTarget && !rt.onnxUnavailable);
               const minPoseScore = hasOnnxHistory ? 0.58 : 0.52;
               const requiredStableCount = hasOnnxHistory ? 4 : 2;
               if (poseResult.hasDirectHip && poseResult.score >= minPoseScore && !isSpike) {
