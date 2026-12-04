@@ -86,6 +86,39 @@
                       >
                         &#10095;
                       </button>
+
+                      <!-- 右側縦並びアイコンドック (Set Main / Set Face / Delete) -->
+                      <div v-if="currentGalleryImageUrl" class="gallery-edge-dock">
+                        <button
+                          type="button"
+                          class="gallery-dock-btn"
+                          :class="{ 'is-active': actor && actor.image_url === currentGalleryImageUrl }"
+                          :disabled="galleryActionBusy"
+                          @click.stop="setGalleryMainImage()"
+                          title="Set as Main Image"
+                        >
+                          <b-icon pack="mdi" icon="account-box" size="is-small" />
+                        </button>
+                        <button
+                          type="button"
+                          class="gallery-dock-btn"
+                          :class="{ 'is-active': actor && actor.face_image_url === currentGalleryImageUrl }"
+                          :disabled="galleryActionBusy"
+                          @click.stop="setGalleryFaceImage()"
+                          title="Set as Face Image"
+                        >
+                          <b-icon pack="mdi" icon="face-recognition" size="is-small" />
+                        </button>
+                        <button
+                          type="button"
+                          class="gallery-dock-btn is-danger"
+                          :disabled="galleryActionBusy || !canDeleteCurrentGalleryImage"
+                          @click.stop="deleteGalleryImage()"
+                          :title="canDeleteCurrentGalleryImage ? 'Delete from Actor images' : 'Actor画像一覧に登録されていない画像は削除できません'"
+                        >
+                          <b-icon pack="mdi" icon="delete-outline" size="is-small" />
+                        </button>
+                      </div>
                     </div>
                     <div v-else class="gallery-stage is-empty">
                       <span class="has-text-grey-light">No gallery images available.</span>
@@ -802,7 +835,8 @@ export default {
       enrichingActor: false,
       showDeleteActorModal: false,
       deleteActorMode: 'actor_only',
-      deletingActor: false
+      deletingActor: false,
+      galleryActionBusy: false
     }
   },
   computed: {
@@ -883,6 +917,13 @@ export default {
         return this.actorImages
       }
       return this.allGalleryImages
+    },
+    currentGalleryImageUrl () {
+      return this.galleryImages[this.carouselSlide] || ''
+    },
+    canDeleteCurrentGalleryImage () {
+      if (!this.currentGalleryImageUrl || !this.actor) return false
+      return this.actorImages.includes(this.currentGalleryImageUrl)
     },
     filteredScenes () {
       if (!this.onlyWithVideos) return this.detailedScenes
@@ -1598,6 +1639,74 @@ export default {
       this.galleryMode = mode
       this.carouselSlide = 0
     },
+    applyUpdatedActorFromGallery (data) {
+      if (!data || !data.id) return
+      this.$store.commit('overlay/updateActorCollectionActor', data)
+      this.$store.commit('actorList/updateActor', data)
+      this.recordRecentCollectionActor(data)
+      window.dispatchEvent(new CustomEvent('xbvr-actor-updated', { detail: data }))
+    },
+    async setGalleryMainImage () {
+      if (!this.actor || !this.currentGalleryImageUrl || this.galleryActionBusy) return
+      this.galleryActionBusy = true
+      try {
+        const data = await ky.post('/api/actor/setimage', {
+          json: {
+            actor_id: this.actor.id,
+            url: this.currentGalleryImageUrl
+          }
+        }).json()
+        this.applyUpdatedActorFromGallery(data)
+        this.$buefy.toast.open({ message: 'Main Image を設定しました', type: 'is-success' })
+      } catch {
+        this.$buefy.toast.open({ message: 'Main Image の設定に失敗しました', type: 'is-danger' })
+      } finally {
+        this.galleryActionBusy = false
+      }
+    },
+    async setGalleryFaceImage () {
+      if (!this.actor || !this.currentGalleryImageUrl || this.galleryActionBusy) return
+      this.galleryActionBusy = true
+      try {
+        const data = await ky.post('/api_custom/actor/setfaceimage', {
+          json: {
+            actor_id: this.actor.id,
+            url: this.currentGalleryImageUrl
+          }
+        }).json()
+        this.applyUpdatedActorFromGallery(data)
+        this.$buefy.toast.open({ message: 'Face Image を設定しました', type: 'is-success' })
+      } catch {
+        this.$buefy.toast.open({ message: 'Face Image の設定に失敗しました', type: 'is-danger' })
+      } finally {
+        this.galleryActionBusy = false
+      }
+    },
+    async deleteGalleryImage () {
+      if (!this.actor || !this.canDeleteCurrentGalleryImage || this.galleryActionBusy) return
+      this.galleryActionBusy = true
+      try {
+        const data = await ky.delete('/api/actor/delimage', {
+          json: {
+            actor_id: this.actor.id,
+            url: this.currentGalleryImageUrl
+          }
+        }).json()
+        this.applyUpdatedActorFromGallery(data)
+        this.$nextTick(() => {
+          if (this.galleryImages.length === 0) {
+            this.carouselSlide = 0
+          } else if (this.carouselSlide >= this.galleryImages.length) {
+            this.carouselSlide = this.galleryImages.length - 1
+          }
+        })
+        this.$buefy.toast.open({ message: '画像を削除しました', type: 'is-success' })
+      } catch {
+        this.$buefy.toast.open({ message: '画像の削除に失敗しました', type: 'is-danger' })
+      } finally {
+        this.galleryActionBusy = false
+      }
+    },
     selectGallerySlide (idx) {
       this.carouselSlide = idx
       this.scrollToActiveIndicator(idx)
@@ -1961,6 +2070,63 @@ export default {
 
 .gallery-stage-nav.is-right {
   right: 8px;
+}
+
+.gallery-edge-dock {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 14px;
+  background: rgba(13, 19, 27, 0.58);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42);
+}
+
+.gallery-dock-btn {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: rgba(241, 245, 249, 0.88);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.14s ease;
+}
+
+.gallery-dock-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(148, 163, 184, 0.35);
+  color: #ffffff;
+}
+
+.gallery-dock-btn.is-active {
+  color: #00e5ff;
+  background: rgba(0, 229, 255, 0.16);
+  border-color: rgba(0, 229, 255, 0.75);
+  box-shadow: 0 0 10px rgba(0, 229, 255, 0.28);
+  transform: scale(1.04);
+}
+
+.gallery-dock-btn.is-danger:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.25);
+  border-color: rgba(239, 68, 68, 0.65);
+  color: #fecaca;
+}
+
+.gallery-dock-btn:disabled {
+  opacity: 0.32;
+  cursor: not-allowed;
 }
 
 .gallery-thumbs {
