@@ -874,14 +874,16 @@ export async function detectVzoneByPose (canvas, lastCenter = null) {
 }
 
 /**
- * 画像内のすべての顔を FaceDetector で検出し、顔写真用にパディング付きの正方形で切り出した Data URL 一覧を返す
+ * 画像内のすべての顔を FaceDetector で検出し、バストアップポートレート（234x300, 比率 0.78）で切り出した Data URL 一覧を返す
  * @param {HTMLImageElement|HTMLCanvasElement} imageSource
  * @param {Object} [options]
- * @param {number} [options.outputSize=320] 出力正方形サイズ(px)
- * @param {number} [options.paddingScale=1.45] バウンディングボックスに対する余白倍率
+ * @param {number} [options.outputWidth=234] 出力幅(px)
+ * @param {number} [options.outputHeight=300] 出力高さ(px)
+ * @param {number} [options.widthScale=2.15] 顔サイズに対する切り出し幅倍率
+ * @param {number} [options.topOffsetScale=0.52] 顔上端に対する上方向余白倍率
  * @param {number} [options.minScore=0.45] 最小信頼度
  * @param {number} [options.quality=0.92] JPEG品質
- * @returns {Promise<Array<{ dataUrl: string, score: number, box: { x: number, y: number, size: number } }>>}
+ * @returns {Promise<Array<{ dataUrl: string, score: number, box: { x: number, y: number, width: number, height: number } }>>}
  */
 export async function extractFaceCropsFromImage (imageSource, options = {}) {
   if (!imageSource) return []
@@ -889,8 +891,11 @@ export async function extractFaceCropsFromImage (imageSource, options = {}) {
   const imgH = imageSource.naturalHeight || imageSource.height || 0
   if (imgW === 0 || imgH === 0) return []
 
-  const outputSize = options.outputSize || 320
-  const paddingScale = options.paddingScale || 1.45
+  const outputWidth = options.outputWidth || 234
+  const outputHeight = options.outputHeight || 300
+  const aspectRatio = outputWidth / outputHeight // 0.78
+  const widthScale = options.widthScale || 2.15
+  const topOffsetScale = options.topOffsetScale != null ? options.topOffsetScale : 0.52
   const minScore = options.minScore != null ? options.minScore : 0.45
   const quality = options.quality || 0.92
 
@@ -901,8 +906,8 @@ export async function extractFaceCropsFromImage (imageSource, options = {}) {
 
   const crops = []
   const outCanvas = document.createElement('canvas')
-  outCanvas.width = outputSize
-  outCanvas.height = outputSize
+  outCanvas.width = outputWidth
+  outCanvas.height = outputHeight
   const ctx = outCanvas.getContext('2d')
   if (!ctx) return []
 
@@ -916,23 +921,34 @@ export async function extractFaceCropsFromImage (imageSource, options = {}) {
       : 0
     if (score < minScore) continue
 
-    const baseSize = Math.max(box.width, box.height) * paddingScale
-    const cropSize = Math.min(baseSize, imgW, imgH)
-    if (cropSize < 16) continue
+    const faceRef = Math.max(box.width, box.height)
+    let cropW = faceRef * widthScale
+    let cropH = cropW / aspectRatio
+
+    // 元画像サイズを超えないようにアスペクト比を保ったまま縮小
+    const fitScale = Math.min(1, imgW / cropW, imgH / cropH)
+    cropW *= fitScale
+    cropH *= fitScale
+    if (cropW < 16 || cropH < 16) continue
 
     const cx = box.originX + box.width * 0.5
-    const cy = box.originY + box.height * 0.42
-    const sx = Math.max(0, Math.min(imgW - cropSize, cx - cropSize * 0.5))
-    const sy = Math.max(0, Math.min(imgH - cropSize, cy - cropSize * 0.5))
+    const desiredTop = box.originY - box.height * topOffsetScale * fitScale
+    const sx = Math.max(0, Math.min(imgW - cropW, cx - cropW * 0.5))
+    const sy = Math.max(0, Math.min(imgH - cropH, desiredTop))
 
-    ctx.clearRect(0, 0, outputSize, outputSize)
-    ctx.drawImage(imageSource, sx, sy, cropSize, cropSize, 0, 0, outputSize, outputSize)
+    ctx.clearRect(0, 0, outputWidth, outputHeight)
+    ctx.drawImage(imageSource, sx, sy, cropW, cropH, 0, 0, outputWidth, outputHeight)
     const dataUrl = outCanvas.toDataURL('image/jpeg', quality)
 
     crops.push({
       dataUrl,
       score,
-      box: { x: Math.round(sx), y: Math.round(sy), size: Math.round(cropSize) }
+      box: {
+        x: Math.round(sx),
+        y: Math.round(sy),
+        width: Math.round(cropW),
+        height: Math.round(cropH)
+      }
     })
   }
 

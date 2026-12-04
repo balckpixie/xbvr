@@ -695,8 +695,10 @@ export default {
             if (!img) continue
             try {
               const crops = await extractFaceCropsFromImage(img, {
-                outputSize: 320,
-                paddingScale: 1.45,
+                outputWidth: 234,
+                outputHeight: 300,
+                widthScale: 2.15,
+                topOffsetScale: 0.52,
                 minScore: 0.45
               })
               if (this._isDestroyed || this._faceDetectRunId !== runId) return
@@ -1790,7 +1792,7 @@ export default {
 
 .face-crop-card {
   position: relative;
-  aspect-ratio: 1 / 1;
+  aspect-ratio: 234 / 300;
   background: #1b1e25;
   border: 2px solid #2d313d;
   border-radius: 8px;
