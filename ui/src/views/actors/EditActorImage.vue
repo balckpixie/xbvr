@@ -740,10 +740,16 @@ export default {
           message: 'Face Image を設定しました',
           type: 'is-success'
         })
-      } catch {
+      } catch (err) {
+        console.error('setCroppedFaceImage failed:', err)
+        const status = err && err.response ? err.response.status : null
+        const detail = status === 404
+          ? 'APIが見つかりません (404)。バックエンドを再ビルド・再起動してください'
+          : (status ? `Face Image の設定に失敗しました (${status})` : 'Face Image の設定に失敗しました')
         this.$buefy.toast.open({
-          message: 'Face Image の設定に失敗しました',
-          type: 'is-danger'
+          message: detail,
+          type: 'is-danger',
+          duration: 5000
         })
       } finally {
         this.isSavingFaceCrop = false
