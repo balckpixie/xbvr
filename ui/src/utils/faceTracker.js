@@ -770,6 +770,7 @@ export async function detectVzoneByPose (canvas, lastCenter = null) {
           width: vWidth,
           height: vHeight,
           score: hipVis,
+          hasDirectHip: true,
           hasFace: evalRes.hasFace,
           isFacingCamera: evalRes.isFacingCamera,
           landmarks: lm,

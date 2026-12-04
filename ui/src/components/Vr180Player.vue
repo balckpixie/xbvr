@@ -768,6 +768,9 @@ function createPaneRuntime () {
   return {
     lastDetectAt: 0,
     lastOnnxAt: 0,
+    lastOnnxHitAt: 0,
+    lastOnnxWorldPoint: null,
+    vzoneStablePoseAnchor: null,
     poseMissCount: 0,
     poseSpikeCount: 0,
     poseRecoverCount: 0,
@@ -1563,6 +1566,9 @@ export default {
       rt.poseRecoverCount = 0;
       rt.onnxMissCount = 0;
       rt.onnxUnavailable = false;
+      rt.lastOnnxHitAt = 0;
+      rt.lastOnnxWorldPoint = null;
+      rt.vzoneStablePoseAnchor = null;
       rt.instabilityScore = 0;
       rt.lastDelta = null;
       rt.recoverUntil = 0;
@@ -1875,6 +1881,7 @@ export default {
       rt.poseRecoverCount = 0;
       rt.onnxMissCount = 0;
       rt.onnxUnavailable = false;
+      rt.vzoneStablePoseAnchor = null;
       rt.instabilityScore = 0;
       rt.lastDelta = null;
       cfg.bustMode = 'recover';
@@ -2150,6 +2157,11 @@ export default {
                 cfg.bustMode = 'onnx';
                 rt.poseMissCount = 0;
                 rt.onnxMissCount = 0;
+                rt.lastOnnxHitAt = now;
+                rt.lastOnnxWorldPoint = wideCamSnapshot
+                  ? this.screenToSpherePoint(onnxResult.cx, onnxResult.cy, wideCamSnapshot)
+                  : rt.lastOnnxWorldPoint;
+                rt.vzoneStablePoseAnchor = null;
                 if (hasRealRoiFrame && rt.roiTracker && realCamSnapshot) {
                   const realBox = this.projectWideBoxToRealCamera(onnxResult, wideCamSnapshot, realCamSnapshot);
                   if (
@@ -2179,6 +2191,10 @@ export default {
               rt.onnxUnavailable = true;
             }
           } else if (cfg.bustMode === 'onnx' || !this.bustUsePose) {
+            return { hold: true };
+          }
+          // Vゾーン追従時: 直近で ONNX 認識位置がある場合は短時間の未検出で姿勢推定へ切り替えない
+          if (requestedType === 'vzone' && rt.lastOnnxWorldPoint && rt.onnxMissCount < 4) {
             return { hold: true };
           }
         }
@@ -2211,8 +2227,11 @@ export default {
 
           if (poseResult) {
             // 顔のアップシーンと判定された場合：
-            // ズームアウト可能ならまず引いて胸・Vゾーンの再検出を試み、これ以上引けない場合のみ一時的に顔追従へ切り替え
+            // Vゾーンで直近に ONNX 認識位置を保持している場合は誤遷移を防いで ONNX 位置を維持する
             if (poseResult.isFaceCloseup && (requestedType === 'bust' || requestedType === 'vzone')) {
+              if (requestedType === 'vzone' && rt.lastOnnxWorldPoint && (now - rt.lastOnnxHitAt < 6000)) {
+                return { hold: true };
+              }
               rt.poseMissCount = 0;
               rt.poseSpikeCount = 0;
               if (this.canZoomOutMore(pane)) {
@@ -2244,12 +2263,33 @@ export default {
               ? Math.hypot(poseResult.cx - rt.lastCenter.cx, poseResult.cy - rt.lastCenter.cy)
               : 0;
             const isSpike = jumpDist > 0.28;
-            const isReliablePose = poseResult.score >= 0.40 && (!isSpike || rt.poseSpikeCount >= 1);
+            let isReliablePose = poseResult.score >= 0.40 && (!isSpike || rt.poseSpikeCount >= 1);
 
             if (isSpike && !isReliablePose) {
               rt.poseSpikeCount += 1;
             } else {
               rt.poseSpikeCount = 0;
+            }
+
+            // Vゾーンは姿勢変化で認識位置がぶれやすいため、直接腰ランドマークを一定確度・定点識別できた場合のみ採用する
+            if (requestedType === 'vzone') {
+              const hasOnnxHistory = Boolean(rt.lastOnnxWorldPoint && this.bustUseOnnx && !rt.onnxUnavailable);
+              const minPoseScore = hasOnnxHistory ? 0.58 : 0.52;
+              const requiredStableCount = hasOnnxHistory ? 4 : 2;
+              if (poseResult.hasDirectHip && poseResult.score >= minPoseScore && !isSpike) {
+                const anchor = rt.vzoneStablePoseAnchor;
+                if (anchor && Math.hypot(poseResult.cx - anchor.cx, poseResult.cy - anchor.cy) <= 0.045) {
+                  anchor.cx = anchor.cx * 0.6 + poseResult.cx * 0.4;
+                  anchor.cy = anchor.cy * 0.6 + poseResult.cy * 0.4;
+                  anchor.count += 1;
+                } else {
+                  rt.vzoneStablePoseAnchor = { cx: poseResult.cx, cy: poseResult.cy, count: 1 };
+                }
+                isReliablePose = rt.vzoneStablePoseAnchor.count >= requiredStableCount;
+              } else {
+                rt.vzoneStablePoseAnchor = null;
+                isReliablePose = false;
+              }
             }
 
             if (isReliablePose) {
@@ -2338,8 +2378,11 @@ export default {
           }
 
           // ROI がロストしても即座にズームアウトせず現在位置で待機。
-          // ただしカメラが大きく動いてロスト(4回)したか、被写体が大きく動いて連続ロストが続いた(6回)場合は軽くズームアウトして骨格を再検出する
+          // ただし Vゾーンで直近 ONNX 位置を保持している間は、勝手なズームアウトで ONNX 位置を離れないようにする
           if (roiRes && roiRes.lost) {
+            if (requestedType === 'vzone' && rt.lastOnnxWorldPoint && (now - rt.lastOnnxHitAt < 6000)) {
+              return { hold: true };
+            }
             const movedFar = rt.poseCorrectionActive || this.hasCameraMovedSignificantly(rt.roiAnchorAngles, 0.28, pane);
             if ((movedFar && roiRes.lostCount >= 4) || roiRes.lostCount >= 6) {
               if (this.triggerBustZoomOutRecovery(pane)) {
@@ -2352,6 +2395,9 @@ export default {
 
         // 骨格・ROIともに取れない場合でも、これ以上ズームアウトできない状態で大きな顔が映っていれば一時的に顔追従する
         if ((requestedType === 'bust' || requestedType === 'vzone') && rt.poseMissCount >= 2) {
+          if (requestedType === 'vzone' && rt.lastOnnxWorldPoint && (now - rt.lastOnnxHitAt < 6000)) {
+            return { hold: true };
+          }
           const fallbackFace = await detectBestFace(this.faceTrackCanvas, rt.lastCenter);
           if (fallbackFace && fallbackFace.height >= 0.14) {
             if (this.canZoomOutMore(pane)) {
