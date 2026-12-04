@@ -803,6 +803,7 @@ function createPaneRuntime () {
 
 const BUST_SETTINGS_STORAGE_KEY = 'xbvr_vr180_bust_settings';
 const PART_ZOOM_RATIOS_STORAGE_KEY = 'xbvr_vr180_part_zoom_ratios';
+const ZOOM_TUNING_SETTINGS_STORAGE_KEY = 'xbvr_vr180_zoom_tuning';
 
 function createDefaultPartRatios () {
   return {
@@ -887,6 +888,43 @@ function loadBustSettings () {
   }
 }
 
+function loadZoomTuningSettings () {
+  const defaults = {
+    minFov: 15,
+    maxFov: 100,
+    tuningMinDist: 10,
+    tuningMaxDist: 1200,
+    faceTrackAutoZoom: true,
+    faceTrackSpeed: 1.8,
+    faceTrackZoomSpeed: 0.8,
+    faceTrackZoomDeadzone: 0.05,
+    hasCustomDistLimits: false
+  };
+  try {
+    const raw = localStorage.getItem(ZOOM_TUNING_SETTINGS_STORAGE_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return defaults;
+    const minFov = typeof parsed.minFov === 'number' ? Math.max(5, Math.min(165, parsed.minFov)) : defaults.minFov;
+    const maxFov = typeof parsed.maxFov === 'number' ? Math.max(minFov + 5, Math.min(175, parsed.maxFov)) : Math.max(minFov + 5, defaults.maxFov);
+    const tuningMinDist = typeof parsed.tuningMinDist === 'number' ? Math.max(10, Math.min(999, parsed.tuningMinDist)) : defaults.tuningMinDist;
+    const tuningMaxDist = typeof parsed.tuningMaxDist === 'number' ? Math.max(tuningMinDist + 10, Math.min(5000, parsed.tuningMaxDist)) : Math.max(tuningMinDist + 10, defaults.tuningMaxDist);
+    return {
+      minFov,
+      maxFov,
+      tuningMinDist,
+      tuningMaxDist,
+      faceTrackAutoZoom: typeof parsed.faceTrackAutoZoom === 'boolean' ? parsed.faceTrackAutoZoom : defaults.faceTrackAutoZoom,
+      faceTrackSpeed: typeof parsed.faceTrackSpeed === 'number' ? Math.max(0.5, Math.min(5.0, parsed.faceTrackSpeed)) : defaults.faceTrackSpeed,
+      faceTrackZoomSpeed: typeof parsed.faceTrackZoomSpeed === 'number' ? Math.max(0.2, Math.min(3.0, parsed.faceTrackZoomSpeed)) : defaults.faceTrackZoomSpeed,
+      faceTrackZoomDeadzone: typeof parsed.faceTrackZoomDeadzone === 'number' ? Math.max(0.03, Math.min(0.25, parsed.faceTrackZoomDeadzone)) : defaults.faceTrackZoomDeadzone,
+      hasCustomDistLimits: typeof parsed.tuningMinDist === 'number' || typeof parsed.tuningMaxDist === 'number'
+    };
+  } catch (e) {
+    return defaults;
+  }
+}
+
 export default {
   props: {
     // fileId: { type: Number, default: null } // 廃止
@@ -899,6 +937,7 @@ export default {
   data() {
     const savedBustSettings = loadBustSettings();
     const savedPartRatios = loadPartZoomRatios();
+    const savedZoomTuning = loadZoomTuningSettings();
     return {
       isReady: false,
       isPaused: true,
@@ -922,13 +961,14 @@ export default {
       isFovZoomMode: false,
       defaultFov: 75,   // 標準の視野角（少しゆがむが広い）
       correctedFov: 50, // 補正後の視野角（ゆがみが少なく自然）
-      minFov: 15,
-      maxFov: 100,
+      minFov: savedZoomTuning.minFov,
+      maxFov: savedZoomTuning.maxFov,
       currentFov: 50,
       isZoomTuningMode: false,
       currentDistance: 100,
-      tuningMinDist: 10,
-      tuningMaxDist: 1200,
+      tuningMinDist: savedZoomTuning.tuningMinDist,
+      tuningMaxDist: savedZoomTuning.tuningMaxDist,
+      hasCustomDistLimits: savedZoomTuning.hasCustomDistLimits,
       activePane: 'left',
       isResizingSplit: false,
       bustUsePose: savedBustSettings.bustUsePose,
@@ -937,10 +977,10 @@ export default {
       vzoneUseOnnx: savedBustSettings.vzoneUseOnnx,
       bustVerticalOffset: savedBustSettings.bustVerticalOffset,
       bustAutoOffset: savedBustSettings.bustAutoOffset,
-      faceTrackAutoZoom: true,
-      faceTrackSpeed: 1.8,
-      faceTrackZoomSpeed: 0.8,
-      faceTrackZoomDeadzone: 0.05,
+      faceTrackAutoZoom: savedZoomTuning.faceTrackAutoZoom,
+      faceTrackSpeed: savedZoomTuning.faceTrackSpeed,
+      faceTrackZoomSpeed: savedZoomTuning.faceTrackZoomSpeed,
+      faceTrackZoomDeadzone: savedZoomTuning.faceTrackZoomDeadzone,
       faceTrackPane: 'left',
       isPoseDebug: false,
       faceTrackBusy: false,
@@ -1010,6 +1050,18 @@ export default {
     },
     bustAutoOffset() {
       this.saveBustSettings();
+    },
+    faceTrackAutoZoom() {
+      this.saveZoomTuningSettings();
+    },
+    faceTrackSpeed() {
+      this.saveZoomTuningSettings();
+    },
+    faceTrackZoomSpeed() {
+      this.saveZoomTuningSettings();
+    },
+    faceTrackZoomDeadzone() {
+      this.saveZoomTuningSettings();
     },
     doubleAngle(enabled) {
       if (!enabled) {
@@ -1327,9 +1379,11 @@ export default {
       this.$emit('update:doubleAngleLeftRatio', 30);
       this.needsUpdate = true;
     },
-    updateControlsDistanceLimits() {
-      this.tuningMinDist = this.isDistortionCorrected ? 10 : 83;
-      this.tuningMaxDist = 1200;
+    updateControlsDistanceLimits(forceDefault = false) {
+      if (forceDefault || !this.hasCustomDistLimits) {
+        this.tuningMinDist = this.isDistortionCorrected ? 10 : 83;
+        this.tuningMaxDist = 1200;
+      }
       ;[this.vr.controls, this.vr.controlsRight].forEach(ctrl => {
         if (!ctrl) return;
         ctrl.minDistance = this.tuningMinDist;
@@ -1393,11 +1447,16 @@ export default {
       if (this.currentFov < minF || this.currentFov > maxF) {
         this.onTuningFovInput(this.currentFov);
       }
+      this.hasCustomDistLimits = true;
+      this.saveZoomTuningSettings();
       this.needsUpdate = true;
     },
     resetZoomTuning() {
       this.minFov = 15;
       this.maxFov = 100;
+      this.tuningMinDist = 10;
+      this.tuningMaxDist = 1200;
+      this.hasCustomDistLimits = false;
       this.isFovZoomMode = false;
       ;['left', 'right'].forEach(p => {
         const cfg = this.paneTrack[p];
@@ -1410,6 +1469,7 @@ export default {
         cfg.targetRatio = this.getDefaultRatioForType(cfg.targetType, p);
         this.resetTrackingRuntimeState(p);
       });
+      this.faceTrackAutoZoom = true;
       this.faceTrackSpeed = 1.8;
       this.faceTrackZoomSpeed = 0.8;
       this.faceTrackZoomDeadzone = 0.05;
@@ -1421,8 +1481,9 @@ export default {
       this.bustAutoOffset = true;
       this.saveBustSettings();
       this.savePartZoomRatios();
+      this.saveZoomTuningSettings();
       this.onRecenter();
-      this.updateControlsDistanceLimits();
+      this.updateControlsDistanceLimits(true);
       this.currentDistance = 100;
       this.needsUpdate = true;
     },
@@ -1516,6 +1577,22 @@ export default {
           vzoneUsePose: !!this.vzoneUsePose,
           bustVerticalOffset: Number(this.bustVerticalOffset) || 0.45,
           bustAutoOffset: !!this.bustAutoOffset
+        }));
+      } catch (e) {
+        // ignore storage quota errors
+      }
+    },
+    saveZoomTuningSettings() {
+      try {
+        localStorage.setItem(ZOOM_TUNING_SETTINGS_STORAGE_KEY, JSON.stringify({
+          minFov: Number(this.minFov) || 15,
+          maxFov: Number(this.maxFov) || 100,
+          tuningMinDist: Number(this.tuningMinDist) || 10,
+          tuningMaxDist: Number(this.tuningMaxDist) || 1200,
+          faceTrackAutoZoom: !!this.faceTrackAutoZoom,
+          faceTrackSpeed: Number(this.faceTrackSpeed) || 1.8,
+          faceTrackZoomSpeed: Number(this.faceTrackZoomSpeed) || 0.8,
+          faceTrackZoomDeadzone: Number(this.faceTrackZoomDeadzone) || 0.05
         }));
       } catch (e) {
         // ignore storage quota errors
