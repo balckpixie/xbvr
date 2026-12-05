@@ -1928,6 +1928,26 @@ export default {
       if (!isMultiContext) return null;
       return this.projectWorldPointToCam2D(rt.lockedPersonWorldPoint, wideCamSnapshot);
     },
+    getOtherPersonCentersForPane(pane, wideCamSnapshot, now, preferredCenter) {
+      const cfg = this.paneTrack[pane];
+      const rt = this.paneRuntime[pane];
+      if (!cfg || !rt || !wideCamSnapshot || (now - rt.multiPersonSeenAt > 3500)) return [];
+      const persons = Array.isArray(rt.detectedPersons) ? rt.detectedPersons : [];
+      if (persons.length < 2) return [];
+      const list = [];
+      for (let i = 0; i < persons.length; i++) {
+        if (i === cfg.selectedPersonIdx) continue;
+        const wp = persons[i] && persons[i].worldPoint;
+        if (!wp) continue;
+        const pt = this.projectWorldPointToCam2D(wp, wideCamSnapshot);
+        if (!pt) continue;
+        if (preferredCenter && Math.hypot(pt.cx - preferredCenter.cx, pt.cy - preferredCenter.cy) < 0.10) {
+          continue;
+        }
+        list.push(pt);
+      }
+      return list;
+    },
     updateDetectedPersonsForPane(pane, face, sourceCam, now) {
       const cfg = this.paneTrack[pane];
       const rt = this.paneRuntime[pane];
@@ -2689,6 +2709,7 @@ export default {
 
       let lastAvoidCenter = null;
       let lastPreferredCenter = null;
+      let lastOtherCenters = [];
       const runDetection = async () => {
         if (debugOnly) {
           const debugPoseRes = await detectBodyByPose(this.faceTrackCanvas, rt.lastCenter);
@@ -2702,6 +2723,7 @@ export default {
         const preferredCenter = this.getPreferredCenterForPane(pane, wideCamSnapshot, now);
         lastAvoidCenter = avoidCenter;
         lastPreferredCenter = preferredCenter;
+        lastOtherCenters = this.getOtherPersonCentersForPane(pane, wideCamSnapshot, now, preferredCenter);
         if (requestedType === 'face' || requestedType === 'mouth') {
           const res = requestedType === 'mouth'
             ? await detectBestMouth(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter)
@@ -3080,11 +3102,21 @@ export default {
             const distFromLock = Math.hypot(face.cx - lastPreferredCenter.cx, face.cy - lastPreferredCenter.cy);
             const nearAvoid = Boolean(lastAvoidCenter && Math.hypot(face.cx - lastAvoidCenter.cx, face.cy - lastAvoidCenter.cy) < 0.22);
             const hasMultiHistory = resultNow - rt.multiPersonSeenAt <= 3500;
-            if ((distFromLock > 0.32 && (hasMultiHistory || nearAvoid)) || (nearAvoid && distFromLock > 0.18)) {
+            let minOtherDist = Infinity;
+            for (let i = 0; i < lastOtherCenters.length; i++) {
+              const d = Math.hypot(face.cx - lastOtherCenters[i].cx, face.cy - lastOtherCenters[i].cy);
+              if (d < minOtherDist) minOtherDist = d;
+            }
+            if (lastAvoidCenter) {
+              const dAvoid = Math.hypot(face.cx - lastAvoidCenter.cx, face.cy - lastAvoidCenter.cy);
+              if (dAvoid < minOtherDist) minOtherDist = dAvoid;
+            }
+            const closerToOtherPerson = distFromLock > 0.14 && minOtherDist < distFromLock * 0.92;
+            if (closerToOtherPerson || (distFromLock > 0.25 && (hasMultiHistory || nearAvoid)) || (nearAvoid && distFromLock > 0.14)) {
               if (!rt.lockLostAt) {
                 rt.lockLostAt = resultNow;
               }
-              const holdTimeout = nearAvoid ? 2600 : 1500;
+              const holdTimeout = nearAvoid ? 2600 : 1800;
               if (resultNow - rt.lockLostAt < holdTimeout) {
                 cfg.detected = true;
                 return;

@@ -89,8 +89,8 @@ function pickBestCandidate (entries, avoidCenter = null, preferredCenter = null)
     let effectiveRank = rank
     if (preferredCenter) {
       const prefDist = Math.hypot(item.cx - preferredCenter.cx, item.cy - preferredCenter.cy)
-      if (prefDist <= 0.30) {
-        effectiveRank += 100 - prefDist * 40
+      if (prefDist <= 0.18) {
+        effectiveRank += 100 - prefDist * 80
       }
     }
     if (useAvoid) {

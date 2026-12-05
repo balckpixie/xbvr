@@ -241,8 +241,8 @@ function selectPrimaryBox (boxes, lastCenter = null, avoidCenter = null, preferr
     }
     if (preferredCenter) {
       const prefDist = Math.hypot(b.cx - preferredCenter.cx, b.cy - preferredCenter.cy)
-      if (prefDist <= 0.30) {
-        rank += 100 - prefDist * 40
+      if (prefDist <= 0.18) {
+        rank += 100 - prefDist * 80
       }
     }
     if (useAvoid) {
@@ -280,8 +280,16 @@ function groupBustPairs (boxes) {
       if (areaRatio < 0.3 || areaRatio > 3.2) continue
 
       const refSize = Math.max(primary.w, primary.h, other.w, other.h)
-      const dist = Math.hypot(other.cx - primary.cx, other.cy - primary.cy)
-      if (dist <= refSize * 2.4 && dist < companionDist) {
+      const dx = Math.abs(other.cx - primary.cx)
+      const dy = Math.abs(other.cy - primary.cy)
+      const dist = Math.hypot(dx, dy)
+      // 同一人物の左右胸は高さが近く、過度な水平距離や縦ズレの大きい別人の胸とは統合しない
+      if (
+        dy <= Math.max(primary.h, other.h) * 0.90 &&
+        dx <= Math.max(primary.w, other.w) * 2.25 &&
+        dist <= refSize * 2.2 &&
+        dist < companionDist
+      ) {
         companionDist = dist
         companionIdx = j
       }
