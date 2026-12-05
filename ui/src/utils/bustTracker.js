@@ -226,8 +226,9 @@ function extractNudeNetBoxes (inf, classConfigs) {
   return nms(rawBoxes, 0.45)
 }
 
-function selectPrimaryBox (boxes, lastCenter = null, avoidCenter = null, preferredCenter = null) {
+function selectPrimaryBox (boxes, lastCenter = null, avoidCenter = null, preferredCenter = null, sideConstraint = null) {
   const useAvoid = Boolean(avoidCenter && boxes.length >= 2)
+  const useSide = Boolean(sideConstraint && typeof sideConstraint.boundaryX === 'number' && boxes.length >= 2)
   let primary = null
   let bestRank = -Infinity
   for (let i = 0; i < boxes.length; i++) {
@@ -243,6 +244,14 @@ function selectPrimaryBox (boxes, lastCenter = null, avoidCenter = null, preferr
       const prefDist = Math.hypot(b.cx - preferredCenter.cx, b.cy - preferredCenter.cy)
       if (prefDist <= 0.18) {
         rank += 100 - prefDist * 80
+      }
+    }
+    if (useSide) {
+      const bx = sideConstraint.boundaryX
+      if (sideConstraint.side === 'left') {
+        rank += b.cx <= bx + 0.03 ? 35 : -35
+      } else if (sideConstraint.side === 'right') {
+        rank += b.cx >= bx - 0.03 ? 35 : -35
       }
     }
     if (useAvoid) {
@@ -321,7 +330,7 @@ function groupBustPairs (boxes) {
   return grouped
 }
 
-export async function detectBestBust (canvas, lastCenter = null, avoidCenter = null, preferredCenter = null) {
+export async function detectBestBust (canvas, lastCenter = null, avoidCenter = null, preferredCenter = null, sideConstraint = null) {
   const inf = await runNudeNetInference(canvas)
   if (!inf) return null
 
@@ -332,7 +341,7 @@ export async function detectBestBust (canvas, lastCenter = null, avoidCenter = n
 
   // 同一人物の左右の胸をペア統合してから候補を選定（1人の左右胸を2人扱いしない）
   const personGroups = groupBustPairs(boxes)
-  const primary = selectPrimaryBox(personGroups, lastCenter, avoidCenter, preferredCenter)
+  const primary = selectPrimaryBox(personGroups, lastCenter, avoidCenter, preferredCenter, sideConstraint)
   if (!primary) return null
 
   const sortedCandidates = personGroups
@@ -356,7 +365,7 @@ export async function detectBestBust (canvas, lastCenter = null, avoidCenter = n
  * @param {{ cx: number, cy: number }|null} avoidCenter
  * @returns {Promise<{ cx: number, cy: number, width: number, height: number, score: number, classId: number, candidates: Array }|null>}
  */
-export async function detectBestVzone (canvas, lastCenter = null, avoidCenter = null, preferredCenter = null) {
+export async function detectBestVzone (canvas, lastCenter = null, avoidCenter = null, preferredCenter = null, sideConstraint = null) {
   const inf = await runNudeNetInference(canvas)
   if (!inf) return null
 
@@ -393,7 +402,7 @@ export async function detectBestVzone (canvas, lastCenter = null, avoidCenter = 
   }
   if (candidates.length === 0) return null
 
-  const primary = selectPrimaryBox(candidates, lastCenter, avoidCenter, preferredCenter)
+  const primary = selectPrimaryBox(candidates, lastCenter, avoidCenter, preferredCenter, sideConstraint)
   if (!primary) return null
 
   const sortedCandidates = candidates

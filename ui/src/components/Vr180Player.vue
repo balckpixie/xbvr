@@ -882,6 +882,8 @@ function createPaneRuntime () {
     multiPersonSeenAt: 0,
     personWorldPoint: null,
     lockedPersonWorldPoint: null,
+    lockedPersonSide: null,
+    sideMidWorldPoint: null,
     lockedFaceEmbeddings: [],
     lastEmbedderAt: 0,
     lastFaceSampleAt: 0,
@@ -1115,6 +1117,8 @@ export default {
       faceTrackBusy: false,
       faceTrackCanvas: null,
       faceTrackCtx: null,
+      faceEmbedCanvas: null,
+      faceEmbedCtx: null,
       paneTrack: {
         left: applyPartRatiosToPaneConfig(createPaneTrackConfig('face'), savedPartRatios.left),
         right: applyPartRatiosToPaneConfig(createPaneTrackConfig('face'), savedPartRatios.right)
@@ -1862,6 +1866,8 @@ export default {
       rt.multiPersonSeenAt = 0;
       rt.personWorldPoint = null;
       rt.lockedPersonWorldPoint = null;
+      rt.lockedPersonSide = null;
+      rt.sideMidWorldPoint = null;
       rt.lockedFaceEmbeddings = [];
       rt.lastEmbedderAt = 0;
       rt.lastFaceSampleAt = 0;
@@ -1934,9 +1940,19 @@ export default {
       if (!isMultiContext) return null;
       return this.projectWorldPointToCam2D(rt.lockedPersonWorldPoint, wideCamSnapshot);
     },
-    async resolveByFaceEmbedding(pane, face, now, distFromLock, preferredCenter = null) {
+    getSideConstraintForPane(pane, wideCamSnapshot, now) {
       const rt = this.paneRuntime[pane];
-      if (!rt || !face || !Array.isArray(rt.lockedFaceEmbeddings) || rt.lockedFaceEmbeddings.length === 0) {
+      if (!rt || !wideCamSnapshot || !rt.lockedPersonSide || !rt.sideMidWorldPoint) return null;
+      const isMultiContext = (now - rt.multiPersonSeenAt <= 4000) || (this.doubleAngle && this.doubleAngleSeparatePersons);
+      if (!isMultiContext) return null;
+      const mid2D = this.projectWorldPointToCam2D(rt.sideMidWorldPoint, wideCamSnapshot);
+      if (!mid2D) return null;
+      return { side: rt.lockedPersonSide, boundaryX: mid2D.cx };
+    },
+    async resolveByFaceEmbedding(pane, face, now, distFromLock, preferredCenter = null, embedCanvas = null) {
+      const rt = this.paneRuntime[pane];
+      const srcCanvas = embedCanvas || this.faceTrackCanvas;
+      if (!rt || !face || !srcCanvas || !Array.isArray(rt.lockedFaceEmbeddings) || rt.lockedFaceEmbeddings.length === 0) {
         return null;
       }
       if (now - rt.lastEmbedderAt < 320) return null;
@@ -1962,7 +1978,7 @@ export default {
           let currentSim = -1;
           for (let i = 0; i < candidates.length; i++) {
             const c = candidates[i];
-            const emb = await extractFaceEmbedding(this.faceTrackCanvas, c);
+            const emb = await extractFaceEmbedding(srcCanvas, c);
             if (!emb) continue;
             const sim = compareFaceEmbeddings(emb, rt.lockedFaceEmbeddings);
             if (sim == null) continue;
@@ -1990,7 +2006,7 @@ export default {
             return { isMismatch: true, sim: bestSim };
           }
         } else {
-          const emb = await extractFaceEmbedding(this.faceTrackCanvas, face);
+          const emb = await extractFaceEmbedding(srcCanvas, face);
           if (emb) {
             const sim = compareFaceEmbeddings(emb, rt.lockedFaceEmbeddings);
             if (sim != null && sim < 0.68 && distFromLock > 0.14) {
@@ -2003,16 +2019,17 @@ export default {
       }
       return null;
     },
-    learnLockedFaceEmbedding(pane, face, now, distFromLock = 0) {
+    learnLockedFaceEmbedding(pane, face, now, distFromLock = 0, embedCanvas = null) {
       const rt = this.paneRuntime[pane];
-      if (!rt || !face) return;
+      const srcCanvas = embedCanvas || this.faceTrackCanvas;
+      if (!rt || !face || !srcCanvas) return;
       const refs = rt.lockedFaceEmbeddings;
       if (refs.length > 0 && distFromLock > 0.10) return;
       if (refs.length >= 4 && now - rt.lastFaceSampleAt < 2000) return;
       if (refs.length > 0 && now - rt.lastFaceSampleAt < 500) return;
       rt.lastFaceSampleAt = now;
       const isMultiActive = (now - rt.multiPersonSeenAt <= 3000) || (this.doubleAngle && this.doubleAngleSeparatePersons);
-      extractFaceEmbedding(this.faceTrackCanvas, face)
+      extractFaceEmbedding(srcCanvas, face)
         .then(emb => {
           if (!emb || this._isDestroyed) return;
           const existing = rt.lockedFaceEmbeddings;
@@ -2084,10 +2101,21 @@ export default {
           }
         }
         cfg.selectedPersonIdx = bestIdx;
+        if (!rt.lockedPersonSide) {
+          rt.lockedPersonSide = bestIdx === 0 ? 'left' : (bestIdx === list.length - 1 ? 'right' : null);
+        }
+        const midX = (list[0].cx + list[list.length - 1].cx) * 0.5;
+        const midY = (list[0].cy + list[list.length - 1].cy) * 0.5;
+        const midWorld = this.screenToSpherePoint(midX, midY, sourceCam);
+        if (midWorld) {
+          rt.sideMidWorldPoint = midWorld;
+        }
       } else if (now - rt.multiPersonSeenAt > 1800) {
         rt.detectedPersons = list;
         cfg.detectedPersonCount = list.length;
         cfg.selectedPersonIdx = 0;
+        rt.lockedPersonSide = null;
+        rt.sideMidWorldPoint = null;
       }
     },
     switchTrackedPerson(pane = null) {
@@ -2108,6 +2136,7 @@ export default {
       rt.switchAvoidUntil = now + 2200;
 
       cfg.selectedPersonIdx = nextIdx;
+      rt.lockedPersonSide = nextIdx === 0 ? 'left' : (nextIdx === persons.length - 1 ? 'right' : null);
       rt.lastCenter = { cx: nextPerson.cx, cy: nextPerson.cy };
       rt.personWorldPoint = nextPerson.worldPoint ? nextPerson.worldPoint.clone() : null;
       rt.lockedPersonWorldPoint = nextPerson.worldPoint ? nextPerson.worldPoint.clone() : null;
@@ -2377,7 +2406,9 @@ export default {
       const paneLabel = pane === 'right' ? 'R' : 'L';
       const candCount = candidates.length > 0 ? candidates.length : (cfg.detected ? 1 : 0);
       const faceLockCount = Array.isArray(rt.lockedFaceEmbeddings) ? rt.lockedFaceEmbeddings.length : 0;
-      const lockBadge = rt.lockedPersonWorldPoint ? (faceLockCount > 0 ? ` LOCK(顔:${faceLockCount})` : ' LOCK') : '';
+      const sideTag = rt.lockedPersonSide === 'left' ? '左' : (rt.lockedPersonSide === 'right' ? '右' : '');
+      const lockDetail = [sideTag, faceLockCount > 0 ? `顔:${faceLockCount}` : ''].filter(Boolean).join('/');
+      const lockBadge = rt.lockedPersonWorldPoint ? (lockDetail ? ` LOCK(${lockDetail})` : ' LOCK') : '';
       const statusText = `[${paneLabel}] 検出:${candCount}人 | mode:${dbg.mode || '-'} | 選択:P${(cfg.selectedPersonIdx || 0) + 1}${lockBadge}`;
       ctx.font = 'bold 11px sans-serif';
       const stW = ctx.measureText(statusText).width;
@@ -2721,9 +2752,17 @@ export default {
       const { cam, ctrl } = this.getFaceTrackCameraAndControls(targetPane);
       if (!cam || !ctrl) return null;
 
+      const cfg = this.paneTrack[targetPane];
+      const rt = this.paneRuntime[targetPane];
+      const needHighResEmbed = Boolean(
+        cfg && cfg.enabled && rt &&
+        ((now - rt.lastEmbedderAt >= 320 && ((now - rt.multiPersonSeenAt <= 3500) || (this.doubleAngle && this.doubleAngleSeparatePersons))) ||
+         (rt.lockedFaceEmbeddings.length < 4 && now - rt.lastFaceSampleAt >= 500))
+      );
       const detW = Math.min(320, w);
       const detH = Math.min(240, h);
-      const cfg = this.paneTrack[targetPane];
+      const renderW = needHighResEmbed ? Math.min(640, w) : detW;
+      const renderH = needHighResEmbed ? Math.min(480, h) : detH;
       // 顔・口追従時は顔が大きく鮮明に映るよう過剰な広角化(85°)を避け、骨格系のみ85°広角パスを使う
       const minDetectFov = (cfg && (cfg.targetType === 'face' || cfg.targetType === 'mouth')) ? 62 : 85;
       const detectFov = Math.max(cam.fov, minDetectFov);
@@ -2737,8 +2776,8 @@ export default {
       detectCam.updateMatrixWorld(true);
 
       this.vr.renderer.setScissorTest(true);
-      this.vr.renderer.setViewport(0, 0, detW, detH);
-      this.vr.renderer.setScissor(0, 0, detW, detH);
+      this.vr.renderer.setViewport(0, 0, renderW, renderH);
+      this.vr.renderer.setScissor(0, 0, renderW, renderH);
       this.vr.renderer.render(this.vr.scene, detectCam);
       this.vr.renderer.setScissorTest(false);
 
@@ -2752,8 +2791,27 @@ export default {
       }
       if (!this.faceTrackCtx) return null;
 
+      let hasHighResFrame = false;
       try {
-        this.faceTrackCtx.drawImage(vrCanvas, 0, h - detH, detW, detH, 0, 0, detW, detH);
+        if (needHighResEmbed && renderW > detW && renderH > detH) {
+          if (!this.faceEmbedCanvas) {
+            this.faceEmbedCanvas = document.createElement('canvas');
+            this.faceEmbedCtx = this.faceEmbedCanvas.getContext('2d', { willReadFrequently: true });
+          }
+          if (this.faceEmbedCanvas.width !== renderW || this.faceEmbedCanvas.height !== renderH) {
+            this.faceEmbedCanvas.width = renderW;
+            this.faceEmbedCanvas.height = renderH;
+          }
+          if (this.faceEmbedCtx) {
+            this.faceEmbedCtx.drawImage(vrCanvas, 0, h - renderH, renderW, renderH, 0, 0, renderW, renderH);
+            this.faceTrackCtx.drawImage(this.faceEmbedCanvas, 0, 0, renderW, renderH, 0, 0, detW, detH);
+            hasHighResFrame = true;
+          } else {
+            this.faceTrackCtx.drawImage(vrCanvas, 0, h - renderH, renderW, renderH, 0, 0, detW, detH);
+          }
+        } else {
+          this.faceTrackCtx.drawImage(vrCanvas, 0, h - renderH, renderW, renderH, 0, 0, detW, detH);
+        }
       } catch (e) {
         return null;
       }
@@ -2762,11 +2820,11 @@ export default {
       wideCamSnapshot.updateMatrixWorld(true);
       const orbitRadius = cam.position.distanceTo(ctrl.target);
 
-      return { now, pane: targetPane, wideCamSnapshot, orbitRadius };
+      return { now, pane: targetPane, wideCamSnapshot, orbitRadius, hasHighResFrame };
     },
     runFaceOrBustDetection(captureCtx, realSrcX, realSrcW, realSrcH) {
       if (!captureCtx) return;
-      const { now, pane, wideCamSnapshot, orbitRadius } = captureCtx;
+      const { now, pane, wideCamSnapshot, orbitRadius, hasHighResFrame } = captureCtx;
       const cfg = this.paneTrack[pane];
       const rt = this.paneRuntime[pane];
       if (!cfg || !rt || (!cfg.enabled && !this.isPoseDebug)) return;
@@ -2817,6 +2875,7 @@ export default {
 
       let lastAvoidCenter = null;
       let lastPreferredCenter = null;
+      let lastSideConstraint = null;
       let lastOtherCenters = [];
       const runDetection = async () => {
         if (debugOnly) {
@@ -2829,13 +2888,15 @@ export default {
         }
         const avoidCenter = this.getAvoidCenterForPane(pane, wideCamSnapshot, now);
         const preferredCenter = this.getPreferredCenterForPane(pane, wideCamSnapshot, now);
+        const sideConstraint = this.getSideConstraintForPane(pane, wideCamSnapshot, now);
         lastAvoidCenter = avoidCenter;
         lastPreferredCenter = preferredCenter;
+        lastSideConstraint = sideConstraint;
         lastOtherCenters = this.getOtherPersonCentersForPane(pane, wideCamSnapshot, now, preferredCenter);
         if (requestedType === 'face' || requestedType === 'mouth') {
           const res = requestedType === 'mouth'
-            ? await detectBestMouth(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter)
-            : await detectBestFace(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter);
+            ? await detectBestMouth(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint)
+            : await detectBestFace(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint);
           if (this.isPoseDebug) {
             try {
               const debugPoseRes = await detectBodyByPose(this.faceTrackCanvas, null);
@@ -2858,8 +2919,8 @@ export default {
             rt.lastOnnxAt = now;
             try {
               const onnxResult = requestedType === 'vzone'
-                ? await detectBestVzone(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter)
-                : await detectBestBust(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter);
+                ? await detectBestVzone(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint)
+                : await detectBestBust(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint);
               if (onnxResult) {
                 cfg.bustMode = 'onnx';
                 rt.poseMissCount = 0;
@@ -2912,9 +2973,9 @@ export default {
         if (usePoseEngine) {
           let poseResult = null;
           if (requestedType === 'body') {
-            poseResult = await detectBodyByPose(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter);
+            poseResult = await detectBodyByPose(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint);
           } else if (requestedType === 'upper') {
-            poseResult = await detectUpperBodyByPose(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter);
+            poseResult = await detectUpperBodyByPose(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint);
           } else if (requestedType === 'busttop') {
             poseResult = await detectBustTopByPose(
               this.faceTrackCanvas,
@@ -2922,7 +2983,8 @@ export default {
               (isInverted, poseMeta) => this.getEffectiveBustOffset(pane, isInverted, poseMeta),
               this.resolvedActorCupSize,
               avoidCenter,
-              preferredCenter
+              preferredCenter,
+              sideConstraint
             );
           } else if (requestedType === 'bustup2') {
             const shouldRunOnnxBust = !rt.onnxUnavailable && (now - rt.lastOnnxAt >= 180);
@@ -2934,10 +2996,11 @@ export default {
                 (isInverted, poseMeta) => this.getEffectiveBustOffset(pane, isInverted, poseMeta),
                 this.resolvedActorCupSize,
                 avoidCenter,
-                preferredCenter
+                preferredCenter,
+                sideConstraint
               ),
               shouldRunOnnxBust
-                ? detectBestBust(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter).catch(err => {
+                ? detectBestBust(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint).catch(err => {
                     console.warn('[bustTracker] ONNX detection unavailable in bustup2:', err);
                     rt.onnxUnavailable = true;
                     return null;
@@ -2961,7 +3024,7 @@ export default {
               poseResult = poseRes;
             }
           } else if (requestedType === 'vzone') {
-            poseResult = await detectVzoneByPose(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter);
+            poseResult = await detectVzoneByPose(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint);
           } else {
             poseResult = await detectBustByPose(
               this.faceTrackCanvas,
@@ -2969,7 +3032,8 @@ export default {
               (isInverted, poseMeta) => this.getEffectiveBustOffset(pane, isInverted, poseMeta),
               this.resolvedActorCupSize,
               avoidCenter,
-              preferredCenter
+              preferredCenter,
+              sideConstraint
             );
           }
 
@@ -3205,12 +3269,13 @@ export default {
           const sourceCam = result.useRealCam ? realCamSnapshot : wideCamSnapshot;
           const resultNow = performance.now();
 
+          const embedSrcCanvas = hasHighResFrame && this.faceEmbedCanvas ? this.faceEmbedCanvas : this.faceTrackCanvas;
           // 顔特徴ベクトル (ImageEmbedder) による本人照合・フォーカス移動防止
           const distFromLockBase = lastPreferredCenter
             ? Math.hypot(face.cx - lastPreferredCenter.cx, face.cy - lastPreferredCenter.cy)
             : 0;
           if (!result.useRealCam && !result.isFaceFallback && rt.lockedFaceEmbeddings.length > 0) {
-            const embedMatch = await this.resolveByFaceEmbedding(pane, face, resultNow, distFromLockBase, lastPreferredCenter);
+            const embedMatch = await this.resolveByFaceEmbedding(pane, face, resultNow, distFromLockBase, lastPreferredCenter, embedSrcCanvas);
             if (!cfg.enabled || cfg.targetType !== requestedType) return;
             if (embedMatch && embedMatch.matchedCandidate) {
               const mc = embedMatch.matchedCandidate;
@@ -3248,8 +3313,13 @@ export default {
               const dAvoid = Math.hypot(face.cx - lastAvoidCenter.cx, face.cy - lastAvoidCenter.cy);
               if (dAvoid < minOtherDist) minOtherDist = dAvoid;
             }
+            const crossedSideBoundary = Boolean(
+              lastSideConstraint &&
+              ((lastSideConstraint.side === 'left' && face.cx > lastSideConstraint.boundaryX + 0.04) ||
+               (lastSideConstraint.side === 'right' && face.cx < lastSideConstraint.boundaryX - 0.04))
+            );
             const closerToOtherPerson = distFromLock > 0.14 && minOtherDist < distFromLock * 0.92;
-            if (closerToOtherPerson || (distFromLock > 0.25 && (hasMultiHistory || nearAvoid)) || (nearAvoid && distFromLock > 0.14)) {
+            if (crossedSideBoundary || closerToOtherPerson || (distFromLock > 0.25 && (hasMultiHistory || nearAvoid)) || (nearAvoid && distFromLock > 0.14)) {
               if (!rt.lockLostAt) {
                 rt.lockLostAt = resultNow;
               }
@@ -3278,7 +3348,7 @@ export default {
               if (lockWorld) {
                 rt.lockedPersonWorldPoint = lockWorld;
               }
-              this.learnLockedFaceEmbedding(pane, face, resultNow, distFromLockBase);
+              this.learnLockedFaceEmbedding(pane, face, resultNow, distFromLockBase, embedSrcCanvas);
             }
             this.updateDetectedPersonsForPane(pane, face, sourceCam, resultNow);
           }
