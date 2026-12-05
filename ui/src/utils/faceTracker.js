@@ -800,7 +800,6 @@ export async function detectBodyByPose (canvas, lastCenter = null) {
         score: shVis,
         hasFace: evalRes.hasFace,
         isFacingCamera: evalRes.isFacingCamera,
-        headBox,
         landmarks: lm,
         source: 'pose'
       }

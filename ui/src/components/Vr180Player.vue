@@ -2414,9 +2414,13 @@ export default {
             ? await detectBestMouth(this.faceTrackCanvas, rt.lastCenter)
             : await detectBestFace(this.faceTrackCanvas, rt.lastCenter);
           if (this.isPoseDebug) {
-            const debugPoseRes = await detectBodyByPose(this.faceTrackCanvas, null);
-            if (debugPoseRes) {
-              this.updateDebugPoseFromBox(pane, debugPoseRes, wideCamSnapshot, 'debug');
+            try {
+              const debugPoseRes = await detectBodyByPose(this.faceTrackCanvas, null);
+              if (debugPoseRes) {
+                this.updateDebugPoseFromBox(pane, debugPoseRes, wideCamSnapshot, 'debug');
+              }
+            } catch (err) {
+              console.warn('[Vr180Player] debug pose overlay error:', err);
             }
           }
           return res ? { box: res, useRealCam: false } : null;
