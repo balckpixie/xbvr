@@ -2376,12 +2376,23 @@ export default {
         if ((rt.pendingRestoreStageDetectedAt && elapsedAfterDetected >= waitAfterDetect) || elapsedTotal >= maxWait) {
           const restoreType = rt.pendingRestoreTargetType;
           const currentStage = rt.fallbackStage;
-          this.resetTrackingRuntimeState(pane);
+          rt.pendingRestoreTargetType = null;
+          rt.pendingRestoreAt = 0;
+          rt.pendingRestoreStageDetectedAt = 0;
+          rt.smoothHeight = null;
+          rt.lastCenter = null;
+          rt.zoomTriggerCount = 0;
+          rt.poseMissCount = 0;
+          rt.onnxMissCount = 0;
           cfg.targetType = restoreType;
           cfg.targetRatio = this.getDefaultRatioForType(restoreType, pane);
           // 第1段階(上半身)からの復帰時は、まだ見つからなければ第2段階(全身)へ進めるよう待機を有効にする
           if (currentStage === 1) {
             this.armInitialBodyFallback(pane, 1);
+          } else {
+            rt.fallbackStage = 0;
+            rt.initialSearchPending = false;
+            rt.initialMissCount = 0;
           }
           this.faceTrackBusy = false;
           this.needsUpdate = true;
@@ -2741,7 +2752,8 @@ export default {
               (requestedType === 'face' || requestedType === 'mouth' || requestedType === 'bust' || requestedType === 'vzone')
             ) {
               rt.initialMissCount += 1;
-              if (rt.initialMissCount >= 2) {
+              const missLimit = (requestedType === 'face' || requestedType === 'mouth') ? 5 : 3;
+              if (rt.initialMissCount >= missLimit) {
                 const nextStage = rt.fallbackStage + 1;
                 const stageType = nextStage === 1 ? 'upper' : 'body';
                 rt.fallbackStage = nextStage;
@@ -2893,15 +2905,21 @@ export default {
                     const neededFovZoom = targetTotalZoom / minDistZoom;
                     const desiredTan = baseTan / Math.max(1e-4, neededFovZoom);
                     const desiredFov = (2 * Math.atan(desiredTan) * 180) / Math.PI;
-                    // 自動ズームアウト時の視野角は歪みと極小化を防ぐため基準FOV+16°(最低66°)までに制限する
-                    const autoZoomMaxFov = Math.min(this.maxFov, Math.max(baseFov + 16, 66));
+                    // バスト・Vゾーンの自動ズームアウト時は歪みと極小化を防ぐため基準FOV+16°(最低66°)までに制限する
+                    const isBustOrVzone = requestedType === 'bust' || requestedType === 'vzone';
+                    const autoZoomMaxFov = isBustOrVzone
+                      ? Math.min(this.maxFov, Math.max(baseFov + 16, 66))
+                      : this.maxFov;
                     rt.targetFov = Math.max(this.minFov, Math.min(autoZoomMaxFov, desiredFov));
                   }
                 } else {
                   rt.targetDist = null;
                   const desiredTan = liveTan * (rt.smoothHeight / targetRatio);
                   const desiredFov = (2 * Math.atan(desiredTan) * 180) / Math.PI;
-                  const autoZoomMaxFov = Math.min(this.maxFov, Math.max(Number(this.defaultFov) + 8, 83));
+                  const isBustOrVzone = requestedType === 'bust' || requestedType === 'vzone';
+                  const autoZoomMaxFov = isBustOrVzone
+                    ? Math.min(this.maxFov, Math.max(Number(this.defaultFov) + 8, 83))
+                    : this.maxFov;
                   rt.targetFov = Math.max(this.minFov, Math.min(autoZoomMaxFov, desiredFov));
                 }
               }
