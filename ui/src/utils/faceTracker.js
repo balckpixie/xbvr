@@ -1073,39 +1073,66 @@ async function detectUpperRangeByPose (canvas, lastCenter = null, options = {}) 
   return pickBestCandidate(entries, avoidCenter, preferredCenter, sideConstraint)
 }
 
-/**
- * 骨格検出による頭・顔領域と ONNX による胸領域を統合し、頭から胸までを確実に収めるボックスを生成する
- */
-export function mergeHeadAndBustBoxes (poseResult, bustBox) {
-  if (!poseResult || !poseResult.headBox || !bustBox) return null
+function mergeHeadAndPartBoxes (poseResult, partBox, options = {}) {
+  if (!poseResult || !poseResult.headBox || !partBox) return null
+  const {
+    maxHorizScale = 2.2,
+    rejectAboveHead = true,
+    bottomPad = 0,
+    bottomTrimRatio = 0.05
+  } = options
   const h = poseResult.headBox
-  const bLeft = bustBox.cx - bustBox.width * 0.5
-  const bRight = bustBox.cx + bustBox.width * 0.5
-  const bTop = bustBox.cy - bustBox.height * 0.5
-  const bBottom = bustBox.cy + bustBox.height * 0.5
+  const bLeft = partBox.cx - partBox.width * 0.5
+  const bRight = partBox.cx + partBox.width * 0.5
+  const bTop = partBox.cy - partBox.height * 0.5
+  const bBottom = partBox.cy + partBox.height * 0.5
 
-  // 大きく離れた別人の胸と誤結合しないよう水平距離と上下関係をチェック
-  const refSpan = Math.max(h.width, bustBox.width, h.shoulderW || 0.18)
-  if (Math.abs(bustBox.cx - h.cx) > refSpan * 2.2) return null
-  if (bustBox.cy < h.y1 - 0.08) return null
+  // 大きく離れた別人の部位と誤結合しないよう水平距離と上下関係をチェック
+  const refSpan = Math.max(h.width, partBox.width, h.shoulderW || 0.18)
+  if (Math.abs(partBox.cx - h.cx) > refSpan * maxHorizScale) return null
+  if (rejectAboveHead && partBox.cy < h.y1 - 0.08) return null
 
   const x1 = Math.max(0, Math.min(h.x1, bLeft - 0.02))
   const x2 = Math.min(1, Math.max(h.x2, bRight + 0.02))
   const y1 = Math.max(0, Math.min(h.y1, bTop))
-  const y2 = Math.min(1, Math.max(h.y2, bBottom - bustBox.height * 0.05))
+  const y2 = Math.min(1, Math.max(h.y2, bBottom - partBox.height * bottomTrimRatio + bottomPad))
 
   return {
     cx: (x1 + x2) * 0.5,
     cy: (y1 + y2) * 0.5,
     width: Math.max(0.08, x2 - x1),
     height: Math.max(0.10, y2 - y1),
-    score: Math.max(poseResult.score || 0.5, bustBox.score || 0.5),
+    score: Math.max(poseResult.score || 0.5, partBox.score || 0.5),
     hasFace: poseResult.hasFace,
     isFacingCamera: poseResult.isFacingCamera,
     landmarks: poseResult.landmarks,
     candidates: poseResult.candidates,
     source: 'hybrid'
   }
+}
+
+/**
+ * 骨格検出による頭・顔領域と ONNX による胸領域を統合し、頭から胸までを確実に収めるボックスを生成する
+ */
+export function mergeHeadAndBustBoxes (poseResult, bustBox) {
+  return mergeHeadAndPartBoxes(poseResult, bustBox, {
+    maxHorizScale: 2.2,
+    rejectAboveHead: true,
+    bottomPad: 0,
+    bottomTrimRatio: 0.05
+  })
+}
+
+/**
+ * 骨格検出による頭・顔領域と ONNX によるVゾーン領域を統合し、頭から股までを確実に収めるボックスを生成する
+ */
+export function mergeHeadAndVzoneBoxes (poseResult, vzoneBox) {
+  return mergeHeadAndPartBoxes(poseResult, vzoneBox, {
+    maxHorizScale: 3.0,
+    rejectAboveHead: false,
+    bottomPad: 0.02,
+    bottomTrimRatio: 0
+  })
 }
 
 export async function detectUpperBodyByPose (canvas, lastCenter = null, avoidCenter = null, preferredCenter = null, sideConstraint = null) {
