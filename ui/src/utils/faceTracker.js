@@ -6,6 +6,8 @@ let posePromise = null
 let embedderPromise = null
 let cropCanvas = null
 let cropCtx = null
+let poseCropCanvas = null
+let poseCropCtx = null
 
 function getVision () {
   if (!visionPromise) {
@@ -28,7 +30,8 @@ export async function getFaceDetector () {
           delegate: 'GPU'
         },
         runningMode: 'IMAGE',
-        minDetectionConfidence: 0.45
+        minDetectionConfidence: 0.38,
+        minSuppressionThreshold: 0.55
       })
     } catch (e) {
       return await FaceDetector.createFromOptions(vision, {
@@ -37,7 +40,8 @@ export async function getFaceDetector () {
           delegate: 'CPU'
         },
         runningMode: 'IMAGE',
-        minDetectionConfidence: 0.45
+        minDetectionConfidence: 0.38,
+        minSuppressionThreshold: 0.55
       })
     }
   })().catch(err => {
@@ -611,11 +615,111 @@ function analyzeTorsoPoseMeta (lm, lSh, rSh, lHip, rHip, shoulderW, sx, sy, hx, 
   }
 }
 
-export async function detectBustByPose (canvas, lastCenter = null, verticalOffsetRatio = 0.30, cupSize = '', avoidCenter = null, preferredCenter = null, sideConstraint = null) {
-  if (!canvas || canvas.width === 0 || canvas.height === 0) return null
+function getPoseHeadAnchorX (lm) {
+  if (!Array.isArray(lm)) return null
+  const idxs = [0, 2, 5, 11, 12]
+  let sumX = 0
+  let count = 0
+  for (let i = 0; i < idxs.length; i++) {
+    const p = lm[idxs[i]]
+    if (p && (p.visibility ?? 0) >= 0.25 && isLandmarkInBounds(p)) {
+      sumX += p.x
+      count++
+    }
+  }
+  return count > 0 ? sumX / count : null
+}
+
+/**
+ * 2人が密着して PoseLandmarker が 1 人分の骨格しか返さない場合、
+ * FaceDetector で 2 人目の顔を確認して反対側領域を再クロップ検出し、2 人目の骨格を補完する
+ */
+async function detectPosesWithTouchingFallback (canvas) {
   const landmarker = await getPoseLandmarker()
   const result = landmarker.detect(canvas)
-  const poses = result && Array.isArray(result.landmarks) ? result.landmarks : []
+  const poses = result && Array.isArray(result.landmarks) ? result.landmarks.slice() : []
+  if (poses.length !== 1) return poses
+
+  try {
+    const poseAnchorX = getPoseHeadAnchorX(poses[0])
+    if (poseAnchorX == null) return poses
+
+    const detector = await getFaceDetector()
+    const faceResult = detector.detect(canvas)
+    const detections = faceResult && Array.isArray(faceResult.detections) ? faceResult.detections : []
+    if (detections.length < 2) return poses
+
+    const w = canvas.width
+    const h = canvas.height
+    let otherFace = null
+    let maxDistX = 0
+    for (let i = 0; i < detections.length; i++) {
+      const box = detections[i].boundingBox
+      if (!box || box.width <= 0 || box.height <= 0) continue
+      const fcx = (box.originX + box.width * 0.5) / w
+      const distX = Math.abs(fcx - poseAnchorX)
+      if (distX > maxDistX) {
+        maxDistX = distX
+        otherFace = { cx: fcx, nw: box.width / w }
+      }
+    }
+    if (!otherFace || maxDistX < 0.065) return poses
+
+    let cropX1 = 0
+    let cropX2 = 1
+    if (otherFace.cx < poseAnchorX) {
+      cropX2 = Math.max(0.32, Math.min(1, poseAnchorX - 0.02))
+      if (otherFace.cx > cropX2 - otherFace.nw * 0.4) {
+        cropX2 = Math.min(1, Math.max(cropX2, otherFace.cx + otherFace.nw * 0.8))
+      }
+    } else {
+      cropX1 = Math.min(0.68, Math.max(0, poseAnchorX + 0.02))
+      if (otherFace.cx < cropX1 + otherFace.nw * 0.4) {
+        cropX1 = Math.max(0, Math.min(cropX1, otherFace.cx - otherFace.nw * 0.8))
+      }
+    }
+    const cropNormW = cropX2 - cropX1
+    if (cropNormW < 0.25 || cropNormW > 0.90) return poses
+
+    const sx = Math.max(0, Math.floor(cropX1 * w))
+    const sw = Math.max(32, Math.min(w - sx, Math.round(cropNormW * w)))
+    if (!poseCropCanvas) {
+      poseCropCanvas = document.createElement('canvas')
+      poseCropCtx = poseCropCanvas.getContext('2d', { willReadFrequently: true })
+    }
+    if (poseCropCanvas.width !== sw || poseCropCanvas.height !== h) {
+      poseCropCanvas.width = sw
+      poseCropCanvas.height = h
+    }
+    poseCropCtx.clearRect(0, 0, sw, h)
+    poseCropCtx.drawImage(canvas, sx, 0, sw, h, 0, 0, sw, h)
+
+    const cropRes = landmarker.detect(poseCropCanvas)
+    const cropPoses = cropRes && Array.isArray(cropRes.landmarks) ? cropRes.landmarks : []
+    for (let i = 0; i < cropPoses.length; i++) {
+      const clm = cropPoses[i]
+      if (!Array.isArray(clm) || clm.length < 25) continue
+      const mapped = clm.map(p => (p
+        ? { ...p, x: (sx + p.x * sw) / w }
+        : p))
+      const mappedAnchorX = getPoseHeadAnchorX(mapped)
+      if (mappedAnchorX == null) continue
+      if (Math.abs(mappedAnchorX - otherFace.cx) < Math.abs(mappedAnchorX - poseAnchorX) &&
+          Math.abs(mappedAnchorX - poseAnchorX) >= 0.055) {
+        poses.push(mapped)
+        break
+      }
+    }
+  } catch (e) {
+    // フォールバック失敗時は元の検出結果をそのまま返す
+  }
+
+  return poses
+}
+
+export async function detectBustByPose (canvas, lastCenter = null, verticalOffsetRatio = 0.30, cupSize = '', avoidCenter = null, preferredCenter = null, sideConstraint = null) {
+  if (!canvas || canvas.width === 0 || canvas.height === 0) return null
+  const poses = await detectPosesWithTouchingFallback(canvas)
   if (poses.length === 0) return null
 
   const entries = []
@@ -740,9 +844,7 @@ async function detectUpperRangeByPose (canvas, lastCenter = null, options = {}) 
     preferredCenter = null,
     sideConstraint = null
   } = options
-  const landmarker = await getPoseLandmarker()
-  const result = landmarker.detect(canvas)
-  const poses = result && Array.isArray(result.landmarks) ? result.landmarks : []
+  const poses = await detectPosesWithTouchingFallback(canvas)
   if (poses.length === 0) return null
 
   const entries = []
@@ -987,9 +1089,7 @@ export async function detectBustTopByPose (canvas, lastCenter = null, verticalOf
 
 export async function detectBodyByPose (canvas, lastCenter = null, avoidCenter = null, preferredCenter = null, sideConstraint = null) {
   if (!canvas || canvas.width === 0 || canvas.height === 0) return null
-  const landmarker = await getPoseLandmarker()
-  const result = landmarker.detect(canvas)
-  const poses = result && Array.isArray(result.landmarks) ? result.landmarks : []
+  const poses = await detectPosesWithTouchingFallback(canvas)
   if (poses.length === 0) return null
 
   const entries = []
@@ -1071,9 +1171,7 @@ export async function detectBodyByPose (canvas, lastCenter = null, avoidCenter =
 
 export async function detectVzoneByPose (canvas, lastCenter = null, avoidCenter = null, preferredCenter = null, sideConstraint = null) {
   if (!canvas || canvas.width === 0 || canvas.height === 0) return null
-  const landmarker = await getPoseLandmarker()
-  const result = landmarker.detect(canvas)
-  const poses = result && Array.isArray(result.landmarks) ? result.landmarks : []
+  const poses = await detectPosesWithTouchingFallback(canvas)
   if (poses.length === 0) return null
 
   const entries = []

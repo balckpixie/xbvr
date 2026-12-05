@@ -223,7 +223,7 @@ function extractNudeNetBoxes (inf, classConfigs) {
   }
 
   if (rawBoxes.length === 0) return []
-  return nms(rawBoxes, 0.45)
+  return nms(rawBoxes, 0.55)
 }
 
 function selectPrimaryBox (boxes, lastCenter = null, avoidCenter = null, preferredCenter = null, sideConstraint = null) {
@@ -294,9 +294,9 @@ function groupBustPairs (boxes) {
       const dist = Math.hypot(dx, dy)
       // 同一人物の左右胸は高さが近く、過度な水平距離や縦ズレの大きい別人の胸とは統合しない
       if (
-        dy <= Math.max(primary.h, other.h) * 0.90 &&
-        dx <= Math.max(primary.w, other.w) * 2.25 &&
-        dist <= refSize * 2.2 &&
+        dy <= Math.max(primary.h, other.h) * 0.65 &&
+        dx <= Math.max(primary.w, other.w) * 1.70 &&
+        dist <= refSize * 1.75 &&
         dist < companionDist
       ) {
         companionDist = dist
