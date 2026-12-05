@@ -1934,7 +1934,7 @@ export default {
       if (!isMultiContext) return null;
       return this.projectWorldPointToCam2D(rt.lockedPersonWorldPoint, wideCamSnapshot);
     },
-    async resolveByFaceEmbedding(pane, face, now, distFromLock) {
+    async resolveByFaceEmbedding(pane, face, now, distFromLock, preferredCenter = null) {
       const rt = this.paneRuntime[pane];
       if (!rt || !face || !Array.isArray(rt.lockedFaceEmbeddings) || rt.lockedFaceEmbeddings.length === 0) {
         return null;
@@ -1946,6 +1946,17 @@ export default {
       rt.lastEmbedderAt = now;
       try {
         if (candidates.length >= 2) {
+          const refPt = preferredCenter || { cx: face.cx, cy: face.cy };
+          let currentCandIdx = 0;
+          let minRefDist = Infinity;
+          for (let i = 0; i < candidates.length; i++) {
+            const d = Math.hypot(candidates[i].cx - refPt.cx, candidates[i].cy - refPt.cy);
+            if (d < minRefDist) {
+              minRefDist = d;
+              currentCandIdx = i;
+            }
+          }
+
           let bestCand = null;
           let bestSim = -1;
           let currentSim = -1;
@@ -1955,17 +1966,22 @@ export default {
             if (!emb) continue;
             const sim = compareFaceEmbeddings(emb, rt.lockedFaceEmbeddings);
             if (sim == null) continue;
-            if (Math.hypot(c.cx - face.cx, c.cy - face.cy) <= 0.06) {
-              currentSim = Math.max(currentSim, sim);
+            if (i === currentCandIdx) {
+              currentSim = sim;
             }
             if (sim > bestSim) {
               bestSim = sim;
               bestCand = c;
             }
           }
-          if (bestCand && bestSim >= 0.72) {
-            const isSameAsCurrent = Math.hypot(bestCand.cx - face.cx, bestCand.cy - face.cy) <= 0.06;
-            if (!isSameAsCurrent && (currentSim < 0.70 || bestSim >= currentSim + 0.05)) {
+
+          // ロック位置の人物が本人として一致している限り（ロストしていない限り）絶対に別候補へ切り替えない
+          if (distFromLock <= 0.14 && currentSim >= 0.65) {
+            return { confirmed: true, sim: currentSim };
+          }
+          if (bestCand && bestSim >= 0.74) {
+            const isSameAsCurrent = Math.hypot(bestCand.cx - face.cx, bestCand.cy - face.cy) <= 0.08;
+            if (!isSameAsCurrent && currentSim < 0.65 && bestSim >= currentSim + 0.08) {
               return { matchedCandidate: bestCand, sim: bestSim };
             }
             return { confirmed: true, sim: bestSim };
@@ -1987,13 +2003,15 @@ export default {
       }
       return null;
     },
-    learnLockedFaceEmbedding(pane, face, now) {
+    learnLockedFaceEmbedding(pane, face, now, distFromLock = 0) {
       const rt = this.paneRuntime[pane];
       if (!rt || !face) return;
       const refs = rt.lockedFaceEmbeddings;
+      if (refs.length > 0 && distFromLock > 0.10) return;
       if (refs.length >= 4 && now - rt.lastFaceSampleAt < 2000) return;
       if (refs.length > 0 && now - rt.lastFaceSampleAt < 500) return;
       rt.lastFaceSampleAt = now;
+      const isMultiActive = (now - rt.multiPersonSeenAt <= 3000) || (this.doubleAngle && this.doubleAngleSeparatePersons);
       extractFaceEmbedding(this.faceTrackCanvas, face)
         .then(emb => {
           if (!emb || this._isDestroyed) return;
@@ -2003,7 +2021,8 @@ export default {
             return;
           }
           const sim = compareFaceEmbeddings(emb, existing);
-          if (sim != null && sim < 0.94 && (existing.length < 4 || sim >= 0.72)) {
+          const minLearnSim = isMultiActive ? 0.78 : 0.74;
+          if (sim != null && sim >= minLearnSim && sim < 0.94) {
             if (existing.length >= 4) {
               existing.shift();
             }
@@ -3187,11 +3206,11 @@ export default {
           const resultNow = performance.now();
 
           // 顔特徴ベクトル (ImageEmbedder) による本人照合・フォーカス移動防止
+          const distFromLockBase = lastPreferredCenter
+            ? Math.hypot(face.cx - lastPreferredCenter.cx, face.cy - lastPreferredCenter.cy)
+            : 0;
           if (!result.useRealCam && !result.isFaceFallback && rt.lockedFaceEmbeddings.length > 0) {
-            const distForEmbed = lastPreferredCenter
-              ? Math.hypot(face.cx - lastPreferredCenter.cx, face.cy - lastPreferredCenter.cy)
-              : 0;
-            const embedMatch = await this.resolveByFaceEmbedding(pane, face, resultNow, distForEmbed);
+            const embedMatch = await this.resolveByFaceEmbedding(pane, face, resultNow, distFromLockBase, lastPreferredCenter);
             if (!cfg.enabled || cfg.targetType !== requestedType) return;
             if (embedMatch && embedMatch.matchedCandidate) {
               const mc = embedMatch.matchedCandidate;
@@ -3259,7 +3278,7 @@ export default {
               if (lockWorld) {
                 rt.lockedPersonWorldPoint = lockWorld;
               }
-              this.learnLockedFaceEmbedding(pane, face, resultNow);
+              this.learnLockedFaceEmbedding(pane, face, resultNow, distFromLockBase);
             }
             this.updateDetectedPersonsForPane(pane, face, sourceCam, resultNow);
           }
