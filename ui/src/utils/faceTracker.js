@@ -686,7 +686,7 @@ export function mergeHeadAndBustBoxes (poseResult, bustBox) {
   const x1 = Math.max(0, Math.min(h.x1, bLeft - 0.02))
   const x2 = Math.min(1, Math.max(h.x2, bRight + 0.02))
   const y1 = Math.max(0, Math.min(h.y1, bTop))
-  const y2 = Math.min(1, Math.max(h.y2, bBottom + Math.max(0.025, bustBox.height * 0.16)))
+  const y2 = Math.min(1, Math.max(h.y2, bBottom - bustBox.height * 0.05))
 
   return {
     cx: (x1 + x2) * 0.5,
