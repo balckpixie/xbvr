@@ -813,7 +813,7 @@
 <script>
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
-import { detectBestFace, detectBestMouth, detectBustByPose, detectBustTopByPose, detectUpperBodyByPose, detectBodyByPose, detectVzoneByPose, getForwardLeanCupMultiplier, mergeHeadAndBustBoxes } from '@/utils/faceTracker';
+import { detectBestFace, detectBestMouth, detectBustByPose, detectBustTopByPose, detectUpperBodyByPose, detectBodyByPose, detectVzoneByPose, getForwardLeanCupMultiplier, mergeHeadAndBustBoxes, extractFaceEmbedding, compareFaceEmbeddings } from '@/utils/faceTracker';
 import { detectBestBust, detectBestVzone } from '@/utils/bustTracker';
 import { VisualRoiTracker } from '@/utils/roiTracker';
 
@@ -882,6 +882,9 @@ function createPaneRuntime () {
     multiPersonSeenAt: 0,
     personWorldPoint: null,
     lockedPersonWorldPoint: null,
+    lockedFaceEmbeddings: [],
+    lastEmbedderAt: 0,
+    lastFaceSampleAt: 0,
     lockLostAt: 0,
     switchAvoidWorldPoint: null,
     switchAvoidUntil: 0,
@@ -1859,6 +1862,9 @@ export default {
       rt.multiPersonSeenAt = 0;
       rt.personWorldPoint = null;
       rt.lockedPersonWorldPoint = null;
+      rt.lockedFaceEmbeddings = [];
+      rt.lastEmbedderAt = 0;
+      rt.lastFaceSampleAt = 0;
       rt.lockLostAt = 0;
       rt.switchAvoidWorldPoint = null;
       rt.switchAvoidUntil = 0;
@@ -1927,6 +1933,84 @@ export default {
       const isMultiContext = (now - rt.multiPersonSeenAt <= 3500) || (this.doubleAngle && this.doubleAngleSeparatePersons);
       if (!isMultiContext) return null;
       return this.projectWorldPointToCam2D(rt.lockedPersonWorldPoint, wideCamSnapshot);
+    },
+    async resolveByFaceEmbedding(pane, face, now, distFromLock) {
+      const rt = this.paneRuntime[pane];
+      if (!rt || !face || !Array.isArray(rt.lockedFaceEmbeddings) || rt.lockedFaceEmbeddings.length === 0) {
+        return null;
+      }
+      if (now - rt.lastEmbedderAt < 320) return null;
+      const candidates = Array.isArray(face.candidates) ? face.candidates : [];
+      if (candidates.length < 2 && distFromLock <= 0.14) return null;
+
+      rt.lastEmbedderAt = now;
+      try {
+        if (candidates.length >= 2) {
+          let bestCand = null;
+          let bestSim = -1;
+          let currentSim = -1;
+          for (let i = 0; i < candidates.length; i++) {
+            const c = candidates[i];
+            const emb = await extractFaceEmbedding(this.faceTrackCanvas, c);
+            if (!emb) continue;
+            const sim = compareFaceEmbeddings(emb, rt.lockedFaceEmbeddings);
+            if (sim == null) continue;
+            if (Math.hypot(c.cx - face.cx, c.cy - face.cy) <= 0.06) {
+              currentSim = Math.max(currentSim, sim);
+            }
+            if (sim > bestSim) {
+              bestSim = sim;
+              bestCand = c;
+            }
+          }
+          if (bestCand && bestSim >= 0.72) {
+            const isSameAsCurrent = Math.hypot(bestCand.cx - face.cx, bestCand.cy - face.cy) <= 0.06;
+            if (!isSameAsCurrent && (currentSim < 0.70 || bestSim >= currentSim + 0.05)) {
+              return { matchedCandidate: bestCand, sim: bestSim };
+            }
+            return { confirmed: true, sim: bestSim };
+          }
+          if (bestSim >= 0 && bestSim < 0.68 && distFromLock > 0.14) {
+            return { isMismatch: true, sim: bestSim };
+          }
+        } else {
+          const emb = await extractFaceEmbedding(this.faceTrackCanvas, face);
+          if (emb) {
+            const sim = compareFaceEmbeddings(emb, rt.lockedFaceEmbeddings);
+            if (sim != null && sim < 0.68 && distFromLock > 0.14) {
+              return { isMismatch: true, sim };
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('[Vr180Player] face embedding match error:', err);
+      }
+      return null;
+    },
+    learnLockedFaceEmbedding(pane, face, now) {
+      const rt = this.paneRuntime[pane];
+      if (!rt || !face) return;
+      const refs = rt.lockedFaceEmbeddings;
+      if (refs.length >= 4 && now - rt.lastFaceSampleAt < 2000) return;
+      if (refs.length > 0 && now - rt.lastFaceSampleAt < 500) return;
+      rt.lastFaceSampleAt = now;
+      extractFaceEmbedding(this.faceTrackCanvas, face)
+        .then(emb => {
+          if (!emb || this._isDestroyed) return;
+          const existing = rt.lockedFaceEmbeddings;
+          if (existing.length === 0) {
+            existing.push(emb);
+            return;
+          }
+          const sim = compareFaceEmbeddings(emb, existing);
+          if (sim != null && sim < 0.94 && (existing.length < 4 || sim >= 0.72)) {
+            if (existing.length >= 4) {
+              existing.shift();
+            }
+            existing.push(emb);
+          }
+        })
+        .catch(() => {});
     },
     getOtherPersonCentersForPane(pane, wideCamSnapshot, now, preferredCenter) {
       const cfg = this.paneTrack[pane];
@@ -2008,6 +2092,9 @@ export default {
       rt.lastCenter = { cx: nextPerson.cx, cy: nextPerson.cy };
       rt.personWorldPoint = nextPerson.worldPoint ? nextPerson.worldPoint.clone() : null;
       rt.lockedPersonWorldPoint = nextPerson.worldPoint ? nextPerson.worldPoint.clone() : null;
+      rt.lockedFaceEmbeddings = [];
+      rt.lastEmbedderAt = 0;
+      rt.lastFaceSampleAt = 0;
       rt.lockLostAt = 0;
       rt.lastOnnxWorldPoint = null;
       rt.vzoneStablePoseAnchor = null;
@@ -2270,7 +2357,9 @@ export default {
       // 5. デバッグサマリステータス
       const paneLabel = pane === 'right' ? 'R' : 'L';
       const candCount = candidates.length > 0 ? candidates.length : (cfg.detected ? 1 : 0);
-      const statusText = `[${paneLabel}] 検出:${candCount}人 | mode:${dbg.mode || '-'} | 選択:P${(cfg.selectedPersonIdx || 0) + 1}${rt.lockedPersonWorldPoint ? ' LOCK' : ''}`;
+      const faceLockCount = Array.isArray(rt.lockedFaceEmbeddings) ? rt.lockedFaceEmbeddings.length : 0;
+      const lockBadge = rt.lockedPersonWorldPoint ? (faceLockCount > 0 ? ` LOCK(顔:${faceLockCount})` : ' LOCK') : '';
+      const statusText = `[${paneLabel}] 検出:${candCount}人 | mode:${dbg.mode || '-'} | 選択:P${(cfg.selectedPersonIdx || 0) + 1}${lockBadge}`;
       ctx.font = 'bold 11px sans-serif';
       const stW = ctx.measureText(statusText).width;
       ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
@@ -3059,7 +3148,7 @@ export default {
       };
 
       runDetection()
-        .then(result => {
+        .then(async result => {
           if (!cfg.enabled || cfg.targetType !== requestedType) return;
           if (result && result.recovered) {
             return;
@@ -3093,9 +3182,38 @@ export default {
             }
             return;
           }
-          const face = result.box;
+          let face = result.box;
           const sourceCam = result.useRealCam ? realCamSnapshot : wideCamSnapshot;
           const resultNow = performance.now();
+
+          // 顔特徴ベクトル (ImageEmbedder) による本人照合・フォーカス移動防止
+          if (!result.useRealCam && !result.isFaceFallback && rt.lockedFaceEmbeddings.length > 0) {
+            const distForEmbed = lastPreferredCenter
+              ? Math.hypot(face.cx - lastPreferredCenter.cx, face.cy - lastPreferredCenter.cy)
+              : 0;
+            const embedMatch = await this.resolveByFaceEmbedding(pane, face, resultNow, distForEmbed);
+            if (!cfg.enabled || cfg.targetType !== requestedType) return;
+            if (embedMatch && embedMatch.matchedCandidate) {
+              const mc = embedMatch.matchedCandidate;
+              face = {
+                ...face,
+                cx: mc.cx,
+                cy: mc.cy,
+                width: mc.width || face.width,
+                height: mc.height || face.height,
+                score: mc.score || face.score,
+                landmarks: mc.landmarks || face.landmarks
+              };
+            } else if (embedMatch && embedMatch.isMismatch) {
+              if (!rt.lockLostAt) {
+                rt.lockLostAt = resultNow;
+              }
+              if (resultNow - rt.lockLostAt < 2200) {
+                cfg.detected = true;
+                return;
+              }
+            }
+          }
 
           // 複数人環境/左右別人物追従中: ロック中人物を見失った瞬間に別の人物へ飛び移るのを防ぐ
           if (!result.useRealCam && !result.isFaceFallback && lastPreferredCenter) {
@@ -3141,6 +3259,7 @@ export default {
               if (lockWorld) {
                 rt.lockedPersonWorldPoint = lockWorld;
               }
+              this.learnLockedFaceEmbedding(pane, face, resultNow);
             }
             this.updateDetectedPersonsForPane(pane, face, sourceCam, resultNow);
           }

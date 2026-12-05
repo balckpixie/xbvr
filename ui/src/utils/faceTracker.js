@@ -1,8 +1,11 @@
-import { FilesetResolver, FaceDetector, PoseLandmarker } from '@mediapipe/tasks-vision'
+import { FilesetResolver, FaceDetector, PoseLandmarker, ImageEmbedder } from '@mediapipe/tasks-vision'
 
 let visionPromise = null
 let detectorPromise = null
 let posePromise = null
+let embedderPromise = null
+let cropCanvas = null
+let cropCtx = null
 
 function getVision () {
   if (!visionPromise) {
@@ -78,6 +81,130 @@ export async function getPoseLandmarker () {
   return posePromise
 }
 
+export async function getImageEmbedder () {
+  if (embedderPromise) return embedderPromise
+  embedderPromise = (async () => {
+    const vision = await getVision()
+    try {
+      return await ImageEmbedder.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath: '/ui/mediapipe/mobilenet_v3_small.tflite',
+          delegate: 'GPU'
+        },
+        runningMode: 'IMAGE',
+        l2Normalize: true
+      })
+    } catch (e) {
+      return await ImageEmbedder.createFromOptions(vision, {
+        baseOptions: {
+          modelAssetPath: '/ui/mediapipe/mobilenet_v3_small.tflite',
+          delegate: 'CPU'
+        },
+        runningMode: 'IMAGE',
+        l2Normalize: true
+      })
+    }
+  })().catch(err => {
+    embedderPromise = null
+    throw err
+  })
+  return embedderPromise
+}
+
+/**
+ * 候補オブジェクト（顔検出または骨格ランドマーク）から顔・頭部領域の正規化矩形を算出する
+ */
+export function getFaceCropRectForCandidate (candidate) {
+  if (!candidate) return null
+  if (candidate.source === 'face' || candidate.source === 'mouth') {
+    const w = Math.max(0.05, candidate.width || 0.1)
+    const h = Math.max(0.05, candidate.height || 0.1)
+    const expandW = candidate.source === 'mouth' ? w * 1.9 : w * 1.35
+    const expandH = candidate.source === 'mouth' ? h * 2.5 : h * 1.45
+    const cy = candidate.source === 'mouth' ? candidate.cy - h * 0.45 : candidate.cy - h * 0.08
+    const x1 = Math.max(0, candidate.cx - expandW * 0.5)
+    const y1 = Math.max(0, cy - expandH * 0.5)
+    const x2 = Math.min(1, candidate.cx + expandW * 0.5)
+    const y2 = Math.min(1, cy + expandH * 0.5)
+    if (x2 - x1 < 0.04 || y2 - y1 < 0.04) return null
+    return { x: x1, y: y1, w: x2 - x1, h: y2 - y1 }
+  }
+
+  if (Array.isArray(candidate.landmarks)) {
+    const lm = candidate.landmarks
+    const faceIndices = [0, 2, 5, 7, 8, 9, 10]
+    let minX = Infinity
+    let maxX = -Infinity
+    let minY = Infinity
+    let maxY = -Infinity
+    let visCount = 0
+    for (let i = 0; i < faceIndices.length; i++) {
+      const p = lm[faceIndices[i]]
+      if (!p || (p.visibility ?? 0) < 0.30) continue
+      if (p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1) continue
+      visCount++
+      if (p.x < minX) minX = p.x
+      if (p.x > maxX) maxX = p.x
+      if (p.y < minY) minY = p.y
+      if (p.y > maxY) maxY = p.y
+    }
+    if (visCount < 2) return null
+    const lSh = lm[11]
+    const rSh = lm[12]
+    const shW = (lSh && rSh) ? Math.hypot(lSh.x - rSh.x, lSh.y - rSh.y) : 0
+    const faceSpan = Math.max(maxX - minX, maxY - minY, shW * 0.42, 0.06)
+    const x1 = Math.max(0, (minX + maxX) * 0.5 - faceSpan * 0.72)
+    const x2 = Math.min(1, (minX + maxX) * 0.5 + faceSpan * 0.72)
+    const y1 = Math.max(0, minY - faceSpan * 0.55)
+    const y2 = Math.min(1, maxY + faceSpan * 0.35)
+    if (x2 - x1 < 0.04 || y2 - y1 < 0.04) return null
+    return { x: x1, y: y1, w: x2 - x1, h: y2 - y1 }
+  }
+  return null
+}
+
+export async function extractFaceEmbedding (canvas, candidate) {
+  if (!canvas || canvas.width === 0 || canvas.height === 0 || !candidate) return null
+  const rect = getFaceCropRectForCandidate(candidate)
+  if (!rect) return null
+
+  const sx = Math.max(0, Math.floor(rect.x * canvas.width))
+  const sy = Math.max(0, Math.floor(rect.y * canvas.height))
+  const sw = Math.max(8, Math.min(canvas.width - sx, Math.round(rect.w * canvas.width)))
+  const sh = Math.max(8, Math.min(canvas.height - sy, Math.round(rect.h * canvas.height)))
+  if (sw < 8 || sh < 8) return null
+
+  if (!cropCanvas) {
+    cropCanvas = document.createElement('canvas')
+    cropCanvas.width = 96
+    cropCanvas.height = 96
+    cropCtx = cropCanvas.getContext('2d', { willReadFrequently: true })
+  }
+  cropCtx.clearRect(0, 0, 96, 96)
+  cropCtx.drawImage(canvas, sx, sy, sw, sh, 0, 0, 96, 96)
+
+  const embedder = await getImageEmbedder()
+  const res = embedder.embed(cropCanvas)
+  if (!res || !Array.isArray(res.embeddings) || res.embeddings.length === 0) return null
+  return res.embeddings[0]
+}
+
+export function compareFaceEmbeddings (embedding, refEmbeddings) {
+  if (!embedding || !Array.isArray(refEmbeddings) || refEmbeddings.length === 0) return null
+  let maxSim = -1
+  for (let i = 0; i < refEmbeddings.length; i++) {
+    try {
+      const sim = ImageEmbedder.cosineSimilarity(embedding, refEmbeddings[i])
+      if (Number.isFinite(sim) && sim > maxSim) {
+        maxSim = sim
+      }
+    } catch (e) {
+      // ignore mismatched embeddings
+    }
+  }
+  return maxSim >= 0 ? maxSim : null
+}
+
 function pickBestCandidate (entries, avoidCenter = null, preferredCenter = null) {
   if (!entries || entries.length === 0) return null
   const useAvoid = Boolean(avoidCenter && entries.length >= 2)
@@ -113,6 +240,7 @@ function pickBestCandidate (entries, avoidCenter = null, preferredCenter = null)
       width: e.item.width || e.item.nw || 0.1,
       height: e.item.height || e.item.nh || 0.1,
       score: e.item.score || 0.5,
+      source: e.item.source || best.source || 'pose',
       landmarks: e.item.landmarks || null
     }))
     .sort((a, b) => a.cx - b.cx)
@@ -154,7 +282,7 @@ async function selectBestFaceDetection (canvas, lastCenter = null, avoidCenter =
 
     entries.push({
       rank,
-      item: { det, box, nw, nh, cx, cy, score }
+      item: { det, box, nw, nh, cx, cy, score, source: 'face' }
     })
   }
 
