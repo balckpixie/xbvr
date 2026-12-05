@@ -881,6 +881,8 @@ function createPaneRuntime () {
     detectedPersons: [],
     multiPersonSeenAt: 0,
     personWorldPoint: null,
+    lockedPersonWorldPoint: null,
+    lockLostAt: 0,
     switchAvoidWorldPoint: null,
     switchAvoidUntil: 0,
     vzoneStablePoseAnchor: null,
@@ -1856,6 +1858,8 @@ export default {
       rt.detectedPersons = [];
       rt.multiPersonSeenAt = 0;
       rt.personWorldPoint = null;
+      rt.lockedPersonWorldPoint = null;
+      rt.lockLostAt = 0;
       rt.switchAvoidWorldPoint = null;
       rt.switchAvoidUntil = 0;
       cfg.detectedPersonCount = 0;
@@ -1907,14 +1911,22 @@ export default {
         const otherPane = pane === 'left' ? 'right' : 'left';
         const otherCfg = this.paneTrack[otherPane];
         const otherRt = this.paneRuntime[otherPane];
-        if (otherCfg && otherCfg.enabled && otherRt && otherRt.personWorldPoint) {
-          const shouldYieldToOther = pane === 'right' || !rt.personWorldPoint;
+        const otherWorld = otherRt ? (otherRt.lockedPersonWorldPoint || otherRt.personWorldPoint) : null;
+        if (otherCfg && otherCfg.enabled && otherWorld) {
+          const shouldYieldToOther = pane === 'right' || (!rt.lockedPersonWorldPoint && !rt.personWorldPoint);
           if (shouldYieldToOther) {
-            return this.projectWorldPointToCam2D(otherRt.personWorldPoint, wideCamSnapshot);
+            return this.projectWorldPointToCam2D(otherWorld, wideCamSnapshot);
           }
         }
       }
       return null;
+    },
+    getPreferredCenterForPane(pane, wideCamSnapshot, now) {
+      const rt = this.paneRuntime[pane];
+      if (!rt || !wideCamSnapshot || !rt.lockedPersonWorldPoint) return null;
+      const isMultiContext = (now - rt.multiPersonSeenAt <= 3500) || (this.doubleAngle && this.doubleAngleSeparatePersons);
+      if (!isMultiContext) return null;
+      return this.projectWorldPointToCam2D(rt.lockedPersonWorldPoint, wideCamSnapshot);
     },
     updateDetectedPersonsForPane(pane, face, sourceCam, now) {
       const cfg = this.paneTrack[pane];
@@ -1975,6 +1987,8 @@ export default {
       cfg.selectedPersonIdx = nextIdx;
       rt.lastCenter = { cx: nextPerson.cx, cy: nextPerson.cy };
       rt.personWorldPoint = nextPerson.worldPoint ? nextPerson.worldPoint.clone() : null;
+      rt.lockedPersonWorldPoint = nextPerson.worldPoint ? nextPerson.worldPoint.clone() : null;
+      rt.lockLostAt = 0;
       rt.lastOnnxWorldPoint = null;
       rt.vzoneStablePoseAnchor = null;
       rt.poseSpikeCount = 0;
@@ -2236,7 +2250,7 @@ export default {
       // 5. デバッグサマリステータス
       const paneLabel = pane === 'right' ? 'R' : 'L';
       const candCount = candidates.length > 0 ? candidates.length : (cfg.detected ? 1 : 0);
-      const statusText = `[${paneLabel}] 検出:${candCount}人 | mode:${dbg.mode || '-'} | 選択:P${(cfg.selectedPersonIdx || 0) + 1}`;
+      const statusText = `[${paneLabel}] 検出:${candCount}人 | mode:${dbg.mode || '-'} | 選択:P${(cfg.selectedPersonIdx || 0) + 1}${rt.lockedPersonWorldPoint ? ' LOCK' : ''}`;
       ctx.font = 'bold 11px sans-serif';
       const stW = ctx.measureText(statusText).width;
       ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
@@ -2674,6 +2688,7 @@ export default {
       }
 
       let lastAvoidCenter = null;
+      let lastPreferredCenter = null;
       const runDetection = async () => {
         if (debugOnly) {
           const debugPoseRes = await detectBodyByPose(this.faceTrackCanvas, rt.lastCenter);
@@ -2684,11 +2699,13 @@ export default {
           return null;
         }
         const avoidCenter = this.getAvoidCenterForPane(pane, wideCamSnapshot, now);
+        const preferredCenter = this.getPreferredCenterForPane(pane, wideCamSnapshot, now);
         lastAvoidCenter = avoidCenter;
+        lastPreferredCenter = preferredCenter;
         if (requestedType === 'face' || requestedType === 'mouth') {
           const res = requestedType === 'mouth'
-            ? await detectBestMouth(this.faceTrackCanvas, rt.lastCenter, avoidCenter)
-            : await detectBestFace(this.faceTrackCanvas, rt.lastCenter, avoidCenter);
+            ? await detectBestMouth(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter)
+            : await detectBestFace(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter);
           if (this.isPoseDebug) {
             try {
               const debugPoseRes = await detectBodyByPose(this.faceTrackCanvas, null);
@@ -2711,8 +2728,8 @@ export default {
             rt.lastOnnxAt = now;
             try {
               const onnxResult = requestedType === 'vzone'
-                ? await detectBestVzone(this.faceTrackCanvas, rt.lastCenter, avoidCenter)
-                : await detectBestBust(this.faceTrackCanvas, rt.lastCenter, avoidCenter);
+                ? await detectBestVzone(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter)
+                : await detectBestBust(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter);
               if (onnxResult) {
                 cfg.bustMode = 'onnx';
                 rt.poseMissCount = 0;
@@ -2765,16 +2782,17 @@ export default {
         if (usePoseEngine) {
           let poseResult = null;
           if (requestedType === 'body') {
-            poseResult = await detectBodyByPose(this.faceTrackCanvas, rt.lastCenter, avoidCenter);
+            poseResult = await detectBodyByPose(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter);
           } else if (requestedType === 'upper') {
-            poseResult = await detectUpperBodyByPose(this.faceTrackCanvas, rt.lastCenter, avoidCenter);
+            poseResult = await detectUpperBodyByPose(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter);
           } else if (requestedType === 'busttop') {
             poseResult = await detectBustTopByPose(
               this.faceTrackCanvas,
               rt.lastCenter,
               (isInverted, poseMeta) => this.getEffectiveBustOffset(pane, isInverted, poseMeta),
               this.resolvedActorCupSize,
-              avoidCenter
+              avoidCenter,
+              preferredCenter
             );
           } else if (requestedType === 'bustup2') {
             const shouldRunOnnxBust = !rt.onnxUnavailable && (now - rt.lastOnnxAt >= 180);
@@ -2785,10 +2803,11 @@ export default {
                 rt.lastCenter,
                 (isInverted, poseMeta) => this.getEffectiveBustOffset(pane, isInverted, poseMeta),
                 this.resolvedActorCupSize,
-                avoidCenter
+                avoidCenter,
+                preferredCenter
               ),
               shouldRunOnnxBust
-                ? detectBestBust(this.faceTrackCanvas, rt.lastCenter, avoidCenter).catch(err => {
+                ? detectBestBust(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter).catch(err => {
                     console.warn('[bustTracker] ONNX detection unavailable in bustup2:', err);
                     rt.onnxUnavailable = true;
                     return null;
@@ -2812,14 +2831,15 @@ export default {
               poseResult = poseRes;
             }
           } else if (requestedType === 'vzone') {
-            poseResult = await detectVzoneByPose(this.faceTrackCanvas, rt.lastCenter, avoidCenter);
+            poseResult = await detectVzoneByPose(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter);
           } else {
             poseResult = await detectBustByPose(
               this.faceTrackCanvas,
               rt.lastCenter,
               (isInverted, poseMeta) => this.getEffectiveBustOffset(pane, isInverted, poseMeta),
               this.resolvedActorCupSize,
-              avoidCenter
+              avoidCenter,
+              preferredCenter
             );
           }
 
@@ -3053,19 +3073,44 @@ export default {
           }
           const face = result.box;
           const sourceCam = result.useRealCam ? realCamSnapshot : wideCamSnapshot;
+          const resultNow = performance.now();
+
+          // 複数人環境/左右別人物追従中: ロック中人物を見失った瞬間に別の人物へ飛び移るのを防ぐ
+          if (!result.useRealCam && !result.isFaceFallback && lastPreferredCenter) {
+            const distFromLock = Math.hypot(face.cx - lastPreferredCenter.cx, face.cy - lastPreferredCenter.cy);
+            const nearAvoid = Boolean(lastAvoidCenter && Math.hypot(face.cx - lastAvoidCenter.cx, face.cy - lastAvoidCenter.cy) < 0.22);
+            const hasMultiHistory = resultNow - rt.multiPersonSeenAt <= 3500;
+            if ((distFromLock > 0.32 && (hasMultiHistory || nearAvoid)) || (nearAvoid && distFromLock > 0.18)) {
+              if (!rt.lockLostAt) {
+                rt.lockLostAt = resultNow;
+              }
+              const holdTimeout = nearAvoid ? 2600 : 1500;
+              if (resultNow - rt.lockLostAt < holdTimeout) {
+                cfg.detected = true;
+                return;
+              }
+            }
+          }
 
           cfg.detected = true;
+          rt.lockLostAt = 0;
           rt.initialSearchPending = false;
           rt.initialMissCount = 0;
           if (requestedType === 'face' || requestedType === 'mouth' || requestedType === 'bust' || requestedType === 'vzone') {
             rt.fallbackStage = 0;
           }
           if ((requestedType === 'upper' || requestedType === 'body') && rt.pendingRestoreTargetType && !rt.pendingRestoreStageDetectedAt) {
-            rt.pendingRestoreStageDetectedAt = performance.now();
+            rt.pendingRestoreStageDetectedAt = resultNow;
           }
           if (!result.useRealCam) {
             rt.lastCenter = { cx: face.cx, cy: face.cy };
-            this.updateDetectedPersonsForPane(pane, face, sourceCam, performance.now());
+            if (!result.isFaceFallback) {
+              const lockWorld = this.screenToSpherePoint(face.cx, face.cy, sourceCam);
+              if (lockWorld) {
+                rt.lockedPersonWorldPoint = lockWorld;
+              }
+            }
+            this.updateDetectedPersonsForPane(pane, face, sourceCam, resultNow);
           }
           if (this.isPoseDebug) {
             this.updateDebugPoseFromBox(pane, face, sourceCam, cfg.bustMode, result.useRealCam ? null : lastAvoidCenter);

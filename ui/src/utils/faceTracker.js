@@ -78,7 +78,7 @@ export async function getPoseLandmarker () {
   return posePromise
 }
 
-function pickBestCandidate (entries, avoidCenter = null) {
+function pickBestCandidate (entries, avoidCenter = null, preferredCenter = null) {
   if (!entries || entries.length === 0) return null
   const useAvoid = Boolean(avoidCenter && entries.length >= 2)
   let best = null
@@ -87,6 +87,12 @@ function pickBestCandidate (entries, avoidCenter = null) {
   for (let i = 0; i < entries.length; i++) {
     const { rank, item } = entries[i]
     let effectiveRank = rank
+    if (preferredCenter) {
+      const prefDist = Math.hypot(item.cx - preferredCenter.cx, item.cy - preferredCenter.cy)
+      if (prefDist <= 0.30) {
+        effectiveRank += 100 - prefDist * 40
+      }
+    }
     if (useAvoid) {
       const dist = Math.hypot(item.cx - avoidCenter.cx, item.cy - avoidCenter.cy)
       if (dist < 0.26) {
@@ -117,7 +123,7 @@ function pickBestCandidate (entries, avoidCenter = null) {
   }
 }
 
-async function selectBestFaceDetection (canvas, lastCenter = null, avoidCenter = null) {
+async function selectBestFaceDetection (canvas, lastCenter = null, avoidCenter = null, preferredCenter = null) {
   if (!canvas || canvas.width === 0 || canvas.height === 0) return null
   const detector = await getFaceDetector()
   const result = detector.detect(canvas)
@@ -152,11 +158,11 @@ async function selectBestFaceDetection (canvas, lastCenter = null, avoidCenter =
     })
   }
 
-  return pickBestCandidate(entries, avoidCenter)
+  return pickBestCandidate(entries, avoidCenter, preferredCenter)
 }
 
-export async function detectBestFace (canvas, lastCenter = null, avoidCenter = null) {
-  const best = await selectBestFaceDetection(canvas, lastCenter, avoidCenter)
+export async function detectBestFace (canvas, lastCenter = null, avoidCenter = null, preferredCenter = null) {
+  const best = await selectBestFaceDetection(canvas, lastCenter, avoidCenter, preferredCenter)
   if (!best) return null
   return {
     cx: best.cx,
@@ -169,8 +175,8 @@ export async function detectBestFace (canvas, lastCenter = null, avoidCenter = n
   }
 }
 
-export async function detectBestMouth (canvas, lastCenter = null, avoidCenter = null) {
-  const best = await selectBestFaceDetection(canvas, lastCenter, avoidCenter)
+export async function detectBestMouth (canvas, lastCenter = null, avoidCenter = null, preferredCenter = null) {
+  const best = await selectBestFaceDetection(canvas, lastCenter, avoidCenter, preferredCenter)
   if (best) {
     const kps = Array.isArray(best.det.keypoints) ? best.det.keypoints : []
     // BlazeFace 6 keypoints: [rightEye, leftEye, noseTip, mouthCenter, rightEar, leftEar]
@@ -223,7 +229,7 @@ export async function detectBestMouth (canvas, lastCenter = null, avoidCenter = 
     })
   }
 
-  return pickBestCandidate(entries, avoidCenter)
+  return pickBestCandidate(entries, avoidCenter, preferredCenter)
 }
 
 function evaluatePosePriority (lm, cx, cy, areaWidth, areaHeight, shVis, hipVis, shoulderW, lastCenter, hipW = 0) {
@@ -404,7 +410,7 @@ function analyzeTorsoPoseMeta (lm, lSh, rSh, lHip, rHip, shoulderW, sx, sy, hx, 
   }
 }
 
-export async function detectBustByPose (canvas, lastCenter = null, verticalOffsetRatio = 0.30, cupSize = '', avoidCenter = null) {
+export async function detectBustByPose (canvas, lastCenter = null, verticalOffsetRatio = 0.30, cupSize = '', avoidCenter = null, preferredCenter = null) {
   if (!canvas || canvas.width === 0 || canvas.height === 0) return null
   const landmarker = await getPoseLandmarker()
   const result = landmarker.detect(canvas)
@@ -517,7 +523,7 @@ export async function detectBustByPose (canvas, lastCenter = null, verticalOffse
     })
   }
 
-  return pickBestCandidate(entries, avoidCenter)
+  return pickBestCandidate(entries, avoidCenter, preferredCenter)
 }
 
 async function detectUpperRangeByPose (canvas, lastCenter = null, options = {}) {
@@ -529,7 +535,8 @@ async function detectUpperRangeByPose (canvas, lastCenter = null, options = {}) 
     shoulderDownRatio = 1.15,
     verticalOffsetRatio = null,
     cupSize = '',
-    avoidCenter = null
+    avoidCenter = null,
+    preferredCenter = null
   } = options
   const landmarker = await getPoseLandmarker()
   const result = landmarker.detect(canvas)
@@ -702,7 +709,7 @@ async function detectUpperRangeByPose (canvas, lastCenter = null, options = {}) 
     })
   }
 
-  return pickBestCandidate(entries, avoidCenter)
+  return pickBestCandidate(entries, avoidCenter, preferredCenter)
 }
 
 /**
@@ -740,17 +747,18 @@ export function mergeHeadAndBustBoxes (poseResult, bustBox) {
   }
 }
 
-export async function detectUpperBodyByPose (canvas, lastCenter = null, avoidCenter = null) {
+export async function detectUpperBodyByPose (canvas, lastCenter = null, avoidCenter = null, preferredCenter = null) {
   return detectUpperRangeByPose(canvas, lastCenter, {
     includeElbows: true,
     includeHips: true,
     torsoHipRatio: 0.88,
     shoulderDownRatio: 1.15,
-    avoidCenter
+    avoidCenter,
+    preferredCenter
   })
 }
 
-export async function detectBustTopByPose (canvas, lastCenter = null, verticalOffsetRatio = 0.45, cupSize = '', avoidCenter = null) {
+export async function detectBustTopByPose (canvas, lastCenter = null, verticalOffsetRatio = 0.45, cupSize = '', avoidCenter = null, preferredCenter = null) {
   return detectUpperRangeByPose(canvas, lastCenter, {
     includeElbows: false,
     includeHips: false,
@@ -758,11 +766,12 @@ export async function detectBustTopByPose (canvas, lastCenter = null, verticalOf
     shoulderDownRatio: 0.77,
     verticalOffsetRatio,
     cupSize,
-    avoidCenter
+    avoidCenter,
+    preferredCenter
   })
 }
 
-export async function detectBodyByPose (canvas, lastCenter = null, avoidCenter = null) {
+export async function detectBodyByPose (canvas, lastCenter = null, avoidCenter = null, preferredCenter = null) {
   if (!canvas || canvas.width === 0 || canvas.height === 0) return null
   const landmarker = await getPoseLandmarker()
   const result = landmarker.detect(canvas)
@@ -846,10 +855,10 @@ export async function detectBodyByPose (canvas, lastCenter = null, avoidCenter =
     })
   }
 
-  return pickBestCandidate(entries, avoidCenter)
+  return pickBestCandidate(entries, avoidCenter, preferredCenter)
 }
 
-export async function detectVzoneByPose (canvas, lastCenter = null, avoidCenter = null) {
+export async function detectVzoneByPose (canvas, lastCenter = null, avoidCenter = null, preferredCenter = null) {
   if (!canvas || canvas.width === 0 || canvas.height === 0) return null
   const landmarker = await getPoseLandmarker()
   const result = landmarker.detect(canvas)
@@ -1032,7 +1041,7 @@ export async function detectVzoneByPose (canvas, lastCenter = null, avoidCenter 
     })
   }
 
-  return pickBestCandidate(entries, avoidCenter)
+  return pickBestCandidate(entries, avoidCenter, preferredCenter)
 }
 
 /**
