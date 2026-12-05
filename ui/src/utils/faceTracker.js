@@ -630,85 +630,132 @@ function getPoseHeadAnchorX (lm) {
   return count > 0 ? sumX / count : null
 }
 
+function getPoseShoulderBoundsX (lm) {
+  if (!Array.isArray(lm)) return null
+  const lSh = lm[11]
+  const rSh = lm[12]
+  const xs = []
+  if (lSh && (lSh.visibility ?? 0) >= 0.20 && isLandmarkInBounds(lSh)) xs.push(lSh.x)
+  if (rSh && (rSh.visibility ?? 0) >= 0.20 && isLandmarkInBounds(rSh)) xs.push(rSh.x)
+  if (xs.length === 0) return null
+  return {
+    minX: Math.min(...xs),
+    maxX: Math.max(...xs),
+    span: Math.max(...xs) - Math.min(...xs)
+  }
+}
+
+function runPoseOnHorizontalCrop (landmarker, canvas, cropX1, cropX2) {
+  const w = canvas.width
+  const h = canvas.height
+  const sx = Math.max(0, Math.floor(cropX1 * w))
+  const ex = Math.min(w, Math.ceil(cropX2 * w))
+  const sw = ex - sx
+  if (sw < 32) return []
+
+  if (!poseCropCanvas) {
+    poseCropCanvas = document.createElement('canvas')
+    poseCropCtx = poseCropCanvas.getContext('2d', { willReadFrequently: true })
+  }
+  if (poseCropCanvas.width !== sw || poseCropCanvas.height !== h) {
+    poseCropCanvas.width = sw
+    poseCropCanvas.height = h
+  }
+  poseCropCtx.clearRect(0, 0, sw, h)
+  poseCropCtx.drawImage(canvas, sx, 0, sw, h, 0, 0, sw, h)
+
+  const cropRes = landmarker.detect(poseCropCanvas)
+  const cropPoses = cropRes && Array.isArray(cropRes.landmarks) ? cropRes.landmarks : []
+  const mappedList = []
+  for (let i = 0; i < cropPoses.length; i++) {
+    const clm = cropPoses[i]
+    if (!Array.isArray(clm) || clm.length < 25) continue
+    mappedList.push(clm.map(p => (p ? { ...p, x: (sx + p.x * sw) / w } : p)))
+  }
+  return mappedList
+}
+
 /**
- * 2人が密着して PoseLandmarker が 1 人分の骨格しか返さない場合、
- * FaceDetector で 2 人目の顔を確認して反対側領域を再クロップ検出し、2 人目の骨格を補完する
+ * 2人が密着して PoseLandmarker が 1 人分の骨格しか返さない場合や、
+ * 1人の顔と別人の肩を誤結合した巨大骨格を返した場合に、
+ * FaceDetector で 2 人の顔の中間線を求めて左右別々に再検出し、骨格を分離する
  */
 async function detectPosesWithTouchingFallback (canvas) {
   const landmarker = await getPoseLandmarker()
   const result = landmarker.detect(canvas)
   const poses = result && Array.isArray(result.landmarks) ? result.landmarks.slice() : []
-  if (poses.length !== 1) return poses
+  if (poses.length === 0) return poses
+
+  let needsFaceCheck = poses.length === 1
+  if (!needsFaceCheck && poses.length >= 2) {
+    const anchors = poses.map(getPoseHeadAnchorX).filter(x => x != null)
+    const wideShoulder = poses.some(lm => {
+      const b = getPoseShoulderBoundsX(lm)
+      return b && b.span > 0.28
+    })
+    let closeAnchors = false
+    for (let i = 0; i < anchors.length && !closeAnchors; i++) {
+      for (let j = i + 1; j < anchors.length; j++) {
+        if (Math.abs(anchors[i] - anchors[j]) < 0.14) {
+          closeAnchors = true
+          break
+        }
+      }
+    }
+    needsFaceCheck = wideShoulder || closeAnchors
+  }
+  if (!needsFaceCheck) return poses
 
   try {
-    const poseAnchorX = getPoseHeadAnchorX(poses[0])
-    if (poseAnchorX == null) return poses
-
     const detector = await getFaceDetector()
     const faceResult = detector.detect(canvas)
     const detections = faceResult && Array.isArray(faceResult.detections) ? faceResult.detections : []
     if (detections.length < 2) return poses
 
     const w = canvas.width
-    const h = canvas.height
-    let otherFace = null
-    let maxDistX = 0
+    const faces = []
     for (let i = 0; i < detections.length; i++) {
-      const box = detections[i].boundingBox
+      const det = detections[i]
+      const box = det.boundingBox
       if (!box || box.width <= 0 || box.height <= 0) continue
-      const fcx = (box.originX + box.width * 0.5) / w
-      const distX = Math.abs(fcx - poseAnchorX)
-      if (distX > maxDistX) {
-        maxDistX = distX
-        otherFace = { cx: fcx, nw: box.width / w }
-      }
+      const score = (det.categories && det.categories[0] && det.categories[0].score) || 0.5
+      faces.push({
+        cx: (box.originX + box.width * 0.5) / w,
+        nw: box.width / w,
+        score
+      })
     }
-    if (!otherFace || maxDistX < 0.065) return poses
+    if (faces.length < 2) return poses
 
-    let cropX1 = 0
-    let cropX2 = 1
-    if (otherFace.cx < poseAnchorX) {
-      cropX2 = Math.max(0.32, Math.min(1, poseAnchorX - 0.02))
-      if (otherFace.cx > cropX2 - otherFace.nw * 0.4) {
-        cropX2 = Math.min(1, Math.max(cropX2, otherFace.cx + otherFace.nw * 0.8))
-      }
-    } else {
-      cropX1 = Math.min(0.68, Math.max(0, poseAnchorX + 0.02))
-      if (otherFace.cx < cropX1 + otherFace.nw * 0.4) {
-        cropX1 = Math.max(0, Math.min(cropX1, otherFace.cx - otherFace.nw * 0.8))
-      }
-    }
-    const cropNormW = cropX2 - cropX1
-    if (cropNormW < 0.25 || cropNormW > 0.90) return poses
+    // 信頼度上位2顔を取得し、左右に並んでいることを確認
+    faces.sort((a, b) => b.score - a.score)
+    const topTwo = faces.slice(0, 2).sort((a, b) => a.cx - b.cx)
+    const faceL = topTwo[0]
+    const faceR = topTwo[1]
+    if (faceR.cx - faceL.cx < 0.10) return poses
 
-    const sx = Math.max(0, Math.floor(cropX1 * w))
-    const sw = Math.max(32, Math.min(w - sx, Math.round(cropNormW * w)))
-    if (!poseCropCanvas) {
-      poseCropCanvas = document.createElement('canvas')
-      poseCropCtx = poseCropCanvas.getContext('2d', { willReadFrequently: true })
-    }
-    if (poseCropCanvas.width !== sw || poseCropCanvas.height !== h) {
-      poseCropCanvas.width = sw
-      poseCropCanvas.height = h
-    }
-    poseCropCtx.clearRect(0, 0, sw, h)
-    poseCropCtx.drawImage(canvas, sx, 0, sw, h, 0, 0, sw, h)
+    const midX = (faceL.cx + faceR.cx) * 0.5
+    const hasCleanLeft = poses.some(lm => {
+      const ax = getPoseHeadAnchorX(lm)
+      const sb = getPoseShoulderBoundsX(lm)
+      return ax != null && ax < midX && (!sb || sb.maxX <= midX + 0.08)
+    })
+    const hasCleanRight = poses.some(lm => {
+      const ax = getPoseHeadAnchorX(lm)
+      const sb = getPoseShoulderBoundsX(lm)
+      return ax != null && ax >= midX && (!sb || sb.minX >= midX - 0.08)
+    })
+    if (hasCleanLeft && hasCleanRight) return poses
 
-    const cropRes = landmarker.detect(poseCropCanvas)
-    const cropPoses = cropRes && Array.isArray(cropRes.landmarks) ? cropRes.landmarks : []
-    for (let i = 0; i < cropPoses.length; i++) {
-      const clm = cropPoses[i]
-      if (!Array.isArray(clm) || clm.length < 25) continue
-      const mapped = clm.map(p => (p
-        ? { ...p, x: (sx + p.x * sw) / w }
-        : p))
-      const mappedAnchorX = getPoseHeadAnchorX(mapped)
-      if (mappedAnchorX == null) continue
-      if (Math.abs(mappedAnchorX - otherFace.cx) < Math.abs(mappedAnchorX - poseAnchorX) &&
-          Math.abs(mappedAnchorX - poseAnchorX) >= 0.055) {
-        poses.push(mapped)
-        break
-      }
+    const leftCropPoses = runPoseOnHorizontalCrop(landmarker, canvas, 0, Math.min(1, midX + 0.02))
+    const rightCropPoses = runPoseOnHorizontalCrop(landmarker, canvas, Math.max(0, midX - 0.02), 1)
+
+    const separated = []
+    if (leftCropPoses.length > 0) separated.push(leftCropPoses[0])
+    if (rightCropPoses.length > 0) separated.push(rightCropPoses[0])
+
+    if (separated.length >= 2 || (separated.length === 1 && poses.length === 1)) {
+      return separated
     }
   } catch (e) {
     // フォールバック失敗時は元の検出結果をそのまま返す
