@@ -2190,7 +2190,7 @@ export default {
       const mapLandmarks = (lms) => {
         if (!Array.isArray(lms)) return null;
         return lms.map(lm => {
-          if (!lm || (lm.visibility ?? 0) < 0.25) return null;
+          if (!lm || (lm.visibility ?? 0) < 0.20) return null;
           const pt = this.screenToSpherePoint(lm.x, lm.y, sourceCam);
           return pt ? { pt, vis: lm.visibility ?? 1 } : null;
         });
@@ -3082,7 +3082,7 @@ export default {
               ? Math.hypot(poseResult.cx - rt.lastCenter.cx, poseResult.cy - rt.lastCenter.cy)
               : 0;
             const isSpike = jumpDist > 0.28;
-            let isReliablePose = poseResult.score >= 0.40 && (!isSpike || rt.poseSpikeCount >= 1);
+            let isReliablePose = poseResult.score >= 0.32 && (!isSpike || rt.poseSpikeCount >= 1);
 
             if (isSpike && !isReliablePose) {
               rt.poseSpikeCount += 1;

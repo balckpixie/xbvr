@@ -54,24 +54,26 @@ export async function getPoseLandmarker () {
     try {
       return await PoseLandmarker.createFromOptions(vision, {
         baseOptions: {
-          modelAssetPath: '/ui/mediapipe/pose_landmarker_lite.task',
+          modelAssetPath: '/ui/mediapipe/pose_landmarker_full.task',
           delegate: 'GPU'
         },
         runningMode: 'IMAGE',
-        numPoses: 3,
-        minPoseDetectionConfidence: 0.35,
-        minPosePresenceConfidence: 0.35
+        numPoses: 4,
+        minPoseDetectionConfidence: 0.25,
+        minPosePresenceConfidence: 0.25,
+        minTrackingConfidence: 0.25
       })
     } catch (e) {
       return await PoseLandmarker.createFromOptions(vision, {
         baseOptions: {
-          modelAssetPath: '/ui/mediapipe/pose_landmarker_lite.task',
+          modelAssetPath: '/ui/mediapipe/pose_landmarker_full.task',
           delegate: 'CPU'
         },
         runningMode: 'IMAGE',
-        numPoses: 3,
-        minPoseDetectionConfidence: 0.35,
-        minPosePresenceConfidence: 0.35
+        numPoses: 4,
+        minPoseDetectionConfidence: 0.25,
+        minPosePresenceConfidence: 0.25,
+        minTrackingConfidence: 0.25
       })
     }
   })().catch(err => {
@@ -369,6 +371,68 @@ export async function detectBestMouth (canvas, lastCenter = null, avoidCenter = 
   return pickBestCandidate(entries, avoidCenter, preferredCenter, sideConstraint)
 }
 
+function isLandmarkInBounds (p) {
+  return !!p && p.x >= -0.15 && p.x <= 1.15 && p.y >= -0.15 && p.y <= 1.15
+}
+
+/**
+ * 左右ペアのランドマーク（肩・腰）から、横向きや片側遮蔽時にも対応した中心座標・幅・信頼度を算出する
+ */
+function resolvePairMetrics (lm, idxA, idxB, minBothVis = 0.22, minSingleVis = 0.40) {
+  const pA = lm[idxA]
+  const pB = lm[idxB]
+  const inA = isLandmarkInBounds(pA)
+  const inB = isLandmarkInBounds(pB)
+  const visA = inA ? (pA.visibility ?? 1) : 0
+  const visB = inB ? (pB.visibility ?? 1) : 0
+  const minVis = Math.min(visA, visB)
+  const maxVis = Math.max(visA, visB)
+  const valid = minVis >= minBothVis || maxVis >= minSingleVis
+  if (!valid) {
+    return { valid: false, cx: 0, cy: 0, rawSpan: 0, score: 0, minVis, maxVis, pA, pB, inA, inB }
+  }
+
+  let cx = 0
+  let cy = 0
+  if (inA && inB && minVis >= minBothVis) {
+    cx = (pA.x + pB.x) * 0.5
+    cy = (pA.y + pB.y) * 0.5
+  } else if (inA && (!inB || visB < 0.12)) {
+    cx = pA.x
+    cy = pA.y
+  } else if (inB && (!inA || visA < 0.12)) {
+    cx = pB.x
+    cy = pB.y
+  } else {
+    const wA = Math.max(0.05, visA)
+    const wB = Math.max(0.05, visB)
+    const wSum = wA + wB
+    cx = (pA.x * wA + pB.x * wB) / wSum
+    cy = (pA.y * wA + pB.y * wB) / wSum
+  }
+
+  const rawSpan = (inA && inB) ? Math.hypot(pA.x - pB.x, pA.y - pB.y) : 0
+  const score = minVis >= minBothVis ? minVis : maxVis * 0.85
+  return { valid: true, cx, cy, rawSpan, score, minVis, maxVis, pA, pB, inA, inB }
+}
+
+/**
+ * 横向き等で肩幅が狭く見える場合、体幹高や頭肩距離から実効的な肩幅を補完する
+ */
+function resolveEffectiveShoulderWidth (lm, shMetrics, hipMetrics) {
+  let fallbackW = 0
+  if (hipMetrics && hipMetrics.valid) {
+    const torsoH = Math.hypot(hipMetrics.cx - shMetrics.cx, hipMetrics.cy - shMetrics.cy)
+    fallbackW = Math.max(fallbackW, torsoH * 0.62)
+  }
+  const nose = lm[0]
+  if (nose && (nose.visibility ?? 0) >= 0.25 && isLandmarkInBounds(nose)) {
+    const headDist = Math.hypot(nose.x - shMetrics.cx, nose.y - shMetrics.cy)
+    fallbackW = Math.max(fallbackW, headDist * 1.45)
+  }
+  return Math.max(shMetrics.rawSpan, fallbackW)
+}
+
 function evaluatePosePriority (lm, cx, cy, areaWidth, areaHeight, shVis, hipVis, shoulderW, lastCenter, hipW = 0) {
   // 第一優先: 顔ランドマーク（鼻・両目・口）が画面内に映っている人物
   const faceIndices = [0, 2, 5, 9, 10]
@@ -560,27 +624,23 @@ export async function detectBustByPose (canvas, lastCenter = null, verticalOffse
     const lm = poses[i]
     if (!lm || lm.length < 25) continue
 
-    const lSh = lm[11]
-    const rSh = lm[12]
-    if (!lSh || !rSh) continue
+    const shMetrics = resolvePairMetrics(lm, 11, 12, 0.22, 0.40)
+    if (!shMetrics.valid) continue
+    const lSh = shMetrics.pA
+    const rSh = shMetrics.pB
+    const shVis = shMetrics.score
+    const sx = shMetrics.cx
+    const sy = shMetrics.cy
 
-    const shVis = Math.min(lSh.visibility ?? 1, rSh.visibility ?? 1)
-    if (shVis < 0.30) continue
+    const hipMetrics = resolvePairMetrics(lm, 23, 24, 0.22, 0.40)
+    const lHip = hipMetrics.pA
+    const rHip = hipMetrics.pB
+    const hipVis = hipMetrics.valid ? hipMetrics.score : 0
+    const hx = hipMetrics.valid ? hipMetrics.cx : 0
+    const hy = hipMetrics.valid ? hipMetrics.cy : 0
 
-    // 広角検出パスでは肩が少し端にかかっても高精度に外挿できるため余裕を持たせる
-    const inBounds = (p) => p.x >= -0.15 && p.x <= 1.15 && p.y >= -0.15 && p.y <= 1.15
-    if (!inBounds(lSh) || !inBounds(rSh)) continue
-
-    const sx = (lSh.x + rSh.x) * 0.5
-    const sy = (lSh.y + rSh.y) * 0.5
-    const shoulderW = Math.hypot(lSh.x - rSh.x, lSh.y - rSh.y)
-    if (shoulderW < 0.03) continue
-
-    const lHip = lm[23]
-    const rHip = lm[24]
-    const hipVis = lHip && rHip ? Math.min(lHip.visibility ?? 0, rHip.visibility ?? 0) : 0
-    const hx = hipVis >= 0.30 ? (lHip.x + rHip.x) * 0.5 : 0
-    const hy = hipVis >= 0.30 ? (lHip.y + rHip.y) * 0.5 : 0
+    const shoulderW = resolveEffectiveShoulderWidth(lm, shMetrics, hipMetrics)
+    if (shoulderW < 0.025) continue
 
     // 顔のアップシーン（腰が見えず顔が大きく映っている、または肩が下端/枠外）は無理に胸を追わず顔位置を返す
     const faceCloseup = getFaceCloseupInfo(lm, shVis, hipVis, sx, sy, hy)
@@ -618,14 +678,18 @@ export async function detectBustByPose (canvas, lastCenter = null, verticalOffse
       const torsoH = Math.hypot(hx - sx, hy - sy)
       bustHeight = Math.max(shoulderW * 0.55, torsoH * 0.38)
     } else {
-      const dx = rSh.x - lSh.x
-      const dy = rSh.y - lSh.y
-      let downX = -dy / shoulderW
-      let downY = dx / shoulderW
-      // 通常姿勢では下方向(downY > 0)、逆立ち時は上方向(downY < 0)へ胸を外挿する
-      if ((!isInverted && downY < 0) || (isInverted && downY > 0)) {
-        downX = -downX
-        downY = -downY
+      let downX = 0
+      let downY = isInverted ? -1 : 1
+      if (shMetrics.rawSpan >= 0.02 && lSh && rSh) {
+        const dx = rSh.x - lSh.x
+        const dy = rSh.y - lSh.y
+        downX = -dy / shMetrics.rawSpan
+        downY = dx / shMetrics.rawSpan
+        // 通常姿勢では下方向(downY > 0)、逆立ち時は上方向(downY < 0)へ胸を外挿する
+        if ((!isInverted && downY < 0) || (isInverted && downY > 0)) {
+          downX = -downX
+          downY = -downY
+        }
       }
       const scale = vOffset / 0.30
       cx = sx + downX * shoulderW * (0.42 * scale)
@@ -691,22 +755,19 @@ async function detectUpperRangeByPose (canvas, lastCenter = null, options = {}) 
     const lm = poses[i]
     if (!lm || lm.length < 25) continue
 
-    const lSh = lm[11]
-    const rSh = lm[12]
-    if (!lSh || !rSh) continue
+    const shMetrics = resolvePairMetrics(lm, 11, 12, 0.22, 0.40)
+    if (!shMetrics.valid) continue
+    const lSh = shMetrics.pA
+    const rSh = shMetrics.pB
+    const shVis = shMetrics.score
 
-    const shVis = Math.min(lSh.visibility ?? 1, rSh.visibility ?? 1)
-    if (shVis < 0.30) continue
+    const hipMetrics = resolvePairMetrics(lm, 23, 24, 0.22, 0.40)
+    const lHip = hipMetrics.pA
+    const rHip = hipMetrics.pB
+    const hipVis = hipMetrics.valid ? hipMetrics.score : 0
 
-    const inBounds = (p) => p.x >= -0.15 && p.x <= 1.15 && p.y >= -0.15 && p.y <= 1.15
-    if (!inBounds(lSh) || !inBounds(rSh)) continue
-
-    const shoulderW = Math.hypot(lSh.x - rSh.x, lSh.y - rSh.y)
+    const shoulderW = resolveEffectiveShoulderWidth(lm, shMetrics, hipMetrics)
     if (shoulderW < 0.025) continue
-
-    const lHip = lm[23]
-    const rHip = lm[24]
-    const hipVis = lHip && rHip ? Math.min(lHip.visibility ?? 0, rHip.visibility ?? 0) : 0
 
     let minX = Infinity
     let maxX = -Infinity
@@ -723,8 +784,8 @@ async function detectUpperRangeByPose (canvas, lastCenter = null, options = {}) 
       if (p.y > maxY) maxY = p.y
     }
 
-    const sx = (lSh.x + rSh.x) * 0.5
-    const sy = (lSh.y + rSh.y) * 0.5
+    const sx = shMetrics.cx
+    const sy = shMetrics.cy
 
     // 頭頂の余白を確保（鼻・目が見えている場合はその上側へ伸ばす）
     const nose = lm[0]
@@ -735,8 +796,11 @@ async function detectUpperRangeByPose (canvas, lastCenter = null, options = {}) 
     }
 
     // 顔・頭領域（バストアップ2のハイブリッド結合用）
-    let headMinX = Math.min(lSh.x, rSh.x)
-    let headMaxX = Math.max(lSh.x, rSh.x)
+    const shXs = []
+    if (shMetrics.inA && (lSh.visibility ?? 0) >= 0.20) shXs.push(lSh.x)
+    if (shMetrics.inB && (rSh.visibility ?? 0) >= 0.20) shXs.push(rSh.x)
+    let headMinX = shXs.length > 0 ? Math.min(...shXs) : sx - shoulderW * 0.35
+    let headMaxX = shXs.length > 0 ? Math.max(...shXs) : sx + shoulderW * 0.35
     let headMaxY = sy
     const headIndices = [0, 2, 5, 7, 8, 9, 10]
     for (let k = 0; k < headIndices.length; k++) {
@@ -759,12 +823,18 @@ async function detectUpperRangeByPose (canvas, lastCenter = null, options = {}) 
     headBox.width = Math.max(0.05, headBox.x2 - headBox.x1)
     headBox.height = Math.max(0.05, headBox.y2 - headBox.y1)
 
-    if (hipVis >= 0.30) {
-      const hy = (lHip.y + rHip.y) * 0.5
-      const hx = (lHip.x + rHip.x) * 0.5
+    if (hipMetrics.valid) {
+      const hy = hipMetrics.cy
+      const hx = hipMetrics.cx
       if (includeHips) {
-        minX = Math.min(minX, lHip.x, rHip.x)
-        maxX = Math.max(maxX, lHip.x, rHip.x)
+        if (hipMetrics.inA && (lHip.visibility ?? 0) >= 0.20) {
+          minX = Math.min(minX, lHip.x)
+          maxX = Math.max(maxX, lHip.x)
+        }
+        if (hipMetrics.inB && (rHip.visibility ?? 0) >= 0.20) {
+          minX = Math.min(minX, rHip.x)
+          maxX = Math.max(maxX, rHip.x)
+        }
         minY = Math.min(minY, hy - shoulderW * 0.15)
         maxY = Math.max(maxY, sy + (hy - sy) * torsoHipRatio, hy)
       } else {
@@ -793,13 +863,17 @@ async function detectUpperRangeByPose (canvas, lastCenter = null, options = {}) 
         maxX = Math.max(sx, hx) + shoulderW * 0.6
       }
     } else {
-      const dx = rSh.x - lSh.x
-      const dy = rSh.y - lSh.y
-      let downX = -dy / shoulderW
-      let downY = dx / shoulderW
-      if (downY < 0) {
-        downX = -downX
-        downY = -downY
+      let downX = 0
+      let downY = 1
+      if (shMetrics.rawSpan >= 0.02 && lSh && rSh) {
+        const dx = rSh.x - lSh.x
+        const dy = rSh.y - lSh.y
+        downX = -dy / shMetrics.rawSpan
+        downY = dx / shMetrics.rawSpan
+        if (downY < 0) {
+          downX = -downX
+          downY = -downY
+        }
       }
       let effectiveDownRatio = shoulderDownRatio
       let forwardLeanBoost = 0
@@ -924,22 +998,19 @@ export async function detectBodyByPose (canvas, lastCenter = null, avoidCenter =
     const lm = poses[i]
     if (!lm || lm.length < 25) continue
 
-    const lSh = lm[11]
-    const rSh = lm[12]
-    if (!lSh || !rSh) continue
+    const shMetrics = resolvePairMetrics(lm, 11, 12, 0.22, 0.40)
+    if (!shMetrics.valid) continue
+    const lSh = shMetrics.pA
+    const rSh = shMetrics.pB
+    const shVis = shMetrics.score
 
-    const shVis = Math.min(lSh.visibility ?? 1, rSh.visibility ?? 1)
-    if (shVis < 0.30) continue
+    const hipMetrics = resolvePairMetrics(lm, 23, 24, 0.22, 0.40)
+    const lHip = hipMetrics.pA
+    const rHip = hipMetrics.pB
+    const hipVis = hipMetrics.valid ? hipMetrics.score : 0
 
-    const inBounds = (p) => p.x >= -0.15 && p.x <= 1.15 && p.y >= -0.15 && p.y <= 1.15
-    if (!inBounds(lSh) || !inBounds(rSh)) continue
-
-    const shoulderW = Math.hypot(lSh.x - rSh.x, lSh.y - rSh.y)
+    const shoulderW = resolveEffectiveShoulderWidth(lm, shMetrics, hipMetrics)
     if (shoulderW < 0.025) continue
-
-    const lHip = lm[23]
-    const rHip = lm[24]
-    const hipVis = lHip && rHip ? Math.min(lHip.visibility ?? 0, rHip.visibility ?? 0) : 0
 
     let minX = Infinity
     let maxX = -Infinity
@@ -1011,32 +1082,40 @@ export async function detectVzoneByPose (canvas, lastCenter = null, avoidCenter 
     const lm = poses[i]
     if (!lm || lm.length < 27) continue
 
-    const lHip = lm[23]
-    const rHip = lm[24]
-    const lSh = lm[11]
-    const rSh = lm[12]
-    const hipVis = lHip && rHip ? Math.min(lHip.visibility ?? 0, rHip.visibility ?? 0) : 0
-    const shVis = lSh && rSh ? Math.min(lSh.visibility ?? 0, rSh.visibility ?? 0) : 0
-    const inBounds = (p) => p.x >= -0.15 && p.x <= 1.15 && p.y >= -0.15 && p.y <= 1.15
+    const hipMetrics = resolvePairMetrics(lm, 23, 24, 0.22, 0.40)
+    const shMetrics = resolvePairMetrics(lm, 11, 12, 0.22, 0.40)
+    const lHip = hipMetrics.pA
+    const rHip = hipMetrics.pB
+    const lSh = shMetrics.pA
+    const rSh = shMetrics.pB
+    const hipVis = hipMetrics.valid ? hipMetrics.score : 0
+    const shVis = shMetrics.valid ? shMetrics.score : 0
+    const inBounds = isLandmarkInBounds
 
     // A. 腰が検出できている場合は腰・膝ランドマークから算出
-    if (hipVis >= 0.35 && inBounds(lHip) && inBounds(rHip)) {
-      const hx = (lHip.x + rHip.x) * 0.5
-      const hy = (lHip.y + rHip.y) * 0.5
-      const hipW = Math.hypot(lHip.x - rHip.x, lHip.y - rHip.y)
+    if (hipMetrics.valid) {
+      const hx = hipMetrics.cx
+      const hy = hipMetrics.cy
+      const kneeMetrics = resolvePairMetrics(lm, 25, 26, 0.22, 0.35)
+      let fallbackHipW = 0
+      if (kneeMetrics.valid) {
+        fallbackHipW = Math.max(fallbackHipW, Math.hypot(kneeMetrics.cx - hx, kneeMetrics.cy - hy) * 0.45)
+      }
+      if (shMetrics.valid) {
+        fallbackHipW = Math.max(fallbackHipW, Math.hypot(hx - shMetrics.cx, hy - shMetrics.cy) * 0.42)
+      }
+      const hipW = Math.max(hipMetrics.rawSpan, fallbackHipW)
       if (hipW < 0.025) continue
 
-      const lKnee = lm[25]
-      const rKnee = lm[26]
-      const kneeVis = lKnee && rKnee ? Math.min(lKnee.visibility ?? 0, rKnee.visibility ?? 0) : 0
+      const kneeVis = kneeMetrics.valid ? kneeMetrics.score : 0
 
       let cx = hx
       let cy = hy + hipW * 0.32
       let thighLen = hipW * 1.1
 
-      if (kneeVis >= 0.30) {
-        const kx = (lKnee.x + rKnee.x) * 0.5
-        const ky = (lKnee.y + rKnee.y) * 0.5
+      if (kneeMetrics.valid) {
+        const kx = kneeMetrics.cx
+        const ky = kneeMetrics.cy
         const len = Math.hypot(kx - hx, ky - hy)
         if (len > 0.02) {
           const legDirX = (kx - hx) / len
@@ -1052,9 +1131,9 @@ export async function detectVzoneByPose (canvas, lastCenter = null, avoidCenter 
             cy = hy + legDirY * hipW * 0.32
           }
         }
-      } else if (shVis >= 0.30) {
-        const sx = (lSh.x + rSh.x) * 0.5
-        const sy = (lSh.y + rSh.y) * 0.5
+      } else if (shMetrics.valid) {
+        const sx = shMetrics.cx
+        const sy = shMetrics.cy
         const len = Math.hypot(hx - sx, hy - sy)
         if (len > 0.02) {
           const downX = (hx - sx) / len
@@ -1069,7 +1148,7 @@ export async function detectVzoneByPose (canvas, lastCenter = null, avoidCenter 
       const vWidth = Math.max(0.06, Math.min(0.85, hipW * 1.55))
       const vHeight = Math.max(0.06, Math.min(0.85, Math.max(hipW * 1.15, thighLen * 0.45)))
 
-      const shoulderW = (shVis >= 0.30 && lSh && rSh) ? Math.hypot(lSh.x - rSh.x, lSh.y - rSh.y) : 0
+      const shoulderW = shMetrics.valid ? resolveEffectiveShoulderWidth(lm, shMetrics, hipMetrics) : 0
       const evalRes = evaluatePosePriority(lm, cx, cy, vWidth, vHeight, shVis, hipVis, shoulderW, lastCenter, hipW)
 
       entries.push({
@@ -1091,11 +1170,11 @@ export async function detectVzoneByPose (canvas, lastCenter = null, avoidCenter 
     }
 
     // B. 股(腰)が検出できなくても、顔と肩が検出されている場合は顔→肩の延長から股位置を推測する
-    const sxTmp = (lSh && rSh) ? (lSh.x + rSh.x) * 0.5 : 0.5
-    const syTmp = (lSh && rSh) ? (lSh.y + rSh.y) * 0.5 : 1.0
+    const sxTmp = shMetrics.valid ? shMetrics.cx : 0.5
+    const syTmp = shMetrics.valid ? shMetrics.cy : 1.0
     const faceCloseup = getFaceCloseupInfo(lm, shVis, hipVis, sxTmp, syTmp, 1.1)
     if (faceCloseup) {
-      const shoulderW = (shVis >= 0.30 && lSh && rSh) ? Math.hypot(lSh.x - rSh.x, lSh.y - rSh.y) : 0
+      const shoulderW = shMetrics.valid ? resolveEffectiveShoulderWidth(lm, shMetrics, hipMetrics) : 0
       const evalRes = evaluatePosePriority(lm, faceCloseup.cx, faceCloseup.cy, faceCloseup.width, faceCloseup.height, shVis, hipVis, shoulderW, lastCenter, 0)
       entries.push({
         rank: evalRes.rank,
@@ -1115,10 +1194,10 @@ export async function detectVzoneByPose (canvas, lastCenter = null, avoidCenter 
       continue
     }
 
-    if (shVis < 0.30 || !inBounds(lSh) || !inBounds(rSh)) continue
-    const sx = (lSh.x + rSh.x) * 0.5
-    const sy = (lSh.y + rSh.y) * 0.5
-    const shoulderW = Math.hypot(lSh.x - rSh.x, lSh.y - rSh.y)
+    if (!shMetrics.valid) continue
+    const sx = shMetrics.cx
+    const sy = shMetrics.cy
+    const shoulderW = resolveEffectiveShoulderWidth(lm, shMetrics, hipMetrics)
     if (shoulderW < 0.025) continue
 
     const faceIndices = [0, 2, 5, 9, 10]
@@ -1151,13 +1230,18 @@ export async function detectVzoneByPose (canvas, lastCenter = null, avoidCenter 
       torsoY /= faceToShLen
     } else {
       // 顔と肩が近接している場合は肩ラインの法線のうち顔と反対側を使用
-      const dx = rSh.x - lSh.x
-      const dy = rSh.y - lSh.y
-      torsoX = -dy / shoulderW
-      torsoY = dx / shoulderW
-      if ((fx - sx) * torsoX + (fy - sy) * torsoY > 0) {
-        torsoX = -torsoX
-        torsoY = -torsoY
+      if (shMetrics.rawSpan >= 0.02 && lSh && rSh) {
+        const dx = rSh.x - lSh.x
+        const dy = rSh.y - lSh.y
+        torsoX = -dy / shMetrics.rawSpan
+        torsoY = dx / shMetrics.rawSpan
+        if ((fx - sx) * torsoX + (fy - sy) * torsoY > 0) {
+          torsoX = -torsoX
+          torsoY = -torsoY
+        }
+      } else {
+        torsoX = 0
+        torsoY = 1
       }
     }
 
