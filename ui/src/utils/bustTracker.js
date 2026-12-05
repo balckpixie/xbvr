@@ -226,15 +226,24 @@ function extractNudeNetBoxes (inf, classConfigs) {
   return nms(rawBoxes, 0.45)
 }
 
-function selectPrimaryBox (boxes, lastCenter = null) {
+function selectPrimaryBox (boxes, lastCenter = null, avoidCenter = null) {
+  const useAvoid = Boolean(avoidCenter && boxes.length >= 2)
   let primary = null
   let bestRank = -Infinity
   for (let i = 0; i < boxes.length; i++) {
     const b = boxes[i]
-    let rank = b.score + Math.sqrt(b.w * b.h) * 1.1 + (b.priorityBonus || 0)
+    const w = b.w != null ? b.w : b.width
+    const h = b.h != null ? b.h : b.height
+    let rank = b.score + Math.sqrt(w * h) * 1.1 + (b.priorityBonus || 0)
     if (lastCenter) {
       const dist = Math.hypot(b.cx - lastCenter.cx, b.cy - lastCenter.cy)
       rank -= dist * 1.8
+    }
+    if (useAvoid) {
+      const avoidDist = Math.hypot(b.cx - avoidCenter.cx, b.cy - avoidCenter.cy)
+      if (avoidDist < 0.26) {
+        rank -= (0.26 - avoidDist) * 22
+      }
     }
     if (rank > bestRank) {
       bestRank = rank
@@ -244,7 +253,61 @@ function selectPrimaryBox (boxes, lastCenter = null) {
   return primary
 }
 
-export async function detectBestBust (canvas, lastCenter = null) {
+function groupBustPairs (boxes) {
+  const sorted = [...boxes].sort((a, b) => b.score - a.score)
+  const used = new Set()
+  const grouped = []
+
+  for (let i = 0; i < sorted.length; i++) {
+    if (used.has(i)) continue
+    used.add(i)
+    const primary = sorted[i]
+    const primaryArea = primary.w * primary.h
+
+    let companionIdx = -1
+    let companionDist = Infinity
+    for (let j = i + 1; j < sorted.length; j++) {
+      if (used.has(j)) continue
+      const other = sorted[j]
+      const otherArea = other.w * other.h
+      const areaRatio = otherArea / (primaryArea + 1e-6)
+      if (areaRatio < 0.3 || areaRatio > 3.2) continue
+
+      const refSize = Math.max(primary.w, primary.h, other.w, other.h)
+      const dist = Math.hypot(other.cx - primary.cx, other.cy - primary.cy)
+      if (dist <= refSize * 2.4 && dist < companionDist) {
+        companionDist = dist
+        companionIdx = j
+      }
+    }
+
+    if (companionIdx >= 0) {
+      used.add(companionIdx)
+      const companion = sorted[companionIdx]
+      const x1 = Math.min(primary.x1, companion.x1)
+      const y1 = Math.min(primary.y1, companion.y1)
+      const x2 = Math.max(primary.x2, companion.x2)
+      const y2 = Math.max(primary.y2, companion.y2)
+      grouped.push({
+        x1,
+        y1,
+        x2,
+        y2,
+        cx: (x1 + x2) * 0.5,
+        cy: (y1 + y2) * 0.5,
+        w: x2 - x1,
+        h: y2 - y1,
+        score: Math.max(primary.score, companion.score)
+      })
+    } else {
+      grouped.push({ ...primary })
+    }
+  }
+
+  return grouped
+}
+
+export async function detectBestBust (canvas, lastCenter = null, avoidCenter = null) {
   const inf = await runNudeNetInference(canvas)
   if (!inf) return null
 
@@ -253,48 +316,22 @@ export async function detectBestBust (canvas, lastCenter = null) {
   ])
   if (boxes.length === 0) return null
 
-  const primary = selectPrimaryBox(boxes, lastCenter)
+  // 同一人物の左右の胸をペア統合してから候補を選定（1人の左右胸を2人扱いしない）
+  const personGroups = groupBustPairs(boxes)
+  const primary = selectPrimaryBox(personGroups, lastCenter, avoidCenter)
   if (!primary) return null
 
-  // もう片方の胸が近接して検出されている場合はペアとして統合し、左右のブレを防ぐ
-  let companion = null
-  let companionDist = Infinity
-  const primaryArea = primary.w * primary.h
-  for (let i = 0; i < boxes.length; i++) {
-    const other = boxes[i]
-    if (other === primary) continue
-    const otherArea = other.w * other.h
-    const areaRatio = otherArea / (primaryArea + 1e-6)
-    if (areaRatio < 0.3 || areaRatio > 3.2) continue
-
-    const refSize = Math.max(primary.w, primary.h, other.w, other.h)
-    const dist = Math.hypot(other.cx - primary.cx, other.cy - primary.cy)
-    if (dist <= refSize * 2.4 && dist < companionDist) {
-      companionDist = dist
-      companion = other
-    }
-  }
-
-  if (companion) {
-    const x1 = Math.min(primary.x1, companion.x1)
-    const y1 = Math.min(primary.y1, companion.y1)
-    const x2 = Math.max(primary.x2, companion.x2)
-    const y2 = Math.max(primary.y2, companion.y2)
-    return {
-      cx: (x1 + x2) * 0.5,
-      cy: (y1 + y2) * 0.5,
-      width: x2 - x1,
-      height: y2 - y1,
-      score: Math.max(primary.score, companion.score)
-    }
-  }
+  const sortedCandidates = personGroups
+    .map(g => ({ cx: g.cx, cy: g.cy, width: g.w, height: g.h, score: g.score }))
+    .sort((a, b) => a.cx - b.cx)
 
   return {
     cx: primary.cx,
     cy: primary.cy,
     width: primary.w,
     height: primary.h,
-    score: primary.score
+    score: primary.score,
+    candidates: sortedCandidates
   }
 }
 
@@ -302,9 +339,10 @@ export async function detectBestBust (canvas, lastCenter = null) {
  * Vゾーン（陰部・局部・露出部位）を NudeNet v3 (ONNX) で検出する
  * @param {HTMLCanvasElement} canvas
  * @param {{ cx: number, cy: number }|null} lastCenter
- * @returns {Promise<{ cx: number, cy: number, width: number, height: number, score: number, classId: number }|null>}
+ * @param {{ cx: number, cy: number }|null} avoidCenter
+ * @returns {Promise<{ cx: number, cy: number, width: number, height: number, score: number, classId: number, candidates: Array }|null>}
  */
-export async function detectBestVzone (canvas, lastCenter = null) {
+export async function detectBestVzone (canvas, lastCenter = null, avoidCenter = null) {
   const inf = await runNudeNetInference(canvas)
   if (!inf) return null
 
@@ -341,8 +379,12 @@ export async function detectBestVzone (canvas, lastCenter = null) {
   }
   if (candidates.length === 0) return null
 
-  const primary = selectPrimaryBox(candidates, lastCenter)
+  const primary = selectPrimaryBox(candidates, lastCenter, avoidCenter)
   if (!primary) return null
+
+  const sortedCandidates = candidates
+    .map(c => ({ cx: c.cx, cy: c.cy, width: c.w, height: c.h, score: c.score }))
+    .sort((a, b) => a.cx - b.cx)
 
   return {
     cx: primary.cx,
@@ -350,6 +392,7 @@ export async function detectBestVzone (canvas, lastCenter = null) {
     width: primary.w,
     height: primary.h,
     score: primary.score,
-    classId: primary.classId
+    classId: primary.classId,
+    candidates: sortedCandidates
   }
 }

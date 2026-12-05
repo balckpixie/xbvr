@@ -158,7 +158,18 @@
         <!-- 自動追従 & ズーム チューニング -->
         <div class="face-tuning-section">
           <div v-if="doubleAngle" class="tuning-seg-row">
-            <span class="tuning-sub-caption">設定対象画面</span>
+            <div class="zoom-tuning-label mb-1">
+              <span class="tuning-sub-caption">設定対象画面</span>
+              <button
+                type="button"
+                class="face-mini-btn"
+                :class="{ 'is-active': doubleAngleSeparatePersons }"
+                @click.stop="doubleAngleSeparatePersons = !doubleAngleSeparatePersons"
+                title="複数人検出時に左画面と右画面で別々の人物を自動追従する"
+              >
+                左右別人物 {{ doubleAngleSeparatePersons ? 'ON' : 'OFF' }}
+              </button>
+            </div>
             <div class="tuning-seg-group tuning-seg-2">
               <button
                 type="button"
@@ -206,6 +217,15 @@
                 title="AI認識枠や骨格ラインを映像上に表示"
               >
                 認識枠表示 {{ isPoseDebug ? 'ON' : 'OFF' }}
+              </button>
+              <button
+                v-if="isFaceTracking && paneTrack[selectedTrackPane].detectedPersonCount >= 2"
+                type="button"
+                class="face-mini-btn is-active"
+                @click.stop="switchTrackedPerson(selectedTrackPane)"
+                title="検出された次の人物へ追従対象を切り替え"
+              >
+                人物切替 ({{ paneTrack[selectedTrackPane].selectedPersonIdx + 1 }}/{{ paneTrack[selectedTrackPane].detectedPersonCount }})
               </button>
             </div>
           </div>
@@ -593,6 +613,18 @@
           </button>
           </div>
 
+          <!-- 人物切替（複数人検出時のみ表示・独立ボタン） -->
+          <button
+            v-if="paneTrack[dock.pane].enabled && paneTrack[dock.pane].detectedPersonCount >= 2"
+            type="button"
+            class="track-dock-standalone-btn is-person-switch"
+            @click.stop="switchTrackedPerson(dock.pane)"
+            :title="`${dock.label ? dock.label + ': ' : ''}人物切替 (${paneTrack[dock.pane].selectedPersonIdx + 1}/${paneTrack[dock.pane].detectedPersonCount})`"
+          >
+            <span class="material-icons">people</span>
+            <span class="person-switch-count">{{ paneTrack[dock.pane].selectedPersonIdx + 1 }}/{{ paneTrack[dock.pane].detectedPersonCount }}</span>
+          </button>
+
           <!-- 認識枠・骨格表示 ON/OFF（独立ボタン） -->
           <button
             v-if="dock.side === 'right'"
@@ -832,6 +864,8 @@ function createPaneTrackConfig (defaultType = 'face') {
     ratioVzone,
     ratioBody,
     detected: false,
+    detectedPersonCount: 0,
+    selectedPersonIdx: 0,
     bustMode: 'pose'
   };
 }
@@ -844,6 +878,11 @@ function createPaneRuntime () {
     lastOnnxWorldPoint: null,
     lastOnnxBustBox: null,
     lastOnnxBustBoxAt: 0,
+    detectedPersons: [],
+    multiPersonSeenAt: 0,
+    personWorldPoint: null,
+    switchAvoidWorldPoint: null,
+    switchAvoidUntil: 0,
     vzoneStablePoseAnchor: null,
     initialSearchPending: false,
     initialMissCount: 0,
@@ -1065,6 +1104,7 @@ export default {
       faceTrackSpeed: savedZoomTuning.faceTrackSpeed,
       faceTrackZoomSpeed: savedZoomTuning.faceTrackZoomSpeed,
       faceTrackZoomDeadzone: savedZoomTuning.faceTrackZoomDeadzone,
+      doubleAngleSeparatePersons: true,
       faceTrackPane: 'left',
       isPoseDebug: false,
       faceTrackBusy: false,
@@ -1813,6 +1853,13 @@ export default {
       rt.lastOnnxWorldPoint = null;
       rt.lastOnnxBustBox = null;
       rt.lastOnnxBustBoxAt = 0;
+      rt.detectedPersons = [];
+      rt.multiPersonSeenAt = 0;
+      rt.personWorldPoint = null;
+      rt.switchAvoidWorldPoint = null;
+      rt.switchAvoidUntil = 0;
+      cfg.detectedPersonCount = 0;
+      cfg.selectedPersonIdx = 0;
       rt.vzoneStablePoseAnchor = null;
       rt.instabilityScore = 0;
       rt.lastDelta = null;
@@ -1837,6 +1884,118 @@ export default {
         this.clearPoseDebugOverlay();
       }
       this.needsUpdate = true;
+    },
+    projectWorldPointToCam2D(worldPoint, cam) {
+      if (!worldPoint || !cam) return null;
+      const proj = worldPoint.clone().project(cam);
+      if (proj.z > 1) return null;
+      const cx = (proj.x + 1) * 0.5;
+      const cy = (1 - proj.y) * 0.5;
+      if (cx < -0.15 || cx > 1.15 || cy < -0.15 || cy > 1.15) return null;
+      return { cx, cy };
+    },
+    getAvoidCenterForPane(pane, wideCamSnapshot, now) {
+      const rt = this.paneRuntime[pane];
+      if (!rt || !wideCamSnapshot) return null;
+      // 1. 手動で人物切替した直後は、直前の人物へ吸い戻されないよう一時的に回避
+      if (rt.switchAvoidWorldPoint && now < rt.switchAvoidUntil) {
+        const pt = this.projectWorldPointToCam2D(rt.switchAvoidWorldPoint, wideCamSnapshot);
+        if (pt) return pt;
+      }
+      // 2. ダブルアングル左右別人物追従: 左を基準に右が左を避ける（ピンポン防止）
+      if (this.doubleAngle && this.doubleAngleSeparatePersons) {
+        const otherPane = pane === 'left' ? 'right' : 'left';
+        const otherCfg = this.paneTrack[otherPane];
+        const otherRt = this.paneRuntime[otherPane];
+        if (otherCfg && otherCfg.enabled && otherRt && otherRt.personWorldPoint) {
+          const shouldYieldToOther = pane === 'right' || !rt.personWorldPoint;
+          if (shouldYieldToOther) {
+            return this.projectWorldPointToCam2D(otherRt.personWorldPoint, wideCamSnapshot);
+          }
+        }
+      }
+      return null;
+    },
+    updateDetectedPersonsForPane(pane, face, sourceCam, now) {
+      const cfg = this.paneTrack[pane];
+      const rt = this.paneRuntime[pane];
+      if (!cfg || !rt || !face || !sourceCam) return;
+      const curWorld = this.screenToSpherePoint(face.cx, face.cy, sourceCam);
+      if (curWorld) {
+        rt.personWorldPoint = curWorld;
+      }
+      if (!Array.isArray(face.candidates) || face.candidates.length === 0) return;
+
+      const list = face.candidates.map(c => ({
+        cx: c.cx,
+        cy: c.cy,
+        width: c.width,
+        height: c.height,
+        score: c.score,
+        worldPoint: this.screenToSpherePoint(c.cx, c.cy, sourceCam)
+      }));
+
+      if (list.length >= 2) {
+        rt.detectedPersons = list;
+        rt.multiPersonSeenAt = now;
+        cfg.detectedPersonCount = list.length;
+        let bestIdx = 0;
+        let minDist = Infinity;
+        for (let i = 0; i < list.length; i++) {
+          const d = Math.hypot(list[i].cx - face.cx, list[i].cy - face.cy);
+          if (d < minDist) {
+            minDist = d;
+            bestIdx = i;
+          }
+        }
+        cfg.selectedPersonIdx = bestIdx;
+      } else if (now - rt.multiPersonSeenAt > 1800) {
+        rt.detectedPersons = list;
+        cfg.detectedPersonCount = list.length;
+        cfg.selectedPersonIdx = 0;
+      }
+    },
+    switchTrackedPerson(pane = null) {
+      const targetPane = pane || this.selectedTrackPane;
+      const cfg = this.paneTrack[targetPane];
+      const rt = this.paneRuntime[targetPane];
+      if (!cfg || !rt || !cfg.enabled) return;
+      const persons = Array.isArray(rt.detectedPersons) ? rt.detectedPersons : [];
+      if (persons.length < 2) return;
+
+      const now = performance.now();
+      const nextIdx = (cfg.selectedPersonIdx + 1) % persons.length;
+      const nextPerson = persons[nextIdx];
+      if (!nextPerson) return;
+
+      // 直前に追っていた人物を一時回避対象にセット
+      rt.switchAvoidWorldPoint = rt.personWorldPoint ? rt.personWorldPoint.clone() : null;
+      rt.switchAvoidUntil = now + 2200;
+
+      cfg.selectedPersonIdx = nextIdx;
+      rt.lastCenter = { cx: nextPerson.cx, cy: nextPerson.cy };
+      rt.personWorldPoint = nextPerson.worldPoint ? nextPerson.worldPoint.clone() : null;
+      rt.lastOnnxWorldPoint = null;
+      rt.vzoneStablePoseAnchor = null;
+      rt.poseSpikeCount = 0;
+      if (rt.roiTracker) rt.roiTracker.reset();
+      rt.roiWorldPoint = null;
+
+      // 3D球面座標から即座に次の人物方向へカメラ目標を向ける
+      if (nextPerson.worldPoint) {
+        const { cam, ctrl } = this.getFaceTrackCameraAndControls(targetPane);
+        if (cam && ctrl) {
+          const orbitRadius = Math.max(10, cam.position.distanceTo(ctrl.target));
+          const desiredDir = nextPerson.worldPoint.clone().normalize().negate();
+          const sph = new THREE.Spherical().setFromVector3(desiredDir.multiplyScalar(orbitRadius));
+          rt.targetAngles = {
+            theta: sph.theta,
+            phi: Math.max(0.15, Math.min(Math.PI - 0.15, sph.phi))
+          };
+        }
+      }
+      this.needsUpdate = true;
+      this.handleMouseMove();
     },
     clearPoseDebugOverlay() {
       const c = this.$refs.debugOverlayCanvas;
@@ -2409,10 +2568,11 @@ export default {
           }
           return null;
         }
+        const avoidCenter = this.getAvoidCenterForPane(pane, wideCamSnapshot, now);
         if (requestedType === 'face' || requestedType === 'mouth') {
           const res = requestedType === 'mouth'
-            ? await detectBestMouth(this.faceTrackCanvas, rt.lastCenter)
-            : await detectBestFace(this.faceTrackCanvas, rt.lastCenter);
+            ? await detectBestMouth(this.faceTrackCanvas, rt.lastCenter, avoidCenter)
+            : await detectBestFace(this.faceTrackCanvas, rt.lastCenter, avoidCenter);
           if (this.isPoseDebug) {
             try {
               const debugPoseRes = await detectBodyByPose(this.faceTrackCanvas, null);
@@ -2435,8 +2595,8 @@ export default {
             rt.lastOnnxAt = now;
             try {
               const onnxResult = requestedType === 'vzone'
-                ? await detectBestVzone(this.faceTrackCanvas, rt.lastCenter)
-                : await detectBestBust(this.faceTrackCanvas, rt.lastCenter);
+                ? await detectBestVzone(this.faceTrackCanvas, rt.lastCenter, avoidCenter)
+                : await detectBestBust(this.faceTrackCanvas, rt.lastCenter, avoidCenter);
               if (onnxResult) {
                 cfg.bustMode = 'onnx';
                 rt.poseMissCount = 0;
@@ -2489,15 +2649,16 @@ export default {
         if (usePoseEngine) {
           let poseResult = null;
           if (requestedType === 'body') {
-            poseResult = await detectBodyByPose(this.faceTrackCanvas, rt.lastCenter);
+            poseResult = await detectBodyByPose(this.faceTrackCanvas, rt.lastCenter, avoidCenter);
           } else if (requestedType === 'upper') {
-            poseResult = await detectUpperBodyByPose(this.faceTrackCanvas, rt.lastCenter);
+            poseResult = await detectUpperBodyByPose(this.faceTrackCanvas, rt.lastCenter, avoidCenter);
           } else if (requestedType === 'busttop') {
             poseResult = await detectBustTopByPose(
               this.faceTrackCanvas,
               rt.lastCenter,
               (isInverted, poseMeta) => this.getEffectiveBustOffset(pane, isInverted, poseMeta),
-              this.resolvedActorCupSize
+              this.resolvedActorCupSize,
+              avoidCenter
             );
           } else if (requestedType === 'bustup2') {
             const shouldRunOnnxBust = !rt.onnxUnavailable && (now - rt.lastOnnxAt >= 180);
@@ -2507,10 +2668,11 @@ export default {
                 this.faceTrackCanvas,
                 rt.lastCenter,
                 (isInverted, poseMeta) => this.getEffectiveBustOffset(pane, isInverted, poseMeta),
-                this.resolvedActorCupSize
+                this.resolvedActorCupSize,
+                avoidCenter
               ),
               shouldRunOnnxBust
-                ? detectBestBust(this.faceTrackCanvas, rt.lastCenter).catch(err => {
+                ? detectBestBust(this.faceTrackCanvas, rt.lastCenter, avoidCenter).catch(err => {
                     console.warn('[bustTracker] ONNX detection unavailable in bustup2:', err);
                     rt.onnxUnavailable = true;
                     return null;
@@ -2534,13 +2696,14 @@ export default {
               poseResult = poseRes;
             }
           } else if (requestedType === 'vzone') {
-            poseResult = await detectVzoneByPose(this.faceTrackCanvas, rt.lastCenter);
+            poseResult = await detectVzoneByPose(this.faceTrackCanvas, rt.lastCenter, avoidCenter);
           } else {
             poseResult = await detectBustByPose(
               this.faceTrackCanvas,
               rt.lastCenter,
               (isInverted, poseMeta) => this.getEffectiveBustOffset(pane, isInverted, poseMeta),
-              this.resolvedActorCupSize
+              this.resolvedActorCupSize,
+              avoidCenter
             );
           }
 
@@ -2786,6 +2949,7 @@ export default {
           }
           if (!result.useRealCam) {
             rt.lastCenter = { cx: face.cx, cy: face.cy };
+            this.updateDetectedPersonsForPane(pane, face, sourceCam, performance.now());
           }
           if (this.isPoseDebug) {
             this.updateDebugPoseFromBox(pane, face, sourceCam, cfg.bustMode);
@@ -4355,6 +4519,29 @@ export default {
   border-color: rgba(0, 229, 255, 0.78);
   box-shadow: 0 0 12px rgba(0, 229, 255, 0.32), 0 8px 22px rgba(0, 0, 0, 0.42);
   transform: scale(1.04);
+}
+
+.track-dock-standalone-btn.is-person-switch {
+  flex-direction: column;
+  gap: 1px;
+  height: auto;
+  padding: 6px 4px;
+  color: #fde047;
+  border-color: rgba(250, 204, 21, 0.55);
+  background: rgba(13, 19, 27, 0.72);
+}
+
+.track-dock-standalone-btn.is-person-switch:hover {
+  background: rgba(250, 204, 21, 0.18);
+  border-color: rgba(250, 204, 21, 0.85);
+  color: #fef08a;
+}
+
+.person-switch-count {
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.02em;
 }
 
 .track-dock-pane-tag {
