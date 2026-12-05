@@ -2003,38 +2003,72 @@ export default {
       const ctx = c.getContext('2d');
       if (ctx) ctx.clearRect(0, 0, c.width, c.height);
     },
-    updateDebugPoseFromBox(pane, box, sourceCam, modeLabel) {
+    updateDebugPoseFromBox(pane, box, sourceCam, modeLabel, avoidCenter = null) {
       const rt = this.paneRuntime[pane];
       if (!rt || !box || !sourceCam) return;
       const now = performance.now();
-      const targetCenter = this.screenToSpherePoint(box.cx, box.cy, sourceCam);
-      const halfW = (box.width || 0) * 0.5;
-      const halfH = (box.height || 0) * 0.5;
-      const targetCorners = (halfW > 0.01 && halfH > 0.01)
-        ? [
-            this.screenToSpherePoint(Math.max(0, box.cx - halfW), Math.max(0, box.cy - halfH), sourceCam),
-            this.screenToSpherePoint(Math.min(1, box.cx + halfW), Math.max(0, box.cy - halfH), sourceCam),
-            this.screenToSpherePoint(Math.min(1, box.cx + halfW), Math.min(1, box.cy + halfH), sourceCam),
-            this.screenToSpherePoint(Math.max(0, box.cx - halfW), Math.min(1, box.cy + halfH), sourceCam)
-          ]
-        : null;
-
-      let points = rt.debugPose ? rt.debugPose.points : null;
-      let landmarksAt = rt.debugPose ? rt.debugPose.landmarksAt : 0;
-      if (Array.isArray(box.landmarks)) {
-        points = box.landmarks.map(lm => {
+      const mapCorners = (cx, cy, w, h) => {
+        const hw = (w || 0) * 0.5;
+        const hh = (h || 0) * 0.5;
+        if (hw <= 0.01 || hh <= 0.01) return null;
+        return [
+          this.screenToSpherePoint(Math.max(0, cx - hw), Math.max(0, cy - hh), sourceCam),
+          this.screenToSpherePoint(Math.min(1, cx + hw), Math.max(0, cy - hh), sourceCam),
+          this.screenToSpherePoint(Math.min(1, cx + hw), Math.min(1, cy + hh), sourceCam),
+          this.screenToSpherePoint(Math.max(0, cx - hw), Math.min(1, cy + hh), sourceCam)
+        ];
+      };
+      const mapLandmarks = (lms) => {
+        if (!Array.isArray(lms)) return null;
+        return lms.map(lm => {
           if (!lm || (lm.visibility ?? 0) < 0.25) return null;
           const pt = this.screenToSpherePoint(lm.x, lm.y, sourceCam);
           return pt ? { pt, vis: lm.visibility ?? 1 } : null;
         });
+      };
+
+      const targetCenter = this.screenToSpherePoint(box.cx, box.cy, sourceCam);
+      const targetCorners = mapCorners(box.cx, box.cy, box.width, box.height);
+
+      let points = rt.debugPose ? rt.debugPose.points : null;
+      let landmarksAt = rt.debugPose ? rt.debugPose.landmarksAt : 0;
+      if (Array.isArray(box.landmarks)) {
+        points = mapLandmarks(box.landmarks);
         landmarksAt = now;
       }
+
+      let candidateOverlays = rt.debugPose && modeLabel === 'roi' ? rt.debugPose.candidates : [];
+      if (Array.isArray(box.candidates) && box.candidates.length > 0) {
+        let bestMatchIdx = 0;
+        let minMatchDist = Infinity;
+        for (let i = 0; i < box.candidates.length; i++) {
+          const d = Math.hypot(box.candidates[i].cx - box.cx, box.candidates[i].cy - box.cy);
+          if (d < minMatchDist) {
+            minMatchDist = d;
+            bestMatchIdx = i;
+          }
+        }
+        candidateOverlays = box.candidates.map((c, idx) => ({
+          index: idx + 1,
+          isSelected: idx === bestMatchIdx && minMatchDist <= 0.12,
+          score: typeof c.score === 'number' ? c.score : 0,
+          center: this.screenToSpherePoint(c.cx, c.cy, sourceCam),
+          corners: mapCorners(c.cx, c.cy, c.width, c.height),
+          points: mapLandmarks(c.landmarks)
+        }));
+      }
+
+      const avoidWorldPoint = avoidCenter
+        ? this.screenToSpherePoint(avoidCenter.cx, avoidCenter.cy, sourceCam)
+        : null;
 
       rt.debugPose = {
         points,
         landmarksAt,
         targetCenter,
         targetCorners,
+        candidates: candidateOverlays,
+        avoidWorldPoint,
         mode: modeLabel,
         updatedAt: now
       };
@@ -2058,22 +2092,19 @@ export default {
         };
       };
 
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(vpX, 0, vpW, vpH);
-      ctx.clip();
-
-      // 1. 骨格ライン（ボーン）描画
-      if (Array.isArray(dbg.points) && (now - dbg.landmarksAt <= 2500)) {
-        const isStale = (now - dbg.landmarksAt) > 900;
-        const projPts = dbg.points.map(item => (item ? projectPt(item.pt) : null));
-        ctx.lineWidth = 2;
+      const drawSkeleton = (pts, isStale, isSecondary) => {
+        if (!Array.isArray(pts)) return;
+        const projPts = pts.map(item => (item ? projectPt(item.pt) : null));
+        ctx.lineWidth = isSecondary ? 1.4 : 2;
+        if (isSecondary) ctx.setLineDash([3, 3]);
         for (let i = 0; i < POSE_DEBUG_CONNECTIONS.length; i++) {
           const [a, b] = POSE_DEBUG_CONNECTIONS[i];
           const pa = projPts[a];
           const pb = projPts[b];
           if (!pa || !pb) continue;
-          if (a >= 23 || b >= 23) {
+          if (isSecondary) {
+            ctx.strokeStyle = isStale ? 'rgba(251, 146, 60, 0.25)' : 'rgba(251, 146, 60, 0.58)';
+          } else if (a >= 23 || b >= 23) {
             ctx.strokeStyle = isStale ? 'rgba(74, 222, 128, 0.35)' : 'rgba(74, 222, 128, 0.85)';
           } else if (a <= 10 && b <= 10) {
             ctx.strokeStyle = isStale ? 'rgba(250, 204, 21, 0.35)' : 'rgba(250, 204, 21, 0.85)';
@@ -2085,23 +2116,76 @@ export default {
           ctx.lineTo(pb.x, pb.y);
           ctx.stroke();
         }
+        ctx.setLineDash([]);
 
-        // 2. ランドマークポイント描画
-        const majorIdx = new Set([0, 11, 12, 23, 24, 25, 26]);
-        for (let k = 0; k < projPts.length; k++) {
-          const p = projPts[k];
-          if (!p) continue;
-          const isMajor = majorIdx.has(k);
-          ctx.fillStyle = isMajor
-            ? (isStale ? 'rgba(248, 113, 113, 0.5)' : '#f43f5e')
-            : (isStale ? 'rgba(226, 232, 240, 0.4)' : '#f8fafc');
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, isMajor ? 4 : 2.5, 0, Math.PI * 2);
-          ctx.fill();
+        if (!isSecondary) {
+          const majorIdx = new Set([0, 11, 12, 23, 24, 25, 26]);
+          for (let k = 0; k < projPts.length; k++) {
+            const p = projPts[k];
+            if (!p) continue;
+            const isMajor = majorIdx.has(k);
+            ctx.fillStyle = isMajor
+              ? (isStale ? 'rgba(248, 113, 113, 0.5)' : '#f43f5e')
+              : (isStale ? 'rgba(226, 232, 240, 0.4)' : '#f8fafc');
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, isMajor ? 4 : 2.5, 0, Math.PI * 2);
+            ctx.fill();
+          }
+        }
+      };
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(vpX, 0, vpW, vpH);
+      ctx.clip();
+
+      // 1. 骨格ライン（非選択候補 → 選択中主骨格 の順に描画）
+      const isStale = (now - dbg.landmarksAt) > 900;
+      const candidates = Array.isArray(dbg.candidates) ? dbg.candidates : [];
+      if (now - dbg.landmarksAt <= 2500) {
+        candidates.forEach(c => {
+          if (!c.isSelected && Array.isArray(c.points)) {
+            drawSkeleton(c.points, isStale, true);
+          }
+        });
+        if (Array.isArray(dbg.points)) {
+          drawSkeleton(dbg.points, isStale, false);
         }
       }
 
-      // 3. ターゲット矩形枠と中心十字マーカー描画
+      // 2. 全候補人物の認識枠と状態ラベルを描画
+      for (let i = 0; i < candidates.length; i++) {
+        const c = candidates[i];
+        if (!Array.isArray(c.corners) || c.corners.length !== 4) continue;
+        const cPts = c.corners.map(projectPt);
+        if (!cPts.every(Boolean)) continue;
+
+        ctx.strokeStyle = c.isSelected
+          ? (dbg.mode === 'roi' ? '#f59e0b' : '#22d3ee')
+          : 'rgba(251, 146, 60, 0.85)';
+        ctx.lineWidth = c.isSelected ? 2.2 : 1.5;
+        ctx.setLineDash(c.isSelected ? [] : [4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(cPts[0].x, cPts[0].y);
+        ctx.lineTo(cPts[1].x, cPts[1].y);
+        ctx.lineTo(cPts[2].x, cPts[2].y);
+        ctx.lineTo(cPts[3].x, cPts[3].y);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        const label = `P${c.index}${c.isSelected ? ' ★採用' : ''} (${c.score.toFixed(2)})`;
+        ctx.font = 'bold 11px sans-serif';
+        const tw = ctx.measureText(label).width;
+        const lx = Math.max(vpX + 4, Math.min(vpX + vpW - tw - 12, cPts[0].x));
+        const ly = Math.max(18, cPts[0].y - 6);
+        ctx.fillStyle = c.isSelected ? 'rgba(8, 47, 73, 0.86)' : 'rgba(67, 20, 7, 0.82)';
+        ctx.fillRect(lx - 3, ly - 12, tw + 8, 15);
+        ctx.fillStyle = c.isSelected ? '#67e8f9' : '#fdba74';
+        ctx.fillText(label, lx + 1, ly - 1);
+      }
+
+      // 3. 採用ターゲット矩形枠と中心十字マーカー描画
       if (Array.isArray(dbg.targetCorners) && dbg.targetCorners.length === 4) {
         const cPts = dbg.targetCorners.map(projectPt);
         if (cPts.every(Boolean)) {
@@ -2129,6 +2213,36 @@ export default {
         ctx.lineTo(centerPt.x, centerPt.y + 8);
         ctx.stroke();
       }
+
+      // 4. 回避ターゲット (他ペイン追従中/手動切替直後の避けるべき位置) を表示
+      const avoidPt = projectPt(dbg.avoidWorldPoint);
+      if (avoidPt) {
+        ctx.strokeStyle = '#ef4444';
+        ctx.lineWidth = 2.2;
+        ctx.beginPath();
+        ctx.arc(avoidPt.x, avoidPt.y, 11, 0, Math.PI * 2);
+        ctx.moveTo(avoidPt.x - 7, avoidPt.y - 7);
+        ctx.lineTo(avoidPt.x + 7, avoidPt.y + 7);
+        ctx.moveTo(avoidPt.x + 7, avoidPt.y - 7);
+        ctx.lineTo(avoidPt.x - 7, avoidPt.y + 7);
+        ctx.stroke();
+        ctx.font = 'bold 10px sans-serif';
+        ctx.fillStyle = 'rgba(127, 29, 29, 0.88)';
+        ctx.fillRect(avoidPt.x + 12, avoidPt.y - 8, 38, 14);
+        ctx.fillStyle = '#fecaca';
+        ctx.fillText('AVOID', avoidPt.x + 15, avoidPt.y + 2);
+      }
+
+      // 5. デバッグサマリステータス
+      const paneLabel = pane === 'right' ? 'R' : 'L';
+      const candCount = candidates.length > 0 ? candidates.length : (cfg.detected ? 1 : 0);
+      const statusText = `[${paneLabel}] 検出:${candCount}人 | mode:${dbg.mode || '-'} | 選択:P${(cfg.selectedPersonIdx || 0) + 1}`;
+      ctx.font = 'bold 11px sans-serif';
+      const stW = ctx.measureText(statusText).width;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+      ctx.fillRect(vpX + 10, vpH - 26, stW + 12, 18);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.fillText(statusText, vpX + 16, vpH - 13);
 
       ctx.restore();
     },
@@ -2559,6 +2673,7 @@ export default {
         }
       }
 
+      let lastAvoidCenter = null;
       const runDetection = async () => {
         if (debugOnly) {
           const debugPoseRes = await detectBodyByPose(this.faceTrackCanvas, rt.lastCenter);
@@ -2569,6 +2684,7 @@ export default {
           return null;
         }
         const avoidCenter = this.getAvoidCenterForPane(pane, wideCamSnapshot, now);
+        lastAvoidCenter = avoidCenter;
         if (requestedType === 'face' || requestedType === 'mouth') {
           const res = requestedType === 'mouth'
             ? await detectBestMouth(this.faceTrackCanvas, rt.lastCenter, avoidCenter)
@@ -2952,7 +3068,7 @@ export default {
             this.updateDetectedPersonsForPane(pane, face, sourceCam, performance.now());
           }
           if (this.isPoseDebug) {
-            this.updateDebugPoseFromBox(pane, face, sourceCam, cfg.bustMode);
+            this.updateDebugPoseFromBox(pane, face, sourceCam, cfg.bustMode, result.useRealCam ? null : lastAvoidCenter);
           }
 
           const { cam: liveCam } = this.getFaceTrackCameraAndControls(pane);

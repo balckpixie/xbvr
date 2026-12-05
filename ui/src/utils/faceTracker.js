@@ -106,7 +106,8 @@ function pickBestCandidate (entries, avoidCenter = null) {
       cy: e.item.cy,
       width: e.item.width || e.item.nw || 0.1,
       height: e.item.height || e.item.nh || 0.1,
-      score: e.item.score || 0.5
+      score: e.item.score || 0.5,
+      landmarks: e.item.landmarks || null
     }))
     .sort((a, b) => a.cx - b.cx)
 
