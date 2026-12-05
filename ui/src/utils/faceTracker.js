@@ -551,6 +551,31 @@ async function detectUpperRangeByPose (canvas, lastCenter = null, options = {}) 
       minY = Math.min(minY, sy - shoulderW * 0.72)
     }
 
+    // 顔・頭領域（バストアップ2のハイブリッド結合用）
+    let headMinX = Math.min(lSh.x, rSh.x)
+    let headMaxX = Math.max(lSh.x, rSh.x)
+    let headMaxY = sy
+    const headIndices = [0, 2, 5, 7, 8, 9, 10]
+    for (let k = 0; k < headIndices.length; k++) {
+      const p = lm[headIndices[k]]
+      if (!p || (p.visibility ?? 0) < 0.25) continue
+      if (p.x < -0.2 || p.x > 1.2 || p.y < -0.2 || p.y > 1.2) continue
+      if (p.x < headMinX) headMinX = p.x
+      if (p.x > headMaxX) headMaxX = p.x
+      if (p.y > headMaxY) headMaxY = p.y
+    }
+    const headBox = {
+      x1: Math.max(0, headMinX - shoulderW * 0.14),
+      y1: Math.max(0, minY),
+      x2: Math.min(1, headMaxX + shoulderW * 0.14),
+      y2: Math.min(1, Math.max(sy, headMaxY + shoulderW * 0.12)),
+      shoulderW
+    }
+    headBox.cx = (headBox.x1 + headBox.x2) * 0.5
+    headBox.cy = (headBox.y1 + headBox.y2) * 0.5
+    headBox.width = Math.max(0.05, headBox.x2 - headBox.x1)
+    headBox.height = Math.max(0.05, headBox.y2 - headBox.y1)
+
     if (hipVis >= 0.30) {
       const hy = (lHip.y + rHip.y) * 0.5
       const hx = (lHip.x + rHip.x) * 0.5
@@ -632,6 +657,7 @@ async function detectUpperRangeByPose (canvas, lastCenter = null, options = {}) 
         score: shVis,
         hasFace: evalRes.hasFace,
         isFacingCamera: evalRes.isFacingCamera,
+        headBox,
         landmarks: lm,
         source: 'pose'
       }
@@ -639,6 +665,40 @@ async function detectUpperRangeByPose (canvas, lastCenter = null, options = {}) 
   }
 
   return best
+}
+
+/**
+ * 骨格検出による頭・顔領域と ONNX による胸領域を統合し、頭から胸までを確実に収めるボックスを生成する
+ */
+export function mergeHeadAndBustBoxes (poseResult, bustBox) {
+  if (!poseResult || !poseResult.headBox || !bustBox) return null
+  const h = poseResult.headBox
+  const bLeft = bustBox.cx - bustBox.width * 0.5
+  const bRight = bustBox.cx + bustBox.width * 0.5
+  const bTop = bustBox.cy - bustBox.height * 0.5
+  const bBottom = bustBox.cy + bustBox.height * 0.5
+
+  // 大きく離れた別人の胸と誤結合しないよう水平距離と上下関係をチェック
+  const refSpan = Math.max(h.width, bustBox.width, h.shoulderW || 0.18)
+  if (Math.abs(bustBox.cx - h.cx) > refSpan * 2.2) return null
+  if (bustBox.cy < h.y1 - 0.08) return null
+
+  const x1 = Math.max(0, Math.min(h.x1, bLeft - 0.02))
+  const x2 = Math.min(1, Math.max(h.x2, bRight + 0.02))
+  const y1 = Math.max(0, Math.min(h.y1, bTop))
+  const y2 = Math.min(1, Math.max(h.y2, bBottom + Math.max(0.025, bustBox.height * 0.16)))
+
+  return {
+    cx: (x1 + x2) * 0.5,
+    cy: (y1 + y2) * 0.5,
+    width: Math.max(0.08, x2 - x1),
+    height: Math.max(0.10, y2 - y1),
+    score: Math.max(poseResult.score || 0.5, bustBox.score || 0.5),
+    hasFace: poseResult.hasFace,
+    isFacingCamera: poseResult.isFacingCamera,
+    landmarks: poseResult.landmarks,
+    source: 'hybrid'
+  }
 }
 
 export async function detectUpperBodyByPose (canvas, lastCenter = null) {
@@ -740,6 +800,7 @@ export async function detectBodyByPose (canvas, lastCenter = null) {
         score: shVis,
         hasFace: evalRes.hasFace,
         isFacingCamera: evalRes.isFacingCamera,
+        headBox,
         landmarks: lm,
         source: 'pose'
       }

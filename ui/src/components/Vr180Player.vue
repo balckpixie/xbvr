@@ -212,7 +212,7 @@
 
           <div class="tuning-seg-row">
             <span class="tuning-sub-caption">追従ターゲット</span>
-            <div class="tuning-seg-group tuning-seg-7">
+            <div class="tuning-seg-group tuning-seg-8">
               <button
                 type="button"
                 class="face-mini-btn tuning-target-btn"
@@ -278,6 +278,21 @@
                   <path d="M6.2 17.8 Q12.0 20.5 17.8 17.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
                 </svg>
                 <span>バストアップ</span>
+              </button>
+              <button
+                type="button"
+                class="face-mini-btn tuning-target-btn"
+                :class="{ 'is-active': faceTrackTargetType === 'bustup2' }"
+                @click.stop="setFaceTrackTargetType('bustup2')"
+                title="骨格(顔)+ONNX(胸)で頭から胸まで確実に収める"
+              >
+                <svg class="tuning-target-svg" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+                  <circle cx="11" cy="6.8" r="2.9" fill="none" stroke="currentColor" stroke-width="1.8" />
+                  <path d="M5.5 17.5 C6.0 13.7 8.2 12.2 11.0 12.2 C13.8 12.2 16.0 13.7 16.5 17.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+                  <path d="M5.7 17.8 Q11.0 20.3 16.3 17.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                  <text x="17.2" y="9.2" fill="currentColor" font-size="8.2" font-weight="800" font-family="sans-serif">2</text>
+                </svg>
+                <span>バストアップ2</span>
               </button>
               <button
                 type="button"
@@ -536,6 +551,22 @@
             </svg>
           </button>
 
+          <!-- バストアップ2(骨格顔+ONNX胸)自動追従 -->
+          <button
+            type="button"
+            class="track-dock-btn"
+            :class="{ 'is-active': paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'bustup2' }"
+            @click.stop="toggleTrackingMode('bustup2', dock.pane)"
+            :title="`${dock.label ? dock.label + ': ' : ''}${paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'bustup2' ? 'バストアップ2自動追従 ON (クリックでOFF)' : 'バストアップ2自動追従 OFF (クリックでON)'}`"
+          >
+            <svg class="bust-icon-svg" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+              <circle cx="11" cy="6.8" r="2.9" fill="none" stroke="currentColor" stroke-width="1.8" />
+              <path d="M5.5 17.5 C6.0 13.7 8.2 12.2 11.0 12.2 C13.8 12.2 16.0 13.7 16.5 17.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              <path d="M5.7 17.8 Q11.0 20.3 16.3 17.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+              <text x="17.2" y="9.2" fill="currentColor" font-size="8.2" font-weight="800" font-family="sans-serif">2</text>
+            </svg>
+          </button>
+
           <!-- 上半身(バストアップ)自動追従 -->
           <button
             type="button"
@@ -750,7 +781,7 @@
 <script>
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
-import { detectBestFace, detectBestMouth, detectBustByPose, detectBustTopByPose, detectUpperBodyByPose, detectBodyByPose, detectVzoneByPose, getForwardLeanCupMultiplier } from '@/utils/faceTracker';
+import { detectBestFace, detectBestMouth, detectBustByPose, detectBustTopByPose, detectUpperBodyByPose, detectBodyByPose, detectVzoneByPose, getForwardLeanCupMultiplier, mergeHeadAndBustBoxes } from '@/utils/faceTracker';
 import { detectBestBust, detectBestVzone } from '@/utils/bustTracker';
 import { VisualRoiTracker } from '@/utils/roiTracker';
 
@@ -770,6 +801,7 @@ function createPaneTrackConfig (defaultType = 'face') {
   const ratioFace = 0.60;
   const ratioMouth = 0.35;
   const ratioBustTop = 0.62;
+  const ratioBustUp2 = 0.65;
   const ratioUpper = 0.70;
   const ratioBust = 0.45;
   const ratioVzone = 0.45;
@@ -778,13 +810,15 @@ function createPaneTrackConfig (defaultType = 'face') {
     ? ratioBody
     : (defaultType === 'upper'
         ? ratioUpper
-        : (defaultType === 'busttop'
-            ? ratioBustTop
-            : (defaultType === 'bust'
-                ? ratioBust
-                : (defaultType === 'vzone'
-                    ? ratioVzone
-                    : (defaultType === 'mouth' ? ratioMouth : ratioFace)))));
+        : (defaultType === 'bustup2'
+            ? ratioBustUp2
+            : (defaultType === 'busttop'
+                ? ratioBustTop
+                : (defaultType === 'bust'
+                    ? ratioBust
+                    : (defaultType === 'vzone'
+                        ? ratioVzone
+                        : (defaultType === 'mouth' ? ratioMouth : ratioFace))))));
   return {
     enabled: false,
     targetType: defaultType,
@@ -792,6 +826,7 @@ function createPaneTrackConfig (defaultType = 'face') {
     ratioFace,
     ratioMouth,
     ratioBustTop,
+    ratioBustUp2,
     ratioUpper,
     ratioBust,
     ratioVzone,
@@ -807,6 +842,8 @@ function createPaneRuntime () {
     lastOnnxAt: 0,
     lastOnnxHitAt: 0,
     lastOnnxWorldPoint: null,
+    lastOnnxBustBox: null,
+    lastOnnxBustBoxAt: 0,
     vzoneStablePoseAnchor: null,
     initialSearchPending: false,
     initialMissCount: 0,
@@ -853,6 +890,7 @@ function createDefaultPartRatios () {
     ratioFace: 0.60,
     ratioMouth: 0.35,
     ratioBustTop: 0.62,
+    ratioBustUp2: 0.65,
     ratioUpper: 0.70,
     ratioBust: 0.45,
     ratioVzone: 0.45,
@@ -894,6 +932,7 @@ function applyPartRatiosToPaneConfig (cfg, ratios) {
   const typeMap = {
     body: cfg.ratioBody,
     upper: cfg.ratioUpper,
+    bustup2: cfg.ratioBustUp2,
     busttop: cfg.ratioBustTop,
     bust: cfg.ratioBust,
     vzone: cfg.ratioVzone,
@@ -1212,6 +1251,7 @@ export default {
     targetSizeLabel() {
       if (this.faceTrackTargetType === 'body') return '全身サイズ目標 (ズーム率)';
       if (this.faceTrackTargetType === 'upper') return '上半身サイズ目標 (ズーム率)';
+      if (this.faceTrackTargetType === 'bustup2') return 'バストアップ2サイズ目標 (ズーム率)';
       if (this.faceTrackTargetType === 'busttop') return 'バストアップサイズ目標 (ズーム率)';
       if (this.faceTrackTargetType === 'vzone') return 'Vゾーンサイズ目標 (ズーム率)';
       if (this.faceTrackTargetType === 'bust') return 'バストサイズ目標 (ズーム率)';
@@ -1221,6 +1261,7 @@ export default {
     targetRatioStandardLabel() {
       if (this.faceTrackTargetType === 'body') return '標準 (80%)';
       if (this.faceTrackTargetType === 'upper') return '標準 (70%)';
+      if (this.faceTrackTargetType === 'bustup2') return '標準 (65%)';
       if (this.faceTrackTargetType === 'busttop') return '標準 (62%)';
       if (this.faceTrackTargetType === 'vzone') return '標準 (45%)';
       if (this.faceTrackTargetType === 'bust') return '標準 (45%)';
@@ -1510,6 +1551,7 @@ export default {
         cfg.ratioFace = 0.60;
         cfg.ratioMouth = 0.35;
         cfg.ratioBustTop = 0.62;
+        cfg.ratioBustUp2 = 0.65;
         cfg.ratioUpper = 0.70;
         cfg.ratioBust = 0.45;
         cfg.ratioVzone = 0.45;
@@ -1578,6 +1620,7 @@ export default {
       const cfg = this.paneTrack[pane || this.selectedTrackPane];
       if (type === 'body') return cfg.ratioBody;
       if (type === 'upper') return cfg.ratioUpper;
+      if (type === 'bustup2') return cfg.ratioBustUp2;
       if (type === 'busttop') return cfg.ratioBustTop;
       if (type === 'vzone') return cfg.ratioVzone;
       if (type === 'bust') return cfg.ratioBust;
@@ -1585,7 +1628,7 @@ export default {
       return cfg.ratioFace;
     },
     toggleTrackingMode(type, pane = null) {
-      const next = (type === 'mouth' || type === 'busttop' || type === 'upper' || type === 'bust' || type === 'vzone' || type === 'body') ? type : 'face';
+      const next = (type === 'mouth' || type === 'bustup2' || type === 'busttop' || type === 'upper' || type === 'bust' || type === 'vzone' || type === 'body') ? type : 'face';
       const targetPane = (pane === 'left' || pane === 'right')
         ? (this.doubleAngle ? pane : 'left')
         : this.selectedTrackPane;
@@ -1634,9 +1677,12 @@ export default {
         ? '全身追従'
         : (cfg.targetType === 'upper'
             ? '上半身追従'
-            : (cfg.targetType === 'busttop'
-                ? 'バストアップ追従'
-                : (cfg.targetType === 'vzone' ? 'Vゾーン追従' : 'バスト追従')));
+            : (cfg.targetType === 'bustup2'
+                ? 'バストアップ2追従'
+                : (cfg.targetType === 'busttop'
+                    ? 'バストアップ追従'
+                    : (cfg.targetType === 'vzone' ? 'Vゾーン追従' : 'バスト追従'))));
+      if (cfg.bustMode === 'hybrid') return `${prefix}(AI+骨格)`;
       if (cfg.bustMode === 'roi') return `${prefix}(追従)`;
       if (cfg.bustMode === 'face') return `${prefix}(顔)`;
       if (cfg.bustMode === 'onnx') return `${prefix}(AI認識)`;
@@ -1683,6 +1729,7 @@ export default {
           ratioFace: cfg.ratioFace,
           ratioMouth: cfg.ratioMouth,
           ratioBustTop: cfg.ratioBustTop,
+          ratioBustUp2: cfg.ratioBustUp2,
           ratioUpper: cfg.ratioUpper,
           ratioBust: cfg.ratioBust,
           ratioVzone: cfg.ratioVzone,
@@ -1699,6 +1746,7 @@ export default {
     syncRatioToTypeField(cfg, type, ratio) {
       if (!cfg) return;
       if (type === 'bust') cfg.ratioBust = ratio;
+      else if (type === 'bustup2') cfg.ratioBustUp2 = ratio;
       else if (type === 'busttop') cfg.ratioBustTop = ratio;
       else if (type === 'upper') cfg.ratioUpper = ratio;
       else if (type === 'vzone') cfg.ratioVzone = ratio;
@@ -1707,7 +1755,7 @@ export default {
       else cfg.ratioFace = ratio;
     },
     setFaceTrackTargetType(type, pane = null) {
-      const next = (type === 'mouth' || type === 'busttop' || type === 'upper' || type === 'bust' || type === 'vzone' || type === 'body') ? type : 'face';
+      const next = (type === 'mouth' || type === 'bustup2' || type === 'busttop' || type === 'upper' || type === 'bust' || type === 'vzone' || type === 'body') ? type : 'face';
       const targetPane = pane || this.selectedTrackPane;
       const cfg = this.paneTrack[targetPane];
       if (cfg.targetType === next) return;
@@ -1763,6 +1811,8 @@ export default {
       rt.onnxUnavailable = false;
       rt.lastOnnxHitAt = 0;
       rt.lastOnnxWorldPoint = null;
+      rt.lastOnnxBustBox = null;
+      rt.lastOnnxBustBoxAt = 0;
       rt.vzoneStablePoseAnchor = null;
       rt.instabilityScore = 0;
       rt.lastDelta = null;
@@ -2419,7 +2469,8 @@ export default {
         }
 
         // Step 1: 広角パス上で MediaPipe PoseLandmarker を実行（ONNX が使用できない・未検出時のフォールバック、または全身/上半身/バストアップ用）
-        const usePoseEngine = requestedType === 'body' || requestedType === 'upper' || requestedType === 'busttop' || ((requestedType === 'bust' || requestedType === 'vzone') && usePoseForTarget);
+        const usePoseEngine = requestedType === 'body' || requestedType === 'upper' || requestedType === 'busttop' || requestedType === 'bustup2' || ((requestedType === 'bust' || requestedType === 'vzone') && usePoseForTarget);
+        let hybridModeActive = false;
         if (usePoseEngine) {
           let poseResult = null;
           if (requestedType === 'body') {
@@ -2433,6 +2484,40 @@ export default {
               (isInverted, poseMeta) => this.getEffectiveBustOffset(pane, isInverted, poseMeta),
               this.resolvedActorCupSize
             );
+          } else if (requestedType === 'bustup2') {
+            const shouldRunOnnxBust = !rt.onnxUnavailable && (now - rt.lastOnnxAt >= 180);
+            if (shouldRunOnnxBust) rt.lastOnnxAt = now;
+            const [poseRes, onnxBustRes] = await Promise.all([
+              detectBustTopByPose(
+                this.faceTrackCanvas,
+                rt.lastCenter,
+                (isInverted, poseMeta) => this.getEffectiveBustOffset(pane, isInverted, poseMeta),
+                this.resolvedActorCupSize
+              ),
+              shouldRunOnnxBust
+                ? detectBestBust(this.faceTrackCanvas, rt.lastCenter).catch(err => {
+                    console.warn('[bustTracker] ONNX detection unavailable in bustup2:', err);
+                    rt.onnxUnavailable = true;
+                    return null;
+                  })
+                : Promise.resolve(undefined)
+            ]);
+            if (onnxBustRes !== undefined) {
+              if (onnxBustRes) {
+                rt.lastOnnxBustBox = onnxBustRes;
+                rt.lastOnnxBustBoxAt = now;
+              } else if (now - rt.lastOnnxBustBoxAt > 500) {
+                rt.lastOnnxBustBox = null;
+              }
+            }
+            const activeOnnxBust = (rt.lastOnnxBustBox && (now - rt.lastOnnxBustBoxAt <= 600)) ? rt.lastOnnxBustBox : null;
+            const merged = (poseRes && activeOnnxBust) ? mergeHeadAndBustBoxes(poseRes, activeOnnxBust) : null;
+            if (merged) {
+              poseResult = merged;
+              hybridModeActive = true;
+            } else {
+              poseResult = poseRes;
+            }
           } else if (requestedType === 'vzone') {
             poseResult = await detectVzoneByPose(this.faceTrackCanvas, rt.lastCenter);
           } else {
@@ -2535,7 +2620,7 @@ export default {
                 rt.roiStepCount = 0;
                 rt.poseCorrectionActive = false;
                 rt.lastPoseAt = now;
-                cfg.bustMode = 'pose';
+                cfg.bustMode = hybridModeActive ? 'hybrid' : 'pose';
                 const curAngles = this.getCurrentCameraSpherical(pane);
                 if (curAngles) rt.roiAnchorAngles = curAngles;
 
@@ -2704,7 +2789,7 @@ export default {
             if (exactTarget) {
               // 逆向き振動時のみブレンド率を下げて滑らかに抑え、目標更新自体は止めない（デッドロック防止）
               let jitterDamping = 1.0;
-              if ((requestedType === 'bust' || requestedType === 'busttop' || requestedType === 'upper' || requestedType === 'vzone' || requestedType === 'body') && rt.targetAngles) {
+              if ((requestedType === 'bust' || requestedType === 'busttop' || requestedType === 'bustup2' || requestedType === 'upper' || requestedType === 'vzone' || requestedType === 'body') && rt.targetAngles) {
                 let dT = exactTarget.theta - rt.targetAngles.theta;
                 while (dT > Math.PI) dT -= Math.PI * 2;
                 while (dT < -Math.PI) dT += Math.PI * 2;
@@ -2746,9 +2831,9 @@ export default {
             const apparentHeight = result.useRealCam
               ? face.height
               : face.height * scaleRatio;
-            // 全身・上半身・バストアップは横幅も収める、Vゾーンは横幅に引っ張られすぎないよう係数を抑える
+            // 全身・上半身・バストアップ・バストアップ2は横幅も収める、Vゾーンは横幅に引っ張られすぎないよう係数を抑える
             let apparentSize = apparentHeight;
-            if ((requestedType === 'body' || requestedType === 'upper' || requestedType === 'busttop' || requestedType === 'vzone') && face.width > 0.02) {
+            if ((requestedType === 'body' || requestedType === 'upper' || requestedType === 'busttop' || requestedType === 'bustup2' || requestedType === 'vzone') && face.width > 0.02) {
               const apparentWidth = face.width * scaleRatio * (srcAspect / liveAspect);
               const widthFactor = requestedType === 'vzone' ? 0.72 : 1.0;
               apparentSize = Math.max(apparentHeight, apparentWidth * widthFactor);
@@ -4413,6 +4498,10 @@ export default {
 }
 
 .tuning-seg-7 {
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.tuning-seg-8 {
   grid-template-columns: repeat(4, 1fr);
 }
 
