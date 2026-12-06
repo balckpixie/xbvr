@@ -209,6 +209,27 @@
               >
                 自動ズーム {{ faceTrackAutoZoom ? 'ON' : 'OFF' }}
               </button>
+            </div>
+          </div>
+
+          <div class="zoom-tuning-label tuning-switch-row">
+            <span>AI画像認識 (ONNX)</span>
+            <div class="face-tuning-toggles">
+              <button
+                type="button"
+                class="face-mini-btn"
+                :class="{ 'is-active': aiUseOnnx }"
+                @click.stop="toggleAiUseOnnx"
+                title="ONNX(AI画像認識)の使用を切り替える"
+              >
+                AI画像認識 {{ aiUseOnnx ? 'ON' : 'OFF' }}
+              </button>
+            </div>
+          </div>
+
+          <div class="zoom-tuning-label tuning-switch-row">
+            <span>認識枠表示</span>
+            <div class="face-tuning-toggles">
               <button
                 type="button"
                 class="face-mini-btn"
@@ -218,8 +239,16 @@
               >
                 認識枠表示 {{ isPoseDebug ? 'ON' : 'OFF' }}
               </button>
+            </div>
+          </div>
+
+          <div
+            v-if="isFaceTracking && paneTrack[selectedTrackPane].detectedPersonCount >= 2"
+            class="zoom-tuning-label tuning-switch-row"
+          >
+            <span>人物切替</span>
+            <div class="face-tuning-toggles">
               <button
-                v-if="isFaceTracking && paneTrack[selectedTrackPane].detectedPersonCount >= 2"
                 type="button"
                 class="face-mini-btn is-active"
                 @click.stop="switchTrackedPerson(selectedTrackPane)"
@@ -232,7 +261,7 @@
 
           <div class="tuning-seg-row">
             <span class="tuning-sub-caption">追従ターゲット</span>
-            <div class="tuning-seg-group tuning-seg-8">
+            <div class="tuning-seg-group tuning-seg-7">
               <button
                 type="button"
                 class="face-mini-btn tuning-target-btn"
@@ -286,6 +315,7 @@
                 <span>Vゾーン</span>
               </button>
               <button
+                v-if="!aiUseOnnx"
                 type="button"
                 class="face-mini-btn tuning-target-btn"
                 :class="{ 'is-active': faceTrackTargetType === 'busttop' }"
@@ -300,6 +330,7 @@
                 <span>バストアップ</span>
               </button>
               <button
+                v-if="aiUseOnnx"
                 type="button"
                 class="face-mini-btn tuning-target-btn"
                 :class="{ 'is-active': faceTrackTargetType === 'bustup2' }"
@@ -315,6 +346,7 @@
                 <span>バストアップ2</span>
               </button>
               <button
+                v-if="!aiUseOnnx"
                 type="button"
                 class="face-mini-btn tuning-target-btn"
                 :class="{ 'is-active': faceTrackTargetType === 'upper' }"
@@ -327,6 +359,7 @@
                 <span>上半身</span>
               </button>
               <button
+                v-if="aiUseOnnx"
                 type="button"
                 class="face-mini-btn tuning-target-btn"
                 :class="{ 'is-active': faceTrackTargetType === 'upper2' }"
@@ -356,14 +389,6 @@
             <div v-if="faceTrackTargetType === 'bust' || faceTrackTargetType === 'vzone'" class="zoom-tuning-label">
               <span>{{ faceTrackTargetType === 'vzone' ? 'Vゾーン検出方式' : 'バスト検出方式' }}</span>
               <div class="face-tuning-toggles">
-                <button
-                  type="button"
-                  class="face-mini-btn"
-                  :class="{ 'is-active': currentEngineUseOnnx }"
-                  @click.stop="toggleBustEngine('onnx')"
-                >
-                  AI画像認識 {{ currentEngineUseOnnx ? 'ON' : 'OFF' }}
-                </button>
                 <button
                   type="button"
                   class="face-mini-btn"
@@ -572,6 +597,7 @@
 
           <!-- バストアップ(顔から胸まで)自動追従 -->
           <button
+            v-if="!aiUseOnnx"
             type="button"
             class="track-dock-btn"
             :class="{ 'is-active': paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'busttop' }"
@@ -587,6 +613,7 @@
 
           <!-- バストアップ2(骨格顔+ONNX胸)自動追従 -->
           <button
+            v-if="aiUseOnnx"
             type="button"
             class="track-dock-btn"
             :class="{ 'is-active': paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'bustup2' }"
@@ -603,6 +630,7 @@
 
           <!-- 上半身(バストアップ)自動追従 -->
           <button
+            v-if="!aiUseOnnx"
             type="button"
             class="track-dock-btn"
             :class="{ 'is-active': paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'upper' }"
@@ -617,6 +645,7 @@
 
           <!-- 上半身2(骨格顔+ONNX Vゾーン)自動追従 -->
           <button
+            v-if="aiUseOnnx"
             type="button"
             class="track-dock-btn"
             :class="{ 'is-active': paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'upper2' }"
@@ -1029,9 +1058,8 @@ function applyPartRatiosToPaneConfig (cfg, ratios) {
 
 function loadBustSettings () {
   const defaults = {
-    bustUseOnnx: true,
+    aiUseOnnx: true,
     bustUsePose: true,
-    vzoneUseOnnx: true,
     vzoneUsePose: true,
     bustVerticalOffset: 0.45,
     bustAutoOffset: true
@@ -1041,10 +1069,12 @@ function loadBustSettings () {
     if (!raw) return defaults;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return defaults;
+    const legacyOnnx = typeof parsed.bustUseOnnx === 'boolean'
+      ? parsed.bustUseOnnx
+      : (typeof parsed.vzoneUseOnnx === 'boolean' ? parsed.vzoneUseOnnx : defaults.aiUseOnnx);
     return {
-      bustUseOnnx: typeof parsed.bustUseOnnx === 'boolean' ? parsed.bustUseOnnx : defaults.bustUseOnnx,
+      aiUseOnnx: typeof parsed.aiUseOnnx === 'boolean' ? parsed.aiUseOnnx : legacyOnnx,
       bustUsePose: typeof parsed.bustUsePose === 'boolean' ? parsed.bustUsePose : defaults.bustUsePose,
-      vzoneUseOnnx: typeof parsed.vzoneUseOnnx === 'boolean' ? parsed.vzoneUseOnnx : defaults.vzoneUseOnnx,
       vzoneUsePose: typeof parsed.vzoneUsePose === 'boolean' ? parsed.vzoneUsePose : defaults.vzoneUsePose,
       bustVerticalOffset: typeof parsed.bustVerticalOffset === 'number'
         ? Math.max(0.15, Math.min(0.55, parsed.bustVerticalOffset))
@@ -1139,10 +1169,9 @@ export default {
       hasCustomDistLimits: savedZoomTuning.hasCustomDistLimits,
       activePane: 'left',
       isResizingSplit: false,
+      aiUseOnnx: savedBustSettings.aiUseOnnx,
       bustUsePose: savedBustSettings.bustUsePose,
-      bustUseOnnx: savedBustSettings.bustUseOnnx,
       vzoneUsePose: savedBustSettings.vzoneUsePose,
-      vzoneUseOnnx: savedBustSettings.vzoneUseOnnx,
       bustVerticalOffset: savedBustSettings.bustVerticalOffset,
       bustAutoOffset: savedBustSettings.bustAutoOffset,
       faceTrackAutoZoom: savedZoomTuning.faceTrackAutoZoom,
@@ -1204,16 +1233,13 @@ export default {
         }
       }
     },
+    aiUseOnnx() {
+      this.saveBustSettings();
+    },
     bustUsePose() {
       this.saveBustSettings();
     },
-    bustUseOnnx() {
-      this.saveBustSettings();
-    },
     vzoneUsePose() {
-      this.saveBustSettings();
-    },
-    vzoneUseOnnx() {
       this.saveBustSettings();
     },
     bustVerticalOffset() {
@@ -1310,9 +1336,6 @@ export default {
     },
     faceTrackBustMode() {
       return this.paneTrack[this.selectedTrackPane].bustMode;
-    },
-    currentEngineUseOnnx() {
-      return this.faceTrackTargetType === 'vzone' ? this.vzoneUseOnnx : this.bustUseOnnx;
     },
     currentEngineUsePose() {
       return this.faceTrackTargetType === 'vzone' ? this.vzoneUsePose : this.bustUsePose;
@@ -1653,10 +1676,9 @@ export default {
       this.faceTrackSpeed = 1.8;
       this.faceTrackZoomSpeed = 0.8;
       this.faceTrackZoomDeadzone = 0.05;
+      this.aiUseOnnx = true;
       this.bustUsePose = true;
-      this.bustUseOnnx = true;
       this.vzoneUsePose = true;
-      this.vzoneUseOnnx = true;
       this.bustVerticalOffset = 0.45;
       this.bustAutoOffset = true;
       this.saveBustSettings();
@@ -1785,9 +1807,8 @@ export default {
     saveBustSettings() {
       try {
         localStorage.setItem(BUST_SETTINGS_STORAGE_KEY, JSON.stringify({
-          bustUseOnnx: !!this.bustUseOnnx,
+          aiUseOnnx: !!this.aiUseOnnx,
           bustUsePose: !!this.bustUsePose,
-          vzoneUseOnnx: !!this.vzoneUseOnnx,
           vzoneUsePose: !!this.vzoneUsePose,
           bustVerticalOffset: Number(this.bustVerticalOffset) || 0.45,
           bustAutoOffset: !!this.bustAutoOffset
@@ -1864,19 +1885,31 @@ export default {
       }
       this.needsUpdate = true;
     },
+    toggleAiUseOnnx() {
+      this.aiUseOnnx = !this.aiUseOnnx;
+      ;['left', 'right'].forEach(p => {
+        const cfg = this.paneTrack[p];
+        if (!cfg) return;
+        if (this.aiUseOnnx) {
+          if (cfg.targetType === 'busttop') this.setFaceTrackTargetType('bustup2', p);
+          else if (cfg.targetType === 'upper') this.setFaceTrackTargetType('upper2', p);
+        } else {
+          if (cfg.targetType === 'bustup2') this.setFaceTrackTargetType('busttop', p);
+          else if (cfg.targetType === 'upper2') this.setFaceTrackTargetType('upper', p);
+        }
+        this.resetTrackingRuntimeState(p);
+      });
+      this.needsUpdate = true;
+    },
     toggleBustEngine(engine, targetType = this.faceTrackTargetType) {
+      if (engine === 'onnx') {
+        this.toggleAiUseOnnx();
+        return;
+      }
       if (targetType === 'vzone') {
-        if (engine === 'pose') {
-          this.vzoneUsePose = !this.vzoneUsePose;
-        } else {
-          this.vzoneUseOnnx = !this.vzoneUseOnnx;
-        }
+        this.vzoneUsePose = !this.vzoneUsePose;
       } else {
-        if (engine === 'pose') {
-          this.bustUsePose = !this.bustUsePose;
-        } else {
-          this.bustUseOnnx = !this.bustUseOnnx;
-        }
+        this.bustUsePose = !this.bustUsePose;
       }
       this.resetTrackingRuntimeState('left');
       this.resetTrackingRuntimeState('right');
@@ -2979,7 +3012,7 @@ export default {
         };
 
         // Step 0: デフォルト ONNX (AI画像認識) — バスト/Vゾーン追従かつ有効時はこちらを優先
-        const useOnnxForTarget = requestedType === 'vzone' ? this.vzoneUseOnnx : this.bustUseOnnx;
+        const useOnnxForTarget = this.aiUseOnnx;
         const usePoseForTarget = requestedType === 'vzone' ? this.vzoneUsePose : this.bustUsePose;
         const adaptiveOnnxInterval = (rt.stableDetectStreak >= 3 && cfg.bustMode !== 'recover' && !rt.initialSearchPending) ? 320 : 180;
         if ((requestedType === 'bust' || requestedType === 'vzone') && useOnnxForTarget && !rt.onnxUnavailable) {
@@ -5267,8 +5300,9 @@ export default {
 .face-tuning-toggles {
   display: inline-flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 5px;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
 }
 
 .face-mini-btn {
