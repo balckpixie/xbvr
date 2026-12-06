@@ -291,12 +291,10 @@
                 @click.stop="setFaceTrackTargetType('bust')"
               >
                 <svg class="tuning-target-svg" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-                  <path d="M2.2 6.8 C3.6 8.2 3.5 10.6 3.5 12.6 A4.5 4.8 0 0 0 11.4 15.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-                  <path d="M21.8 6.8 C20.4 8.2 20.5 10.6 20.5 12.6 A4.5 4.8 0 0 1 12.6 15.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-                  <path d="M7.5 10.1 A2.1 2.1 0 1 0 9.6 12.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
-                  <path d="M16.5 10.1 A2.1 2.1 0 1 1 14.4 12.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
-                  <circle cx="7.5" cy="12.2" r="0.85" fill="currentColor" />
-                  <circle cx="16.5" cy="12.2" r="0.85" fill="currentColor" />
+                  <path d="M6.2 6.4 A5.2 5.4 0 1 0 11.3 14.0" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="butt" />
+                  <path d="M17.8 6.4 A5.2 5.4 0 1 1 12.7 14.0" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="butt" />
+                  <circle cx="6.5" cy="13.2" r="1.5" fill="currentColor" opacity="0.82" />
+                  <circle cx="17.5" cy="13.2" r="1.5" fill="currentColor" opacity="0.82" />
                 </svg>
                 <span>バスト</span>
               </button>
@@ -588,12 +586,10 @@
             :title="`${dock.label ? dock.label + ': ' : ''}${paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'bust' ? 'バスト自動追従 ON (クリックでOFF)' : 'バスト自動追従 OFF (クリックでON)'}`"
           >
             <svg class="bust-icon-svg" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-              <path d="M2.2 6.8 C3.6 8.2 3.5 10.6 3.5 12.6 A4.5 4.8 0 0 0 11.4 15.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-              <path d="M21.8 6.8 C20.4 8.2 20.5 10.6 20.5 12.6 A4.5 4.8 0 0 1 12.6 15.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-              <path d="M7.5 10.1 A2.1 2.1 0 1 0 9.6 12.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
-              <path d="M16.5 10.1 A2.1 2.1 0 1 1 14.4 12.2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
-              <circle cx="7.5" cy="12.2" r="0.85" fill="currentColor" />
-              <circle cx="16.5" cy="12.2" r="0.85" fill="currentColor" />
+              <path d="M6.2 6.4 A5.2 5.4 0 1 0 11.3 14.0" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="butt" />
+              <path d="M17.8 6.4 A5.2 5.4 0 1 1 12.7 14.0" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="butt" />
+              <circle cx="6.5" cy="13.2" r="1.5" fill="currentColor" opacity="0.82" />
+              <circle cx="17.5" cy="13.2" r="1.5" fill="currentColor" opacity="0.82" />
             </svg>
           </button>
 
