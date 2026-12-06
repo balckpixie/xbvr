@@ -313,6 +313,7 @@
                 <span>Vゾーン</span>
               </button>
               <button
+                v-if="!aiUseOnnx"
                 type="button"
                 class="face-mini-btn tuning-target-btn"
                 :class="{ 'is-active': faceTrackTargetType === 'torso' }"
@@ -323,6 +324,26 @@
                   <path d="M10.2 2.4 L13.8 2.4 L13.9 3.6 C14.0 4.3 15.2 4.9 17.2 5.4 C19.0 5.9 19.6 7.5 18.8 9.6 C18.1 11.3 17.2 12.4 16.8 13.8 C16.5 15.0 17.2 16.6 18.1 18.2 C18.7 19.3 19.0 20.5 19.1 21.5 L4.9 21.5 C5.0 20.5 5.3 19.3 5.9 18.2 C6.8 16.6 7.5 15.0 7.2 13.8 C6.8 12.4 5.9 11.3 5.2 9.6 C4.4 7.5 5.0 5.9 6.8 5.4 C8.8 4.9 10.0 4.3 10.1 3.6 Z" fill="currentColor" />
                 </svg>
                 <span>トルソー</span>
+              </button>
+              <button
+                v-if="aiUseOnnx"
+                type="button"
+                class="face-mini-btn tuning-target-btn"
+                :class="{ 'is-active': faceTrackTargetType === 'torso' }"
+                @click.stop="setFaceTrackTargetType('torso')"
+                title="骨格+ONNX(胸/Vゾーン)で胸からVゾーンまで確実に収める"
+              >
+                <svg class="tuning-target-svg" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
+                  <defs>
+                    <mask id="torso-ai-cutout-tuning">
+                      <rect x="0" y="0" width="24" height="24" fill="white" />
+                      <text x="13.8" y="21.2" fill="black" stroke="black" stroke-width="2.4" stroke-linejoin="round" font-size="8.0" font-weight="900" font-family="sans-serif">AI</text>
+                    </mask>
+                  </defs>
+                  <path mask="url(#torso-ai-cutout-tuning)" d="M10.2 2.4 L13.8 2.4 L13.9 3.6 C14.0 4.3 15.2 4.9 17.2 5.4 C19.0 5.9 19.6 7.5 18.8 9.6 C18.1 11.3 17.2 12.4 16.8 13.8 C16.5 15.0 17.2 16.6 18.1 18.2 C18.7 19.3 19.0 20.5 19.1 21.5 L4.9 21.5 C5.0 20.5 5.3 19.3 5.9 18.2 C6.8 16.6 7.5 15.0 7.2 13.8 C6.8 12.4 5.9 11.3 5.2 9.6 C4.4 7.5 5.0 5.9 6.8 5.4 C8.8 4.9 10.0 4.3 10.1 3.6 Z" fill="currentColor" />
+                  <text x="13.8" y="21.2" fill="currentColor" font-size="8.0" font-weight="900" font-family="sans-serif">AI</text>
+                </svg>
+                <span>トルソーAI</span>
               </button>
               <button
                 v-if="!aiUseOnnx"
@@ -480,15 +501,15 @@
             <input
               type="range"
               class="zoom-tuning-slider"
-              min="0.15"
-              max="0.90"
+              :min="targetRatioBounds.min"
+              :max="targetRatioBounds.max"
               step="0.01"
               v-model.number="faceTrackTargetRatio"
             />
             <div class="face-ratio-hints">
-              <span>広め (15%)</span>
+              <span>広め ({{ Math.round(targetRatioBounds.min * 100) }}%)</span>
               <span>{{ targetRatioStandardLabel }}</span>
-              <span>アップ (90%)</span>
+              <span>アップ ({{ Math.round(targetRatioBounds.max * 100) }}%)</span>
             </div>
           </div>
 
@@ -631,6 +652,7 @@
 
           <!-- トルソー(胸〜Vゾーン)自動追従 -->
           <button
+            v-if="!aiUseOnnx"
             type="button"
             class="track-dock-btn"
             :class="{ 'is-active': paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'torso' }"
@@ -639,6 +661,27 @@
           >
             <svg class="bust-icon-svg" viewBox="0 0 24 24" width="26" height="26" aria-hidden="true">
               <path d="M10.2 2.4 L13.8 2.4 L13.9 3.6 C14.0 4.3 15.2 4.9 17.2 5.4 C19.0 5.9 19.6 7.5 18.8 9.6 C18.1 11.3 17.2 12.4 16.8 13.8 C16.5 15.0 17.2 16.6 18.1 18.2 C18.7 19.3 19.0 20.5 19.1 21.5 L4.9 21.5 C5.0 20.5 5.3 19.3 5.9 18.2 C6.8 16.6 7.5 15.0 7.2 13.8 C6.8 12.4 5.9 11.3 5.2 9.6 C4.4 7.5 5.0 5.9 6.8 5.4 C8.8 4.9 10.0 4.3 10.1 3.6 Z" fill="currentColor" />
+            </svg>
+          </button>
+
+          <!-- トルソーAI(骨格+ONNX)自動追従 -->
+          <button
+            v-if="aiUseOnnx"
+            type="button"
+            class="track-dock-btn"
+            :class="{ 'is-active': paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'torso' }"
+            @click.stop="toggleTrackingMode('torso', dock.pane)"
+            :title="`${dock.label ? dock.label + ': ' : ''}${paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'torso' ? 'トルソーAI自動追従 ON (クリックでOFF)' : 'トルソーAI自動追従 OFF (クリックでON)'}`"
+          >
+            <svg class="bust-icon-svg" viewBox="0 0 24 24" width="26" height="26" aria-hidden="true">
+              <defs>
+                <mask :id="`torso-ai-cutout-${dock.pane}`">
+                  <rect x="0" y="0" width="24" height="24" fill="white" />
+                  <text x="13.8" y="21.2" fill="black" stroke="black" stroke-width="2.4" stroke-linejoin="round" font-size="8.0" font-weight="900" font-family="sans-serif">AI</text>
+                </mask>
+              </defs>
+              <path :mask="`url(#torso-ai-cutout-${dock.pane})`" d="M10.2 2.4 L13.8 2.4 L13.9 3.6 C14.0 4.3 15.2 4.9 17.2 5.4 C19.0 5.9 19.6 7.5 18.8 9.6 C18.1 11.3 17.2 12.4 16.8 13.8 C16.5 15.0 17.2 16.6 18.1 18.2 C18.7 19.3 19.0 20.5 19.1 21.5 L4.9 21.5 C5.0 20.5 5.3 19.3 5.9 18.2 C6.8 16.6 7.5 15.0 7.2 13.8 C6.8 12.4 5.9 11.3 5.2 9.6 C4.4 7.5 5.0 5.9 6.8 5.4 C8.8 4.9 10.0 4.3 10.1 3.6 Z" fill="currentColor" />
+              <text x="13.8" y="21.2" fill="currentColor" font-size="8.0" font-weight="900" font-family="sans-serif">AI</text>
             </svg>
           </button>
 
@@ -1088,13 +1131,36 @@ function createDefaultPartRatios () {
   };
 }
 
+const PART_RATIO_BOUNDS = {
+  torso: { min: 0.65, max: 1.08 },
+  busttop: { min: 0.62, max: 1.08 },
+  bustup2: { min: 0.65, max: 1.08 },
+  upper: { min: 0.70, max: 1.08 },
+  upper2: { min: 0.72, max: 1.08 },
+  body: { min: 0.80, max: 1.08 }
+};
+
+function getPartRatioBounds (type) {
+  return PART_RATIO_BOUNDS[type] || { min: 0.15, max: 0.90 };
+}
+
+const RATIO_FIELD_TO_TYPE = {
+  ratioTorso: 'torso',
+  ratioBustTop: 'busttop',
+  ratioBustUp2: 'bustup2',
+  ratioUpper: 'upper',
+  ratioUpper2: 'upper2',
+  ratioBody: 'body'
+};
+
 function sanitizePartRatios (src, fallback) {
   const out = { ...fallback };
   if (!src || typeof src !== 'object') return out;
   Object.keys(fallback).forEach(k => {
     const num = Number(src[k]);
     if (Number.isFinite(num)) {
-      out[k] = Math.max(0.15, Math.min(0.90, num));
+      const bounds = getPartRatioBounds(RATIO_FIELD_TO_TYPE[k]);
+      out[k] = Math.max(bounds.min, Math.min(bounds.max, num));
     }
   });
   return out;
@@ -1398,13 +1464,17 @@ export default {
         this.paneTrack[this.selectedTrackPane].targetType = val;
       }
     },
+    targetRatioBounds() {
+      return getPartRatioBounds(this.faceTrackTargetType);
+    },
     faceTrackTargetRatio: {
       get() {
         return this.paneTrack[this.selectedTrackPane].targetRatio;
       },
       set(val) {
         const cfg = this.paneTrack[this.selectedTrackPane];
-        const ratio = Math.max(0.15, Math.min(0.90, Number(val) || 0.45));
+        const bounds = getPartRatioBounds(cfg.targetType);
+        const ratio = Math.max(bounds.min, Math.min(bounds.max, Number(val) || 0.45));
         cfg.targetRatio = ratio;
         this.syncRatioToTypeField(cfg, cfg.targetType, ratio);
         this.savePartZoomRatios();
@@ -1441,7 +1511,7 @@ export default {
       if (this.faceTrackTargetType === 'body') return '全身サイズ目標 (ズーム率)';
       if (this.faceTrackTargetType === 'upper2') return '上半身AIサイズ目標 (ズーム率)';
       if (this.faceTrackTargetType === 'upper') return '上半身サイズ目標 (ズーム率)';
-      if (this.faceTrackTargetType === 'torso') return 'トルソーサイズ目標 (ズーム率)';
+      if (this.faceTrackTargetType === 'torso') return this.aiUseOnnx ? 'トルソーAIサイズ目標 (ズーム率)' : 'トルソーサイズ目標 (ズーム率)';
       if (this.faceTrackTargetType === 'bustup2') return 'バストアップAIサイズ目標 (ズーム率)';
       if (this.faceTrackTargetType === 'busttop') return 'バストアップサイズ目標 (ズーム率)';
       if (this.faceTrackTargetType === 'vzone') return 'Vゾーンサイズ目標 (ズーム率)';
@@ -1873,7 +1943,7 @@ export default {
         body: '全身追従',
         upper2: '上半身AI追従',
         upper: '上半身追従',
-        torso: 'トルソー追従',
+        torso: this.aiUseOnnx ? 'トルソーAI追従' : 'トルソー追従',
         bustup2: 'バストアップAI追従',
         busttop: 'バストアップ追従',
         vzone: 'Vゾーン追従'
@@ -3777,7 +3847,8 @@ export default {
               ? apparentSize
               : rt.smoothHeight * 0.62 + apparentSize * 0.38;
 
-            const targetRatio = Math.max(0.15, Math.min(0.90, Number(cfg.targetRatio) || 0.45));
+            const ratioBounds = getPartRatioBounds(requestedType);
+            const targetRatio = Math.max(ratioBounds.min, Math.min(ratioBounds.max, Number(cfg.targetRatio) || 0.45));
             const baseDeadzone = Math.max(0.03, Math.min(0.25, Number(this.faceTrackZoomDeadzone) || 0.05));
             const isFaceOrMouth = requestedType === 'face' || requestedType === 'mouth';
             const deadzone = isFaceOrMouth ? Math.min(baseDeadzone, 0.05) : baseDeadzone;
