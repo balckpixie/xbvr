@@ -3818,8 +3818,8 @@ export default {
             }
           }
 
-          // ROI 追従中および一時的顔アップフォールバック中はサイズ揺れや過ズームを防ぐため自動ズーム更新をホールド
-          if (!result.useRealCam && !result.isFaceFallback && this.faceTrackAutoZoom && face.height > 0.01) {
+          // ROI 追従中および一時的顔アップフォールバック中、ホイールズーム補間中は自動ズーム更新をホールド
+          if (!result.useRealCam && !result.isFaceFallback && this.faceTrackAutoZoom && face.height > 0.01 && now >= (rt.wheelZoomBoostUntil || 0)) {
             // 広角検出時は実カメラFOVでの見かけサイズへ換算してから平滑化
             const liveAspect = liveCam ? Math.max(0.4, liveCam.aspect || 1) : 1;
             const srcAspect = Math.max(0.4, sourceCam.aspect || 1);
@@ -3977,20 +3977,28 @@ export default {
         }
       }
 
-      if ((this.faceTrackAutoZoom || cfg.bustMode === 'recover') && typeof rt.targetDist === 'number') {
+      const isWheelZoomActive = now < (rt.wheelZoomBoostUntil || 0);
+
+      if ((this.faceTrackAutoZoom || cfg.bustMode === 'recover' || isWheelZoomActive) && typeof rt.targetDist === 'number') {
         const offset = new THREE.Vector3().subVectors(cam.position, ctrl.target);
         const spherical = new THREE.Spherical().setFromVector3(offset);
         const minD = Math.max(10, Number(this.tuningMinDist) || 10);
         const maxD = Math.max(minD + 10, Number(this.tuningMaxDist) || 1200);
         const clampedTargetDist = Math.max(minD, Math.min(maxD, rt.targetDist));
         const diffDist = clampedTargetDist - spherical.radius;
-        if (Math.abs(diffDist) > 1.5) {
-          const uDist = Math.min(1, Math.abs(diffDist) / 250);
-          const adaptiveDistGain = 0.30 + 1.25 * Math.pow(uDist, 1.25);
-          const baseZoomSpeed = Math.max(0.2, Math.min(3.0, Number(this.faceTrackZoomSpeed) || 0.8));
-          const distAlpha = 1 - Math.exp(-baseZoomSpeed * adaptiveDistGain * dt);
-          const maxDistStep = (60 + baseZoomSpeed * 180) * dt;
-          const stepDist = Math.sign(diffDist) * Math.min(Math.abs(diffDist * distAlpha), maxDistStep);
+        if (Math.abs(diffDist) > (isWheelZoomActive ? 0.5 : 1.5)) {
+          let stepDist;
+          if (isWheelZoomActive) {
+            const wheelAlpha = 1 - Math.exp(-16 * dt);
+            stepDist = diffDist * wheelAlpha;
+          } else {
+            const uDist = Math.min(1, Math.abs(diffDist) / 250);
+            const adaptiveDistGain = 0.30 + 1.25 * Math.pow(uDist, 1.25);
+            const baseZoomSpeed = Math.max(0.2, Math.min(3.0, Number(this.faceTrackZoomSpeed) || 0.8));
+            const distAlpha = 1 - Math.exp(-baseZoomSpeed * adaptiveDistGain * dt);
+            const maxDistStep = (60 + baseZoomSpeed * 180) * dt;
+            stepDist = Math.sign(diffDist) * Math.min(Math.abs(diffDist * distAlpha), maxDistStep);
+          }
 
           spherical.radius = Math.max(minD, Math.min(maxD, spherical.radius + stepDist));
           offset.setFromSpherical(spherical);
@@ -4003,18 +4011,24 @@ export default {
         }
       }
 
-      if ((this.faceTrackAutoZoom || cfg.bustMode === 'recover') && typeof rt.targetFov === 'number') {
+      if ((this.faceTrackAutoZoom || cfg.bustMode === 'recover' || isWheelZoomActive) && typeof rt.targetFov === 'number') {
         const diffFov = rt.targetFov - cam.fov;
         const fovDist = Math.abs(diffFov);
-        if (fovDist > 0.15) {
-          // ズームも距離に応じた緩やかな加減速＋最大変化速度制限
-          const uFov = Math.min(1, fovDist / 25);
-          const adaptiveZoomGain = 0.28 + 1.15 * Math.pow(uFov, 1.3);
-          const baseZoomSpeed = Math.max(0.2, Math.min(3.0, Number(this.faceTrackZoomSpeed) || 0.8));
-          const zoomSpeed = cfg.bustMode === 'recover' ? Math.max(1.5, baseZoomSpeed) : baseZoomSpeed;
-          const fovAlpha = 1 - Math.exp(-zoomSpeed * adaptiveZoomGain * dt);
-          const maxFovStep = (4 + zoomSpeed * 8) * dt;
-          const stepFov = Math.sign(diffFov) * Math.min(Math.abs(diffFov * fovAlpha), maxFovStep);
+        if (fovDist > (isWheelZoomActive ? 0.05 : 0.15)) {
+          let stepFov;
+          if (isWheelZoomActive) {
+            const wheelAlpha = 1 - Math.exp(-16 * dt);
+            stepFov = diffFov * wheelAlpha;
+          } else {
+            // ズームも距離に応じた緩やかな加減速＋最大変化速度制限
+            const uFov = Math.min(1, fovDist / 25);
+            const adaptiveZoomGain = 0.28 + 1.15 * Math.pow(uFov, 1.3);
+            const baseZoomSpeed = Math.max(0.2, Math.min(3.0, Number(this.faceTrackZoomSpeed) || 0.8));
+            const zoomSpeed = cfg.bustMode === 'recover' ? Math.max(1.5, baseZoomSpeed) : baseZoomSpeed;
+            const fovAlpha = 1 - Math.exp(-zoomSpeed * adaptiveZoomGain * dt);
+            const maxFovStep = (4 + zoomSpeed * 8) * dt;
+            stepFov = Math.sign(diffFov) * Math.min(Math.abs(diffFov * fovAlpha), maxFovStep);
+          }
 
           cam.fov = Math.max(this.minFov, Math.min(this.maxFov, cam.fov + stepFov));
           cam.updateProjectionMatrix();
@@ -4463,13 +4477,14 @@ export default {
         this.currentFov = cam.fov;
         this.needsUpdate = true;
       } else if (this.paneTrack[this.activePane] && this.paneTrack[this.activePane].enabled) {
-        // 追従モード有効時の通常ホイール操作：各追従モードのズーム率を変更し即座にカメラへ反映
+        // 追従モード有効時の通常ホイール操作：各追従モードのズーム率を変更し滑らかかつ高レスポンスに補間
         event.preventDefault();
         event.stopPropagation();
         ctrl.enableZoom = false;
 
         const pane = this.activePane;
         const cfg = this.paneTrack[pane];
+        const rt = this.paneRuntime && this.paneRuntime[pane];
         const bounds = getPartRatioBounds(cfg.targetType);
         const currentRatio = Number(cfg.targetRatio);
         const baseRatio = Number.isFinite(currentRatio) ? currentRatio : bounds.min;
@@ -4483,13 +4498,17 @@ export default {
           this.syncRatioToTypeField(cfg, cfg.targetType, nextRatio);
           this.savePartZoomRatios();
 
+          const refFov = (rt && typeof rt.targetFov === 'number') ? rt.targetFov : cam.fov;
+          let nextTargetDist = null;
+          let nextTargetFov = refFov;
+
           if (this.isDistortionCorrected) {
             const baseFov = Math.max(this.minFov, Math.min(this.maxFov, Number(this.correctedFov) || 50));
             const baseTan = Math.tan((baseFov * Math.PI) / 360);
-            const liveTan = Math.tan((cam.fov * Math.PI) / 360);
-            const offset = new THREE.Vector3().subVectors(cam.position, ctrl.target);
-            const spherical = new THREE.Spherical().setFromVector3(offset);
-            const curDist = spherical.radius;
+            const liveTan = Math.tan((refFov * Math.PI) / 360);
+            const curDist = (rt && typeof rt.targetDist === 'number')
+              ? rt.targetDist
+              : cam.position.distanceTo(ctrl.target);
             const minD = Math.max(10, Number(this.tuningMinDist) || 10);
             const maxD = Math.max(minD + 10, Number(this.tuningMaxDist) || 1200);
 
@@ -4501,48 +4520,34 @@ export default {
             const maxDistZoom = 1100 / (1000 + minD);
             const minDistZoom = 1100 / (1000 + maxD);
 
-            let nextDist = curDist;
-            let nextFov = cam.fov;
             if (targetTotalZoom >= minDistZoom && targetTotalZoom <= maxDistZoom) {
-              nextDist = Math.max(minD, Math.min(maxD, 1100 / targetTotalZoom - 1000));
-              nextFov = baseFov;
+              nextTargetDist = Math.max(minD, Math.min(maxD, 1100 / targetTotalZoom - 1000));
+              nextTargetFov = baseFov;
             } else if (targetTotalZoom > maxDistZoom) {
-              nextDist = minD;
+              nextTargetDist = minD;
               const neededFovZoom = targetTotalZoom / maxDistZoom;
               const desiredTan = baseTan / Math.max(1e-4, neededFovZoom);
-              nextFov = Math.max(this.minFov, Math.min(this.maxFov, (2 * Math.atan(desiredTan) * 180) / Math.PI));
+              nextTargetFov = Math.max(this.minFov, Math.min(this.maxFov, (2 * Math.atan(desiredTan) * 180) / Math.PI));
             } else {
-              nextDist = maxD;
+              nextTargetDist = maxD;
               const neededFovZoom = targetTotalZoom / minDistZoom;
               const desiredTan = baseTan / Math.max(1e-4, neededFovZoom);
-              nextFov = Math.max(this.minFov, Math.min(this.maxFov, (2 * Math.atan(desiredTan) * 180) / Math.PI));
+              nextTargetFov = Math.max(this.minFov, Math.min(this.maxFov, (2 * Math.atan(desiredTan) * 180) / Math.PI));
             }
-
-            spherical.radius = nextDist;
-            offset.setFromSpherical(spherical);
-            cam.position.copy(ctrl.target).add(offset);
-            cam.lookAt(ctrl.target);
-            cam.fov = nextFov;
-            cam.updateProjectionMatrix();
-            this.currentDistance = Math.round(nextDist);
-            this.currentFov = nextFov;
           } else {
-            const liveTan = Math.tan((cam.fov * Math.PI) / 360);
+            const liveTan = Math.tan((refFov * Math.PI) / 360);
             const desiredTan = liveTan / ratioScale;
-            const nextFov = Math.max(this.minFov, Math.min(this.maxFov, (2 * Math.atan(desiredTan) * 180) / Math.PI));
-            cam.fov = nextFov;
-            cam.updateProjectionMatrix();
-            this.currentFov = nextFov;
+            nextTargetFov = Math.max(this.minFov, Math.min(this.maxFov, (2 * Math.atan(desiredTan) * 180) / Math.PI));
           }
 
-          const rt = this.paneRuntime && this.paneRuntime[pane];
           if (rt) {
             if (typeof rt.smoothHeight === 'number') {
               rt.smoothHeight *= ratioScale;
             }
-            rt.targetFov = null;
-            rt.targetDist = null;
+            rt.targetDist = nextTargetDist;
+            rt.targetFov = nextTargetFov;
             rt.zoomTriggerCount = 0;
+            rt.wheelZoomBoostUntil = performance.now() + 320;
           }
           this.needsUpdate = true;
         }
