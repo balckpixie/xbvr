@@ -5177,8 +5177,8 @@ export default {
 }
 
 .track-dock-btn {
-  width: 36px;
-  height: 36px;
+  width: 38px;
+  height: 38px;
   padding: 0;
   border: 1px solid transparent;
   border-radius: 10px;
@@ -5192,12 +5192,12 @@ export default {
 }
 
 .track-dock-btn .material-icons {
-  font-size: 21px;
+  font-size: 25px;
 }
 
 .track-dock-btn .bust-icon-svg {
-  width: 21px;
-  height: 21px;
+  width: 26px;
+  height: 26px;
 }
 
 .track-dock-btn:hover {
@@ -5356,8 +5356,8 @@ export default {
 
 .tuning-target-svg {
   display: block;
-  width: 18px;
-  height: 18px;
+  width: 24px;
+  height: 24px;
 }
 
 .tuning-subcard {
