@@ -1351,7 +1351,11 @@ export default {
         controlsRight: null,
         detectCamera: null,
         animationId: null,
-        videoTexture: null // テクスチャ更新用に保持
+        videoTexture: null, // テクスチャ更新用に保持
+        hasNewVideoFrame: true,
+        lastRenderedVideoTime: -1,
+        videoFrameCallbackId: null,
+        renderSize: null
       },
       resizeObserver: null,
       //for Sprite
@@ -1576,6 +1580,11 @@ export default {
   methods: {
     dispose() {
       cancelAnimationFrame(this.vr.animationId);
+      const video = this.$refs.vrVideo;
+      if (video && this.vr.videoFrameCallbackId != null && typeof video.cancelVideoFrameCallback === 'function') {
+        try { video.cancelVideoFrameCallback(this.vr.videoFrameCallbackId); } catch (e) {}
+        this.vr.videoFrameCallbackId = null;
+      }
       this.stopSplitResize();
       if (this.vr.controls) {
         this.vr.controls.dispose();
@@ -1625,8 +1634,12 @@ export default {
       this.vr.renderer = new THREE.WebGLRenderer({
         canvas,
         antialias: false, // ここをfalseにする
+        depth: false,
+        stencil: false,
+        powerPreference: 'high-performance',
         precision: 'mediump' // 'highp'（高精度）から'mediump'（中精度）へ下げる
       });
+      this.vr.renderer.sortObjects = false;
 
       //this.vr.renderer.setPixelRatio(window.devicePixelRatio);
       this.vr.renderer.setPixelRatio(1.0);
@@ -4164,6 +4177,26 @@ export default {
       this.vr.scene.add(this.vr.rearMesh);
 
       this.vr.commonMaterial = material;
+      this.startVideoFrameWatcher();
+    },
+
+    startVideoFrameWatcher() {
+      const video = this.$refs.vrVideo;
+      if (!video || typeof video.requestVideoFrameCallback !== 'function') return;
+      if (this.vr.videoFrameCallbackId != null) {
+        try { video.cancelVideoFrameCallback(this.vr.videoFrameCallbackId); } catch (e) {}
+        this.vr.videoFrameCallbackId = null;
+      }
+      const onVideoFrame = () => {
+        this.vr.hasNewVideoFrame = true;
+        const v = this.$refs.vrVideo;
+        if (v && typeof v.requestVideoFrameCallback === 'function') {
+          this.vr.videoFrameCallbackId = v.requestVideoFrameCallback(onVideoFrame);
+        } else {
+          this.vr.videoFrameCallbackId = null;
+        }
+      };
+      this.vr.videoFrameCallbackId = video.requestVideoFrameCallback(onVideoFrame);
     },
 
     updateVideoSource(file) {
@@ -4714,13 +4747,29 @@ export default {
       const video = this.$refs.vrVideo;
       const isVideoPlaying = video && !video.paused;
 
-      // シンプルな実装：動画が動いている時だけレンダリング
+      // 動画フレーム未更新かつカメラ静止時は重複 WebGL レンダリングをスキップ（高リフレッシュレート環境でのGPU負荷軽減）
       if (isVideoPlaying || this.needsUpdate) {
         if (this.isAnyPaneTracking) {
           this.applyFaceTrackingStep();
         }
         if (this.vr.controls) this.vr.controls.update();
         if (this.doubleAngle && this.vr.controlsRight) this.vr.controlsRight.update();
+
+        const hasRvfc = Boolean(video && typeof video.requestVideoFrameCallback === 'function');
+        const videoFrameUpdated = Boolean(
+          isVideoPlaying && (
+            hasRvfc
+              ? this.vr.hasNewVideoFrame
+              : (video.currentTime !== this.vr.lastRenderedVideoTime)
+          )
+        );
+        if (!videoFrameUpdated && !this.needsUpdate) {
+          return;
+        }
+        if (videoFrameUpdated) {
+          this.vr.hasNewVideoFrame = false;
+          this.vr.lastRenderedVideoTime = video.currentTime;
+        }
 
         const activeCam = this.getActiveCamera();
         const activeCtrl = this.getActiveControls();
@@ -4731,7 +4780,10 @@ export default {
           }
         }
 
-        const size = new THREE.Vector2();
+        if (!this.vr.renderSize) {
+          this.vr.renderSize = new THREE.Vector2();
+        }
+        const size = this.vr.renderSize;
         this.vr.renderer.getSize(size);
         const w = size.x;
         const h = size.y;
@@ -5207,13 +5259,12 @@ export default {
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: rgba(56, 189, 248, 0.35) transparent;
-  background: rgba(13, 19, 27, 0.66);
+  background: rgba(13, 19, 27, 0.86);
   border: 1px solid rgba(56, 189, 248, 0.34);
   border-radius: 12px;
   padding: 12px 14px;
   color: #e2e8f0;
   font-size: 12px;
-  backdrop-filter: blur(8px);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
 }
 
@@ -5439,6 +5490,7 @@ export default {
 
 .track-edge-stack.vr-controls-hide {
   opacity: 0;
+  visibility: hidden;
 }
 
 .track-edge-dock {
@@ -5448,9 +5500,8 @@ export default {
   gap: 6px;
   padding: 6px;
   border-radius: 14px;
-  background: rgba(13, 19, 27, 0.58);
+  background: rgba(13, 19, 27, 0.80);
   border: 1px solid rgba(148, 163, 184, 0.28);
-  backdrop-filter: blur(8px);
   box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42);
   pointer-events: auto;
 }
@@ -5465,9 +5516,8 @@ export default {
   height: 44px;
   padding: 0;
   border-radius: 12px;
-  background: rgba(13, 19, 27, 0.58);
+  background: rgba(13, 19, 27, 0.80);
   border: 1px solid rgba(148, 163, 184, 0.28);
-  backdrop-filter: blur(8px);
   box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42);
   color: rgba(241, 245, 249, 0.88);
   cursor: pointer;
@@ -5580,7 +5630,7 @@ export default {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  background: rgba(15, 23, 30, 0.82);
+  background: rgba(15, 23, 30, 0.88);
   border: 1px solid rgba(148, 163, 184, 0.45);
   border-radius: 999px;
   padding: 4px 10px;
@@ -5588,7 +5638,6 @@ export default {
   font-size: 11px;
   font-weight: 600;
   cursor: pointer;
-  backdrop-filter: blur(4px);
 }
 
 .pane-select-group {
