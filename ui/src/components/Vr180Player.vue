@@ -4463,7 +4463,7 @@ export default {
         this.currentFov = cam.fov;
         this.needsUpdate = true;
       } else if (this.paneTrack[this.activePane] && this.paneTrack[this.activePane].enabled) {
-        // 追従モード有効時の通常ホイール操作：各追従モードのズーム率を変更
+        // 追従モード有効時の通常ホイール操作：各追従モードのズーム率を変更し即座にカメラへ反映
         event.preventDefault();
         event.stopPropagation();
         ctrl.enableZoom = false;
@@ -4473,19 +4473,79 @@ export default {
         const bounds = getPartRatioBounds(cfg.targetType);
         const currentRatio = Number(cfg.targetRatio);
         const baseRatio = Number.isFinite(currentRatio) ? currentRatio : bounds.min;
-        const step = 0.03;
+        const step = 0.05;
         const rawNext = event.deltaY < 0 ? baseRatio + step : baseRatio - step;
         const nextRatio = Math.round(Math.min(bounds.max, Math.max(bounds.min, rawNext)) * 100) / 100;
 
-        cfg.targetRatio = nextRatio;
-        this.syncRatioToTypeField(cfg, cfg.targetType, nextRatio);
-        this.savePartZoomRatios();
+        if (nextRatio !== baseRatio) {
+          const ratioScale = nextRatio / Math.max(0.05, baseRatio);
+          cfg.targetRatio = nextRatio;
+          this.syncRatioToTypeField(cfg, cfg.targetType, nextRatio);
+          this.savePartZoomRatios();
 
-        const rt = this.paneRuntime && this.paneRuntime[pane];
-        if (rt) {
-          rt.zoomTriggerCount = 0;
+          if (this.isDistortionCorrected) {
+            const baseFov = Math.max(this.minFov, Math.min(this.maxFov, Number(this.correctedFov) || 50));
+            const baseTan = Math.tan((baseFov * Math.PI) / 360);
+            const liveTan = Math.tan((cam.fov * Math.PI) / 360);
+            const offset = new THREE.Vector3().subVectors(cam.position, ctrl.target);
+            const spherical = new THREE.Spherical().setFromVector3(offset);
+            const curDist = spherical.radius;
+            const minD = Math.max(10, Number(this.tuningMinDist) || 10);
+            const maxD = Math.max(minD + 10, Number(this.tuningMaxDist) || 1200);
+
+            const curFovZoom = baseTan / Math.max(1e-4, liveTan);
+            const curDistZoom = 1100 / (1000 + Math.max(10, curDist));
+            const curTotalZoom = curFovZoom * curDistZoom;
+            const targetTotalZoom = curTotalZoom * ratioScale;
+
+            const maxDistZoom = 1100 / (1000 + minD);
+            const minDistZoom = 1100 / (1000 + maxD);
+
+            let nextDist = curDist;
+            let nextFov = cam.fov;
+            if (targetTotalZoom >= minDistZoom && targetTotalZoom <= maxDistZoom) {
+              nextDist = Math.max(minD, Math.min(maxD, 1100 / targetTotalZoom - 1000));
+              nextFov = baseFov;
+            } else if (targetTotalZoom > maxDistZoom) {
+              nextDist = minD;
+              const neededFovZoom = targetTotalZoom / maxDistZoom;
+              const desiredTan = baseTan / Math.max(1e-4, neededFovZoom);
+              nextFov = Math.max(this.minFov, Math.min(this.maxFov, (2 * Math.atan(desiredTan) * 180) / Math.PI));
+            } else {
+              nextDist = maxD;
+              const neededFovZoom = targetTotalZoom / minDistZoom;
+              const desiredTan = baseTan / Math.max(1e-4, neededFovZoom);
+              nextFov = Math.max(this.minFov, Math.min(this.maxFov, (2 * Math.atan(desiredTan) * 180) / Math.PI));
+            }
+
+            spherical.radius = nextDist;
+            offset.setFromSpherical(spherical);
+            cam.position.copy(ctrl.target).add(offset);
+            cam.lookAt(ctrl.target);
+            cam.fov = nextFov;
+            cam.updateProjectionMatrix();
+            this.currentDistance = Math.round(nextDist);
+            this.currentFov = nextFov;
+          } else {
+            const liveTan = Math.tan((cam.fov * Math.PI) / 360);
+            const desiredTan = liveTan / ratioScale;
+            const nextFov = Math.max(this.minFov, Math.min(this.maxFov, (2 * Math.atan(desiredTan) * 180) / Math.PI));
+            cam.fov = nextFov;
+            cam.updateProjectionMatrix();
+            this.currentFov = nextFov;
+          }
+
+          const rt = this.paneRuntime && this.paneRuntime[pane];
+          if (rt) {
+            if (typeof rt.smoothHeight === 'number') {
+              rt.smoothHeight *= ratioScale;
+            }
+            rt.targetFov = null;
+            rt.targetDist = null;
+            rt.zoomTriggerCount = 0;
+          }
+          this.needsUpdate = true;
         }
-        this.needsUpdate = true;
       } else {
         // Ctrlが押されていない場合は OrbitControls のズーム（距離移動）を有効にする
         // 初期距離(dist=100)付近では zoomSpeed を大きくし、終盤(dist>=700)で 2.0 に近づける
