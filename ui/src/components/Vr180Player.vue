@@ -4454,6 +4454,12 @@ export default {
     },
 
     onDocumentMouseWheel(event) {
+      // 追従モード選択アイコン上のホイール操作は各ドック側のモード切替ハンドラへ委譲
+      const targetEl = event.target && event.target.nodeType === 3 ? event.target.parentElement : event.target;
+      if (targetEl && typeof targetEl.closest === 'function' && targetEl.closest('.track-edge-dock')) {
+        return;
+      }
+
       // 右クリック押下中のホイール操作：前後に10秒単位でスキップ
       if ((event.buttons & 2) !== 0) {
         event.preventDefault();
