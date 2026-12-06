@@ -2966,6 +2966,18 @@ export default {
           return res ? { box: res, useRealCam: false } : null;
         }
 
+        const isBlockedOnnxCandidate = (box) => {
+          if (!box) return true;
+          if (sideConstraint) {
+            if (sideConstraint.side === 'left' && box.cx > sideConstraint.boundaryX + 0.04) return true;
+            if (sideConstraint.side === 'right' && box.cx < sideConstraint.boundaryX - 0.04) return true;
+          }
+          if (avoidCenter && Math.hypot(box.cx - avoidCenter.cx, box.cy - avoidCenter.cy) < 0.20) {
+            return true;
+          }
+          return false;
+        };
+
         // Step 0: デフォルト ONNX (AI画像認識) — バスト/Vゾーン追従かつ有効時はこちらを優先
         const useOnnxForTarget = requestedType === 'vzone' ? this.vzoneUseOnnx : this.bustUseOnnx;
         const usePoseForTarget = requestedType === 'vzone' ? this.vzoneUsePose : this.bustUsePose;
@@ -2979,6 +2991,10 @@ export default {
                 ? await detectBestVzone(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint)
                 : await detectBestBust(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint);
               if (onnxResult) {
+                if (isBlockedOnnxCandidate(onnxResult)) {
+                  rt.onnxMissCount += 1;
+                  return { box: onnxResult, useRealCam: false };
+                }
                 cfg.bustMode = 'onnx';
                 rt.poseMissCount = 0;
                 rt.onnxMissCount = 0;
@@ -3047,7 +3063,7 @@ export default {
                 : Promise.resolve(undefined)
             ]);
             if (onnxVzoneRes !== undefined) {
-              if (onnxVzoneRes) {
+              if (onnxVzoneRes && !isBlockedOnnxCandidate(onnxVzoneRes)) {
                 rt.lastOnnxVzoneBox = onnxVzoneRes;
                 rt.lastOnnxVzoneBoxAt = now;
               } else if (now - rt.lastOnnxVzoneBoxAt > 500) {
@@ -3094,7 +3110,7 @@ export default {
                 : Promise.resolve(undefined)
             ]);
             if (onnxBustRes !== undefined) {
-              if (onnxBustRes) {
+              if (onnxBustRes && !isBlockedOnnxCandidate(onnxBustRes)) {
                 rt.lastOnnxBustBox = onnxBustRes;
                 rt.lastOnnxBustBoxAt = now;
               } else if (now - rt.lastOnnxBustBoxAt > 500) {

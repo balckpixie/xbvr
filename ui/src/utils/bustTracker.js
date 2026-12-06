@@ -268,39 +268,89 @@ function selectPrimaryBox (boxes, lastCenter = null, avoidCenter = null, preferr
   return primary
 }
 
-function groupBustPairs (boxes) {
+function assignFaceOwners (boxes, faceBoxes) {
+  if (!Array.isArray(faceBoxes) || faceBoxes.length < 2) return null
+  return boxes.map(b => {
+    let bestIdx = 0
+    let bestDist = Infinity
+    for (let f = 0; f < faceBoxes.length; f++) {
+      const face = faceBoxes[f]
+      const d = Math.hypot(b.cx - face.cx, (b.cy - face.cy) * 0.45)
+      if (d < bestDist) {
+        bestDist = d
+        bestIdx = f
+      }
+    }
+    return bestIdx
+  })
+}
+
+function groupBustPairs (boxes, options = {}) {
+  const { sideConstraint = null, faceBoxes = [] } = options
+  const hasBoundary = Boolean(sideConstraint && typeof sideConstraint.boundaryX === 'number')
+  const bx = hasBoundary ? sideConstraint.boundaryX : 0
   const sorted = [...boxes].sort((a, b) => b.score - a.score)
+  const owners = assignFaceOwners(sorted, faceBoxes)
   const used = new Set()
   const grouped = []
+
+  const canPair = (idxA, idxB) => {
+    const a = sorted[idxA]
+    const b = sorted[idxB]
+    if (owners && owners[idxA] !== owners[idxB]) return null
+    if (hasBoundary) {
+      const aLeft = a.cx < bx - 0.01
+      const aRight = a.cx > bx + 0.01
+      const bLeft = b.cx < bx - 0.01
+      const bRight = b.cx > bx + 0.01
+      if ((aLeft && bRight) || (aRight && bLeft)) return null
+    }
+    const areaRatio = (b.w * b.h) / (a.w * a.h + 1e-6)
+    if (areaRatio < 0.3 || areaRatio > 3.2) return null
+
+    const maxW = Math.max(a.w, b.w)
+    const maxH = Math.max(a.h, b.h)
+    const refSize = Math.max(maxW, maxH)
+    const dx = Math.abs(b.cx - a.cx)
+    const dy = Math.abs(b.cy - a.cy)
+    const dist = Math.hypot(dx, dy)
+    const mergedW = Math.max(a.x2, b.x2) - Math.min(a.x1, b.x1)
+    if (
+      dy <= maxH * 0.65 &&
+      dx <= maxW * 1.55 &&
+      dist <= refSize * 1.65 &&
+      mergedW <= maxW * 2.55
+    ) {
+      return dist
+    }
+    return null
+  }
 
   for (let i = 0; i < sorted.length; i++) {
     if (used.has(i)) continue
     used.add(i)
     const primary = sorted[i]
-    const primaryArea = primary.w * primary.h
 
     let companionIdx = -1
     let companionDist = Infinity
     for (let j = i + 1; j < sorted.length; j++) {
       if (used.has(j)) continue
-      const other = sorted[j]
-      const otherArea = other.w * other.h
-      const areaRatio = otherArea / (primaryArea + 1e-6)
-      if (areaRatio < 0.3 || areaRatio > 3.2) continue
-
-      const refSize = Math.max(primary.w, primary.h, other.w, other.h)
-      const dx = Math.abs(other.cx - primary.cx)
-      const dy = Math.abs(other.cy - primary.cy)
-      const dist = Math.hypot(dx, dy)
-      // 同一人物の左右胸は高さが近く、過度な水平距離や縦ズレの大きい別人の胸とは統合しない
-      if (
-        dy <= Math.max(primary.h, other.h) * 0.65 &&
-        dx <= Math.max(primary.w, other.w) * 1.70 &&
-        dist <= refSize * 1.75 &&
-        dist < companionDist
-      ) {
+      const dist = canPair(i, j)
+      if (dist != null && dist < companionDist) {
         companionDist = dist
         companionIdx = j
+      }
+    }
+
+    // 相手側(companionIdx)にさらに近い別候補がある場合は横取りしない
+    if (companionIdx >= 0 && sorted.length >= 3) {
+      for (let k = i + 1; k < sorted.length; k++) {
+        if (k === companionIdx || used.has(k)) continue
+        const otherDist = canPair(companionIdx, k)
+        if (otherDist != null && otherDist < companionDist * 0.95) {
+          companionIdx = -1
+          break
+        }
       }
     }
 
@@ -339,8 +389,12 @@ export async function detectBestBust (canvas, lastCenter = null, avoidCenter = n
   ])
   if (boxes.length === 0) return null
 
-  // 同一人物の左右の胸をペア統合してから候補を選定（1人の左右胸を2人扱いしない）
-  const personGroups = groupBustPairs(boxes)
+  const faceBoxes = extractNudeNetBoxes(inf, [
+    { classId: NUDENET_CLASSES.FACE_FEMALE, minScore: 0.25, priorityBonus: 0 }
+  ])
+
+  // 同一人物の左右の胸をペア統合してから候補を選定（別人の胸同士は統合しない）
+  const personGroups = groupBustPairs(boxes, { sideConstraint, faceBoxes })
   const primary = selectPrimaryBox(personGroups, lastCenter, avoidCenter, preferredCenter, sideConstraint)
   if (!primary) return null
 
