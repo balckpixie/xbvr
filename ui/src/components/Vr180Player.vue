@@ -587,7 +587,7 @@
           @pointerdown.stop
           @pointerup.stop
         >
-          <div class="track-edge-dock">
+          <div class="track-edge-dock" @wheel.prevent.stop="onTrackDockWheel($event, dock.pane)">
           <span v-if="dock.label" class="track-dock-pane-tag" :class="{ 'is-tracking-on': paneTrack[dock.pane].enabled }">
             {{ dock.label }}
           </span>
@@ -1912,6 +1912,31 @@ export default {
       if (!cfg.enabled) {
         this.toggleFaceTracking(targetPane);
       }
+    },
+    onTrackDockWheel(event, pane = null) {
+      if (!event || event.deltaY === 0) return;
+      const targetPane = (this.doubleAngle && (pane === 'left' || pane === 'right'))
+        ? pane
+        : 'left';
+      if (this.doubleAngle && (pane === 'left' || pane === 'right')) {
+        this.faceTrackPane = pane;
+      }
+      const modes = this.aiUseOnnx
+        ? ['face', 'mouth', 'bust', 'vzone', 'torso', 'bustup2', 'upper2', 'body']
+        : ['face', 'mouth', 'bust', 'vzone', 'torso', 'busttop', 'upper', 'body'];
+      const cfg = this.paneTrack[targetPane];
+      const curIdx = modes.indexOf(cfg.targetType);
+      const baseIdx = curIdx >= 0 ? curIdx : 0;
+      const step = event.deltaY > 0 ? 1 : -1;
+      const nextIdx = (baseIdx + step + modes.length) % modes.length;
+      const nextType = modes[nextIdx];
+      if (cfg.targetType !== nextType) {
+        this.setFaceTrackTargetType(nextType, targetPane);
+      }
+      if (!cfg.enabled) {
+        this.toggleFaceTracking(targetPane);
+      }
+      this.handleMouseMove();
     },
     onBadgeClick(paneKey) {
       const target = paneKey === 'right' && this.doubleAngle ? 'right' : 'left';
