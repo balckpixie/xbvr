@@ -413,9 +413,19 @@ function selectBustFromInference (inf, lastCenter = null, avoidCenter = null, pr
   const faceBoxes = extractNudeNetBoxes(inf, [
     { classId: NUDENET_CLASSES.FACE_FEMALE, minScore: 0.42, priorityBonus: 0 }
   ])
+  let anchorBoxes = faceBoxes
+  if (filterDistinctFaces(faceBoxes).length < 2) {
+    const vzoneAnchors = extractNudeNetBoxes(inf, [
+      { classId: NUDENET_CLASSES.FEMALE_GENITALIA_EXPOSED, minScore: 0.22, priorityBonus: 0 },
+      { classId: NUDENET_CLASSES.FEMALE_GENITALIA_COVERED, minScore: 0.25, priorityBonus: 0 }
+    ])
+    if (filterDistinctFaces(vzoneAnchors).length >= 2) {
+      anchorBoxes = vzoneAnchors
+    }
+  }
 
-  // 同一人物の左右の胸をペア統合してから候補を選定（別人の胸同士は統合しない）
-  const personGroups = groupBustPairs(boxes, { sideConstraint, faceBoxes })
+  // 同一人物の左右の胸をペア統合してから候補を選定（顔が見切れている時はVゾーンを人物アンカーとして別人の胸同士を統合しない）
+  const personGroups = groupBustPairs(boxes, { sideConstraint, faceBoxes: anchorBoxes })
   const primary = selectPrimaryBox(personGroups, lastCenter, avoidCenter, preferredCenter, sideConstraint)
   if (!primary) return null
 
@@ -513,5 +523,157 @@ export async function detectBestBustAndVzone (canvas, lastCenter = null, avoidCe
   return {
     bust: selectBustFromInference(inf, lastCenter, avoidCenter, preferredCenter, sideConstraint),
     vzone: selectVzoneFromInference(inf, lastCenter, avoidCenter, preferredCenter, sideConstraint)
+  }
+}
+
+/**
+ * ONNX の Vゾーン・バスト検出結果から、人物ごとのトルソー領域（胸〜Vゾーン）を直接構築する。
+ * 横並び複数人で骨格が交差・重複しやすい場面でも、Vゾーンを最優先アンカーとして各人物を独立に分離する。
+ */
+export function buildTorsoFromOnnx (bustRes, vzoneRes, lastCenter = null, avoidCenter = null, preferredCenter = null, sideConstraint = null) {
+  const rawVzones = (vzoneRes && Array.isArray(vzoneRes.candidates) && vzoneRes.candidates.length > 0)
+    ? vzoneRes.candidates
+    : (vzoneRes ? [vzoneRes] : [])
+  const rawBusts = (bustRes && Array.isArray(bustRes.candidates) && bustRes.candidates.length > 0)
+    ? bustRes.candidates
+    : (bustRes ? [bustRes] : [])
+
+  if (rawVzones.length === 0 && rawBusts.length === 0) return null
+
+  const torsoGroups = []
+  const usedBustIdx = new Set()
+
+  // 1. Vゾーンを最優先アンカーとして人物ごとのトルソーを構築
+  if (rawVzones.length > 0) {
+    // 各バスト候補を水平距離が最も近いVゾーンへ1対1で割り当て
+    const bustOwner = rawBusts.map(b => {
+      let bestIdx = -1
+      let bestDx = Infinity
+      for (let vi = 0; vi < rawVzones.length; vi++) {
+        const vz = rawVzones[vi]
+        if (b.cy > vz.cy + 0.10) continue
+        const maxDx = Math.max((vz.width || 0.10) * 2.4, (b.width || 0.14) * 1.5, 0.24)
+        const dx = Math.abs(b.cx - vz.cx)
+        if (dx <= maxDx && dx < bestDx) {
+          bestDx = dx
+          bestIdx = vi
+        }
+      }
+      return bestIdx
+    })
+
+    for (let vi = 0; vi < rawVzones.length; vi++) {
+      const vz = rawVzones[vi]
+      const vzW = Math.max(0.06, vz.width || 0.10)
+      const vzH = Math.max(0.06, vz.height || 0.10)
+      const vzX1 = vz.cx - vzW * 0.5
+      const vzX2 = vz.cx + vzW * 0.5
+      const vzY1 = vz.cy - vzH * 0.5
+      const vzY2 = vz.cy + vzH * 0.5
+
+      // このVゾーンに割り当てられたバストのうち最も信頼度の高いものを結合
+      let matchedBust = null
+      let matchedBustIdx = -1
+      for (let bi = 0; bi < rawBusts.length; bi++) {
+        if (bustOwner[bi] !== vi) continue
+        if (!matchedBust || (rawBusts[bi].score || 0) > (matchedBust.score || 0)) {
+          matchedBust = rawBusts[bi]
+          matchedBustIdx = bi
+        }
+      }
+
+      let x1, x2, y1, y2, score
+      if (matchedBust) {
+        usedBustIdx.add(matchedBustIdx)
+        const bW = Math.max(0.08, matchedBust.width || 0.14)
+        const bH = Math.max(0.06, matchedBust.height || 0.10)
+        x1 = Math.max(0, Math.min(vzX1, matchedBust.cx - bW * 0.5) - 0.02)
+        x2 = Math.min(1, Math.max(vzX2, matchedBust.cx + bW * 0.5) + 0.02)
+        y1 = Math.max(0, Math.min(vzY1, matchedBust.cy - bH * 0.5) - 0.03)
+        y2 = Math.min(1, Math.max(vzY2, matchedBust.cy + bH * 0.5) + 0.03)
+        score = Math.max(vz.score || 0.35, matchedBust.score || 0.35, 0.42)
+      } else {
+        const estW = Math.max(vzW * 1.8, 0.16)
+        const estH = Math.max(vzH * 2.6, estW * 1.35, 0.28)
+        x1 = Math.max(0, vz.cx - estW * 0.5)
+        x2 = Math.min(1, vz.cx + estW * 0.5)
+        y2 = Math.min(1, vzY2 + 0.02)
+        y1 = Math.max(0, y2 - estH)
+        score = Math.max(vz.score || 0.35, 0.38)
+      }
+
+      torsoGroups.push({
+        x1,
+        y1,
+        x2,
+        y2,
+        cx: (x1 + x2) * 0.5,
+        cy: (y1 + y2) * 0.5,
+        w: Math.max(0.08, x2 - x1),
+        h: Math.max(0.12, y2 - y1),
+        score,
+        hasVzone: true,
+        priorityBonus: 0.20
+      })
+    }
+  }
+
+  // 2. Vゾーン未検出の別人物（バストのみ見えている人物）を補完
+  for (let bi = 0; bi < rawBusts.length; bi++) {
+    if (usedBustIdx.has(bi)) continue
+    const b = rawBusts[bi]
+    const coveredByVzone = torsoGroups.some(g => Math.abs(g.cx - b.cx) < 0.16)
+    if (coveredByVzone) continue
+
+    const bW = Math.max(0.08, b.width || 0.14)
+    const bH = Math.max(0.06, b.height || 0.10)
+    const estW = Math.max(bW * 1.15, 0.16)
+    const estH = Math.max(bH * 2.4, estW * 1.35, 0.28)
+    const x1 = Math.max(0, b.cx - estW * 0.5)
+    const x2 = Math.min(1, b.cx + estW * 0.5)
+    const y1 = Math.max(0, b.cy - bH * 0.55)
+    const y2 = Math.min(1, y1 + estH)
+
+    torsoGroups.push({
+      x1,
+      y1,
+      x2,
+      y2,
+      cx: (x1 + x2) * 0.5,
+      cy: (y1 + y2) * 0.5,
+      w: Math.max(0.08, x2 - x1),
+      h: Math.max(0.12, y2 - y1),
+      score: Math.max(b.score || 0.35, 0.36),
+      hasVzone: false,
+      priorityBonus: 0
+    })
+  }
+
+  if (torsoGroups.length === 0) return null
+
+  const primary = selectPrimaryBox(torsoGroups, lastCenter, avoidCenter, preferredCenter, sideConstraint)
+  if (!primary) return null
+
+  const sortedCandidates = torsoGroups
+    .map(g => ({
+      cx: g.cx,
+      cy: g.cy,
+      width: g.w,
+      height: g.h,
+      score: g.score,
+      source: 'onnx'
+    }))
+    .sort((a, b) => a.cx - b.cx)
+
+  return {
+    cx: primary.cx,
+    cy: primary.cy,
+    width: primary.w,
+    height: primary.h,
+    score: primary.score,
+    hasVzone: primary.hasVzone,
+    hasAnyVzone: rawVzones.length > 0,
+    candidates: sortedCandidates,
+    source: 'onnx'
   }
 }

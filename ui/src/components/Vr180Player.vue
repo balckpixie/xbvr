@@ -987,7 +987,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
 import { detectBestFace, detectBestMouth, detectBustByPose, detectBustTopByPose, detectUpperBodyByPose, detectTorsoByPose, detectBodyByPose, detectVzoneByPose, getForwardLeanCupMultiplier, mergeHeadAndBustBoxes, mergeHeadAndVzoneBoxes, mergeTorsoWithOnnxBoxes, extractFaceEmbedding, compareFaceEmbeddings } from '@/utils/faceTracker';
-import { detectBestBust, detectBestVzone, detectBestBustAndVzone } from '@/utils/bustTracker';
+import { detectBestBust, detectBestVzone, detectBestBustAndVzone, buildTorsoFromOnnx } from '@/utils/bustTracker';
 import { VisualRoiTracker } from '@/utils/roiTracker';
 
 const POSE_DEBUG_CONNECTIONS = [
@@ -2349,7 +2349,7 @@ export default {
       }
       const secondaryMinScore = (targetType === 'face' || targetType === 'mouth')
         ? 0.48
-        : ((targetType === 'bust' || targetType === 'vzone') ? 0.30 : 0.35);
+        : ((targetType === 'bust' || targetType === 'vzone' || targetType === 'torso') ? 0.30 : 0.35);
 
       const filtered = candidates.filter((c, idx) => {
         if (idx === primaryIdx) return true;
@@ -3374,13 +3374,13 @@ export default {
               if (onnxBoth !== undefined) {
                 const onnxBustRes = onnxBoth && onnxBoth.bust;
                 const onnxVzoneRes = onnxBoth && onnxBoth.vzone;
-                if (onnxBustRes && !isBlockedOnnxCandidate(onnxBustRes)) {
+                if (onnxBustRes && (!isBlockedOnnxCandidate(onnxBustRes) || (Array.isArray(onnxBustRes.candidates) && onnxBustRes.candidates.length >= 2))) {
                   rt.lastOnnxBustBox = onnxBustRes;
                   rt.lastOnnxBustBoxAt = now;
                 } else if (now - rt.lastOnnxBustBoxAt > 700) {
                   rt.lastOnnxBustBox = null;
                 }
-                if (onnxVzoneRes && !isBlockedOnnxCandidate(onnxVzoneRes)) {
+                if (onnxVzoneRes && (!isBlockedOnnxCandidate(onnxVzoneRes) || (Array.isArray(onnxVzoneRes.candidates) && onnxVzoneRes.candidates.length >= 2))) {
                   rt.lastOnnxVzoneBox = onnxVzoneRes;
                   rt.lastOnnxVzoneBoxAt = now;
                 } else if (now - rt.lastOnnxVzoneBoxAt > 700) {
@@ -3389,12 +3389,37 @@ export default {
               }
               const activeBust = (rt.lastOnnxBustBox && (now - rt.lastOnnxBustBoxAt <= 800)) ? rt.lastOnnxBustBox : null;
               const activeVzone = (rt.lastOnnxVzoneBox && (now - rt.lastOnnxVzoneBoxAt <= 800)) ? rt.lastOnnxVzoneBox : null;
-              const merged = (poseRes && (activeBust || activeVzone)) ? mergeTorsoWithOnnxBoxes(poseRes, activeBust, activeVzone) : null;
-              if (merged) {
-                poseResult = merged;
+              const onnxTorso = (activeBust || activeVzone)
+                ? buildTorsoFromOnnx(activeBust, activeVzone, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint)
+                : null;
+              // トルソーAIでは Vゾーン検出・複数人ONNX検出・骨格が横幅過大(交差)な場合に ONNX 構築トルソーを最優先する
+              if (onnxTorso && (onnxTorso.hasAnyVzone || onnxTorso.candidates.length >= 2 || !poseRes || (poseRes.width || 0) > 0.46)) {
+                let matchedLandmarks = null;
+                if (poseRes && Array.isArray(poseRes.candidates)) {
+                  const cleanPose = poseRes.candidates.find(c =>
+                    c && c.landmarks &&
+                    Math.abs(c.cx - onnxTorso.cx) < 0.14 &&
+                    (c.width || 0) <= 0.46
+                  );
+                  if (cleanPose) matchedLandmarks = cleanPose.landmarks;
+                } else if (poseRes && poseRes.landmarks && Math.abs(poseRes.cx - onnxTorso.cx) < 0.14 && (poseRes.width || 0) <= 0.46) {
+                  matchedLandmarks = poseRes.landmarks;
+                }
+                poseResult = {
+                  ...onnxTorso,
+                  hasFace: Boolean(poseRes && poseRes.hasFace && matchedLandmarks),
+                  isFacingCamera: Boolean(poseRes && poseRes.isFacingCamera && matchedLandmarks),
+                  landmarks: matchedLandmarks
+                };
                 hybridModeActive = true;
               } else {
-                poseResult = poseRes;
+                const merged = (poseRes && (activeBust || activeVzone)) ? mergeTorsoWithOnnxBoxes(poseRes, activeBust, activeVzone) : null;
+                if (merged) {
+                  poseResult = merged;
+                  hybridModeActive = true;
+                } else {
+                  poseResult = onnxTorso || poseRes;
+                }
               }
             } else {
               poseResult = await detectTorsoByPose(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint);
