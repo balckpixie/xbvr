@@ -727,12 +727,15 @@ async function detectPosesWithTouchingFallback (canvas) {
     }
     if (faces.length < 2) return poses
 
-    // 信頼度上位2顔を取得し、左右に並んでいることを確認
-    faces.sort((a, b) => b.score - a.score)
-    const topTwo = faces.slice(0, 2).sort((a, b) => a.cx - b.cx)
+    // 信頼度上位2顔を取得し、一定以上の信頼度かつ左右に並んでいることを確認
+    const strongFaces = faces.filter(f => f.score >= 0.48)
+    if (strongFaces.length < 2) return poses
+    strongFaces.sort((a, b) => b.score - a.score)
+    const topTwo = strongFaces.slice(0, 2).sort((a, b) => a.cx - b.cx)
     const faceL = topTwo[0]
     const faceR = topTwo[1]
-    if (faceR.cx - faceL.cx < 0.10) return poses
+    const minFaceSep = Math.max(0.10, Math.max(faceL.nw, faceR.nw) * 0.75)
+    if (faceR.cx - faceL.cx < minFaceSep) return poses
 
     const midX = (faceL.cx + faceR.cx) * 0.5
     const hasCleanLeft = poses.some(lm => {

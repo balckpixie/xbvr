@@ -972,6 +972,7 @@ function createPaneRuntime () {
     lastOnnxVzoneBoxAt: 0,
     detectedPersons: [],
     multiPersonSeenAt: 0,
+    multiPersonConfirmCount: 0,
     personWorldPoint: null,
     lockedPersonWorldPoint: null,
     lockedPersonSide: null,
@@ -1974,6 +1975,7 @@ export default {
       rt.lastOnnxVzoneBoxAt = 0;
       rt.detectedPersons = [];
       rt.multiPersonSeenAt = 0;
+      rt.multiPersonConfirmCount = 0;
       rt.personWorldPoint = null;
       rt.lockedPersonWorldPoint = null;
       rt.lockedPersonSide = null;
@@ -2181,6 +2183,77 @@ export default {
       }
       return list;
     },
+    filterDistinctPersonCandidates(candidates, face, targetType) {
+      if (!Array.isArray(candidates) || candidates.length <= 1) {
+        return Array.isArray(candidates) ? candidates : [];
+      }
+      // 主候補(現在追従中のfaceに最も近い候補)を基準とし、2人目以降の候補のみ最小信頼度を引き上げる
+      let primaryIdx = 0;
+      let minPrimaryDist = Infinity;
+      for (let i = 0; i < candidates.length; i++) {
+        const d = Math.hypot(candidates[i].cx - face.cx, candidates[i].cy - face.cy);
+        if (d < minPrimaryDist) {
+          minPrimaryDist = d;
+          primaryIdx = i;
+        }
+      }
+      const secondaryMinScore = (targetType === 'face' || targetType === 'mouth')
+        ? 0.48
+        : ((targetType === 'bust' || targetType === 'vzone') ? 0.30 : 0.35);
+
+      const filtered = candidates.filter((c, idx) => {
+        if (idx === primaryIdx) return true;
+        const cMin = c.source === 'face' ? 0.48 : secondaryMinScore;
+        return (typeof c.score === 'number' ? c.score : 0.5) >= cMin;
+      });
+
+      // 主候補を先頭、残りを信頼度降順で並べ、同一人物の重複・近接候補を統合除外する
+      const primaryCand = candidates[primaryIdx];
+      const ordered = [
+        primaryCand,
+        ...filtered.filter(c => c !== primaryCand).sort((a, b) => (b.score || 0) - (a.score || 0))
+      ];
+      const kept = [];
+      const calcBoxIoU = (a, b) => {
+        const aw = Math.max(0.02, a.width || 0.1);
+        const ah = Math.max(0.02, a.height || 0.1);
+        const bw = Math.max(0.02, b.width || 0.1);
+        const bh = Math.max(0.02, b.height || 0.1);
+        const ax1 = a.cx - aw * 0.5;
+        const ay1 = a.cy - ah * 0.5;
+        const ax2 = a.cx + aw * 0.5;
+        const ay2 = a.cy + ah * 0.5;
+        const bx1 = b.cx - bw * 0.5;
+        const by1 = b.cy - bh * 0.5;
+        const bx2 = b.cx + bw * 0.5;
+        const by2 = b.cy + bh * 0.5;
+        const interW = Math.max(0, Math.min(ax2, bx2) - Math.max(ax1, bx1));
+        const interH = Math.max(0, Math.min(ay2, by2) - Math.max(ay1, by1));
+        const inter = interW * interH;
+        if (inter <= 0) return 0;
+        return inter / (aw * ah + bw * bh - inter + 1e-6);
+      };
+
+      for (let i = 0; i < ordered.length; i++) {
+        const cand = ordered[i];
+        let isDup = false;
+        for (let j = 0; j < kept.length; j++) {
+          const prev = kept[j];
+          const refW = Math.max(cand.width || 0.08, prev.width || 0.08, 0.08);
+          const refH = Math.max(cand.height || 0.08, prev.height || 0.08, 0.08);
+          const iou = calcBoxIoU(cand, prev);
+          const closeSame = Math.abs(cand.cx - prev.cx) < refW * 0.45 && Math.abs(cand.cy - prev.cy) < refH * 0.45;
+          if (iou >= 0.38 || closeSame) {
+            isDup = true;
+            break;
+          }
+        }
+        if (!isDup) {
+          kept.push(cand);
+        }
+      }
+      return kept.sort((a, b) => a.cx - b.cx);
+    },
     updateDetectedPersonsForPane(pane, face, sourceCam, now) {
       const cfg = this.paneTrack[pane];
       const rt = this.paneRuntime[pane];
@@ -2191,7 +2264,8 @@ export default {
       }
       if (!Array.isArray(face.candidates) || face.candidates.length === 0) return;
 
-      const list = face.candidates.map(c => ({
+      const distinctCandidates = this.filterDistinctPersonCandidates(face.candidates, face, cfg.targetType);
+      const list = distinctCandidates.map(c => ({
         cx: c.cx,
         cy: c.cy,
         width: c.width,
@@ -2201,6 +2275,11 @@ export default {
       }));
 
       if (list.length >= 2) {
+        rt.multiPersonConfirmCount += 1;
+        const alreadyMulti = (rt.multiPersonSeenAt > 0 && now - rt.multiPersonSeenAt <= 1800) || cfg.detectedPersonCount >= 2;
+        if (!alreadyMulti && rt.multiPersonConfirmCount < 3) {
+          return;
+        }
         rt.detectedPersons = list;
         rt.multiPersonSeenAt = now;
         cfg.detectedPersonCount = list.length;
@@ -2223,12 +2302,15 @@ export default {
         if (midWorld) {
           rt.sideMidWorldPoint = midWorld;
         }
-      } else if (now - rt.multiPersonSeenAt > 1800) {
-        rt.detectedPersons = list;
-        cfg.detectedPersonCount = list.length;
-        cfg.selectedPersonIdx = 0;
-        rt.lockedPersonSide = null;
-        rt.sideMidWorldPoint = null;
+      } else {
+        rt.multiPersonConfirmCount = 0;
+        if (now - rt.multiPersonSeenAt > 1800) {
+          rt.detectedPersons = list;
+          cfg.detectedPersonCount = list.length;
+          cfg.selectedPersonIdx = 0;
+          rt.lockedPersonSide = null;
+          rt.sideMidWorldPoint = null;
+        }
       }
     },
     switchTrackedPerson(pane = null) {
