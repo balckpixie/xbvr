@@ -323,9 +323,13 @@
                 title="顔から胸まで (バストアップ)"
               >
                 <svg class="tuning-target-svg" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-                  <circle cx="12" cy="6.5" r="3.1" fill="none" stroke="currentColor" stroke-width="1.9" />
-                  <path d="M6.0 17.5 C6.5 13.5 8.8 12.0 12.0 12.0 C15.2 12.0 17.5 13.5 18.0 17.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
-                  <path d="M6.2 17.8 Q12.0 20.5 17.8 17.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+                  <circle cx="12" cy="5.4" r="2.7" fill="none" stroke="currentColor" stroke-width="1.8" />
+                  <path d="M6.8 11.2 A3.1 3.1 0 1 0 11.4 15.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+                  <path d="M17.2 11.2 A3.1 3.1 0 1 1 12.6 15.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+                  <circle cx="8.0" cy="14.2" r="1.15" fill="currentColor" opacity="0.85" />
+                  <circle cx="16.0" cy="14.2" r="1.15" fill="currentColor" opacity="0.85" />
+                  <path d="M6.3 17.0 Q8.2 19.6 5.8 21.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+                  <path d="M17.7 17.0 Q15.8 19.6 18.2 21.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
                 </svg>
                 <span>バストアップ</span>
               </button>
@@ -338,12 +342,16 @@
                 title="骨格(顔)+ONNX(胸)で頭から胸まで確実に収める"
               >
                 <svg class="tuning-target-svg" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-                  <circle cx="11" cy="6.8" r="2.9" fill="none" stroke="currentColor" stroke-width="1.8" />
-                  <path d="M5.5 17.5 C6.0 13.7 8.2 12.2 11.0 12.2 C13.8 12.2 16.0 13.7 16.5 17.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-                  <path d="M5.7 17.8 Q11.0 20.3 16.3 17.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-                  <text x="17.2" y="9.2" fill="currentColor" font-size="8.2" font-weight="800" font-family="sans-serif">2</text>
+                  <circle cx="10.2" cy="5.4" r="2.6" fill="none" stroke="currentColor" stroke-width="1.75" />
+                  <path d="M5.2 11.2 A3.0 3.0 0 1 0 9.6 15.2" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
+                  <path d="M15.2 11.2 A3.0 3.0 0 1 1 10.8 15.2" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
+                  <circle cx="6.4" cy="14.1" r="1.1" fill="currentColor" opacity="0.85" />
+                  <circle cx="14.0" cy="14.1" r="1.1" fill="currentColor" opacity="0.85" />
+                  <path d="M4.8 17.0 Q6.6 19.6 4.4 21.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+                  <path d="M15.6 17.0 Q13.8 19.6 16.0 21.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+                  <text x="16.2" y="8.2" fill="currentColor" font-size="6.4" font-weight="800" font-family="sans-serif">AI</text>
                 </svg>
-                <span>バストアップ2</span>
+                <span>バストアップAI</span>
               </button>
               <button
                 v-if="!aiUseOnnx"
@@ -353,8 +361,11 @@
                 @click.stop="setFaceTrackTargetType('upper')"
               >
                 <svg class="tuning-target-svg" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-                  <circle cx="12" cy="6.5" r="3.2" fill="none" stroke="currentColor" stroke-width="1.9" />
-                  <path d="M5.0 20.5 C5.4 15.0 8.0 12.5 12.0 12.5 C16.0 12.5 18.6 15.0 19.0 20.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+                  <circle cx="12" cy="5.2" r="2.7" fill="none" stroke="currentColor" stroke-width="1.8" />
+                  <path d="M6.8 10.2 Q5.4 15.8 7.2 21.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+                  <path d="M17.2 10.2 Q18.6 15.8 16.8 21.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+                  <path d="M8.3 13.6 L12.0 18.6 L15.7 13.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M12.0 18.6 L12.0 21.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
                 </svg>
                 <span>上半身</span>
               </button>
@@ -367,11 +378,14 @@
                 title="骨格(顔)+ONNX(Vゾーン)で頭から股まで確実に収める"
               >
                 <svg class="tuning-target-svg" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-                  <circle cx="11" cy="6.5" r="3.0" fill="none" stroke="currentColor" stroke-width="1.8" />
-                  <path d="M4.8 20.5 C5.2 15.0 7.7 12.5 11.0 12.5 C14.3 12.5 16.8 15.0 17.2 20.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-                  <text x="17.2" y="9.2" fill="currentColor" font-size="8.2" font-weight="800" font-family="sans-serif">2</text>
+                  <circle cx="10.2" cy="5.2" r="2.6" fill="none" stroke="currentColor" stroke-width="1.75" />
+                  <path d="M5.4 10.2 Q4.2 15.8 5.8 21.5" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" />
+                  <path d="M15.0 10.2 Q16.2 15.8 14.6 21.5" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" />
+                  <path d="M6.8 13.6 L10.2 18.6 L13.6 13.6" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M10.2 18.6 L10.2 21.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
+                  <text x="16.2" y="8.2" fill="currentColor" font-size="6.4" font-weight="800" font-family="sans-serif">AI</text>
                 </svg>
-                <span>上半身2</span>
+                <span>上半身AI</span>
               </button>
               <button
                 type="button"
@@ -605,30 +619,38 @@
             :title="`${dock.label ? dock.label + ': ' : ''}${paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'busttop' ? 'バストアップ自動追従 ON (クリックでOFF)' : 'バストアップ自動追従 OFF (クリックでON)'}`"
           >
             <svg class="bust-icon-svg" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-              <circle cx="12" cy="6.5" r="3.1" fill="none" stroke="currentColor" stroke-width="1.9" />
-              <path d="M6.0 17.5 C6.5 13.5 8.8 12.0 12.0 12.0 C15.2 12.0 17.5 13.5 18.0 17.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
-              <path d="M6.2 17.8 Q12.0 20.5 17.8 17.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+              <circle cx="12" cy="5.4" r="2.7" fill="none" stroke="currentColor" stroke-width="1.8" />
+              <path d="M6.8 11.2 A3.1 3.1 0 1 0 11.4 15.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              <path d="M17.2 11.2 A3.1 3.1 0 1 1 12.6 15.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+              <circle cx="8.0" cy="14.2" r="1.15" fill="currentColor" opacity="0.85" />
+              <circle cx="16.0" cy="14.2" r="1.15" fill="currentColor" opacity="0.85" />
+              <path d="M6.3 17.0 Q8.2 19.6 5.8 21.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+              <path d="M17.7 17.0 Q15.8 19.6 18.2 21.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
             </svg>
           </button>
 
-          <!-- バストアップ2(骨格顔+ONNX胸)自動追従 -->
+          <!-- バストアップAI(骨格顔+ONNX胸)自動追従 -->
           <button
             v-if="aiUseOnnx"
             type="button"
             class="track-dock-btn"
             :class="{ 'is-active': paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'bustup2' }"
             @click.stop="toggleTrackingMode('bustup2', dock.pane)"
-            :title="`${dock.label ? dock.label + ': ' : ''}${paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'bustup2' ? 'バストアップ2自動追従 ON (クリックでOFF)' : 'バストアップ2自動追従 OFF (クリックでON)'}`"
+            :title="`${dock.label ? dock.label + ': ' : ''}${paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'bustup2' ? 'バストアップAI自動追従 ON (クリックでOFF)' : 'バストアップAI自動追従 OFF (クリックでON)'}`"
           >
             <svg class="bust-icon-svg" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-              <circle cx="11" cy="6.8" r="2.9" fill="none" stroke="currentColor" stroke-width="1.8" />
-              <path d="M5.5 17.5 C6.0 13.7 8.2 12.2 11.0 12.2 C13.8 12.2 16.0 13.7 16.5 17.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-              <path d="M5.7 17.8 Q11.0 20.3 16.3 17.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-              <text x="17.2" y="9.2" fill="currentColor" font-size="8.2" font-weight="800" font-family="sans-serif">2</text>
+              <circle cx="10.2" cy="5.4" r="2.6" fill="none" stroke="currentColor" stroke-width="1.75" />
+              <path d="M5.2 11.2 A3.0 3.0 0 1 0 9.6 15.2" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
+              <path d="M15.2 11.2 A3.0 3.0 0 1 1 10.8 15.2" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
+              <circle cx="6.4" cy="14.1" r="1.1" fill="currentColor" opacity="0.85" />
+              <circle cx="14.0" cy="14.1" r="1.1" fill="currentColor" opacity="0.85" />
+              <path d="M4.8 17.0 Q6.6 19.6 4.4 21.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+              <path d="M15.6 17.0 Q13.8 19.6 16.0 21.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+              <text x="16.2" y="8.2" fill="currentColor" font-size="6.4" font-weight="800" font-family="sans-serif">AI</text>
             </svg>
           </button>
 
-          <!-- 上半身(バストアップ)自動追従 -->
+          <!-- 上半身(顔からVゾーン)自動追従 -->
           <button
             v-if="!aiUseOnnx"
             type="button"
@@ -638,24 +660,30 @@
             :title="`${dock.label ? dock.label + ': ' : ''}${paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'upper' ? '上半身自動追従 ON (クリックでOFF)' : '上半身自動追従 OFF (クリックでON)'}`"
           >
             <svg class="bust-icon-svg" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-              <circle cx="12" cy="6.5" r="3.2" fill="none" stroke="currentColor" stroke-width="1.9" />
-              <path d="M5.0 20.5 C5.4 15.0 8.0 12.5 12.0 12.5 C16.0 12.5 18.6 15.0 19.0 20.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+              <circle cx="12" cy="5.2" r="2.7" fill="none" stroke="currentColor" stroke-width="1.8" />
+              <path d="M6.8 10.2 Q5.4 15.8 7.2 21.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+              <path d="M17.2 10.2 Q18.6 15.8 16.8 21.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+              <path d="M8.3 13.6 L12.0 18.6 L15.7 13.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M12.0 18.6 L12.0 21.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
             </svg>
           </button>
 
-          <!-- 上半身2(骨格顔+ONNX Vゾーン)自動追従 -->
+          <!-- 上半身AI(骨格顔+ONNX Vゾーン)自動追従 -->
           <button
             v-if="aiUseOnnx"
             type="button"
             class="track-dock-btn"
             :class="{ 'is-active': paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'upper2' }"
             @click.stop="toggleTrackingMode('upper2', dock.pane)"
-            :title="`${dock.label ? dock.label + ': ' : ''}${paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'upper2' ? '上半身2自動追従 ON (クリックでOFF)' : '上半身2自動追従 OFF (クリックでON)'}`"
+            :title="`${dock.label ? dock.label + ': ' : ''}${paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'upper2' ? '上半身AI自動追従 ON (クリックでOFF)' : '上半身AI自動追従 OFF (クリックでON)'}`"
           >
             <svg class="bust-icon-svg" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-              <circle cx="11" cy="6.5" r="3.0" fill="none" stroke="currentColor" stroke-width="1.8" />
-              <path d="M4.8 20.5 C5.2 15.0 7.7 12.5 11.0 12.5 C14.3 12.5 16.8 15.0 17.2 20.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-              <text x="17.2" y="9.2" fill="currentColor" font-size="8.2" font-weight="800" font-family="sans-serif">2</text>
+              <circle cx="10.2" cy="5.2" r="2.6" fill="none" stroke="currentColor" stroke-width="1.75" />
+              <path d="M5.4 10.2 Q4.2 15.8 5.8 21.5" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" />
+              <path d="M15.0 10.2 Q16.2 15.8 14.6 21.5" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" />
+              <path d="M6.8 13.6 L10.2 18.6 L13.6 13.6" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M10.2 18.6 L10.2 21.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
+              <text x="16.2" y="8.2" fill="currentColor" font-size="6.4" font-weight="800" font-family="sans-serif">AI</text>
             </svg>
           </button>
 
@@ -1360,9 +1388,9 @@ export default {
     },
     targetSizeLabel() {
       if (this.faceTrackTargetType === 'body') return '全身サイズ目標 (ズーム率)';
-      if (this.faceTrackTargetType === 'upper2') return '上半身2サイズ目標 (ズーム率)';
+      if (this.faceTrackTargetType === 'upper2') return '上半身AIサイズ目標 (ズーム率)';
       if (this.faceTrackTargetType === 'upper') return '上半身サイズ目標 (ズーム率)';
-      if (this.faceTrackTargetType === 'bustup2') return 'バストアップ2サイズ目標 (ズーム率)';
+      if (this.faceTrackTargetType === 'bustup2') return 'バストアップAIサイズ目標 (ズーム率)';
       if (this.faceTrackTargetType === 'busttop') return 'バストアップサイズ目標 (ズーム率)';
       if (this.faceTrackTargetType === 'vzone') return 'Vゾーンサイズ目標 (ズーム率)';
       if (this.faceTrackTargetType === 'bust') return 'バストサイズ目標 (ズーム率)';
@@ -1789,11 +1817,11 @@ export default {
       const prefix = cfg.targetType === 'body'
         ? '全身追従'
         : (cfg.targetType === 'upper2'
-            ? '上半身2追従'
+            ? '上半身AI追従'
             : (cfg.targetType === 'upper'
                 ? '上半身追従'
                 : (cfg.targetType === 'bustup2'
-                    ? 'バストアップ2追従'
+                    ? 'バストアップAI追従'
                     : (cfg.targetType === 'busttop'
                         ? 'バストアップ追従'
                         : (cfg.targetType === 'vzone' ? 'Vゾーン追従' : 'バスト追従')))));
@@ -3554,7 +3582,7 @@ export default {
             const apparentHeight = result.useRealCam
               ? face.height
               : face.height * scaleRatio;
-            // 全身・上半身・上半身2・バストアップ・バストアップ2は横幅も収める、Vゾーンは横幅に引っ張られすぎないよう係数を抑える
+            // 全身・上半身・上半身AI・バストアップ・バストアップAIは横幅も収める、Vゾーンは横幅に引っ張られすぎないよう係数を抑える
             let apparentSize = apparentHeight;
             if ((requestedType === 'body' || requestedType === 'upper' || requestedType === 'upper2' || requestedType === 'busttop' || requestedType === 'bustup2' || requestedType === 'vzone') && face.width > 0.02) {
               const apparentWidth = face.width * scaleRatio * (srcAspect / liveAspect);
