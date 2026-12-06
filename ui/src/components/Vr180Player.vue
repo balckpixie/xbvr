@@ -313,6 +313,18 @@
                 <span>Vゾーン</span>
               </button>
               <button
+                type="button"
+                class="face-mini-btn tuning-target-btn"
+                :class="{ 'is-active': faceTrackTargetType === 'torso' }"
+                @click.stop="setFaceTrackTargetType('torso')"
+                title="胸からVゾーンまで (トルソー)"
+              >
+                <svg class="tuning-target-svg" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
+                  <path d="M10.2 2.4 L13.8 2.4 L13.9 3.6 C14.0 4.3 15.2 4.9 17.2 5.4 C19.0 5.9 19.6 7.5 18.8 9.6 C18.1 11.3 17.2 12.4 16.8 13.8 C16.5 15.0 17.2 16.6 18.1 18.2 C18.7 19.3 19.0 20.5 19.1 21.5 L4.9 21.5 C5.0 20.5 5.3 19.3 5.9 18.2 C6.8 16.6 7.5 15.0 7.2 13.8 C6.8 12.4 5.9 11.3 5.2 9.6 C4.4 7.5 5.0 5.9 6.8 5.4 C8.8 4.9 10.0 4.3 10.1 3.6 Z" fill="currentColor" />
+                </svg>
+                <span>トルソー</span>
+              </button>
+              <button
                 v-if="!aiUseOnnx"
                 type="button"
                 class="face-mini-btn tuning-target-btn"
@@ -356,31 +368,22 @@
                 <span>バストアップAI</span>
               </button>
               <button
-                type="button"
-                class="face-mini-btn tuning-target-btn"
-                :class="{ 'is-active': faceTrackTargetType === 'torso' }"
-                @click.stop="setFaceTrackTargetType('torso')"
-                title="胸からVゾーンまで (トルソー)"
-              >
-                <svg class="tuning-target-svg" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
-                  <path d="M6.4 4.2 A2.5 2.5 0 1 0 11.4 6.2" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" />
-                  <path d="M17.6 4.2 A2.5 2.5 0 1 1 12.6 6.2" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" />
-                  <path d="M7.0 8.0 C8.2 10.8 8.0 12.8 6.6 15.6 C5.6 17.6 5.8 19.6 6.6 21.4" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" />
-                  <path d="M17.0 8.0 C15.8 10.8 16.0 12.8 17.4 15.6 C18.4 17.6 18.2 19.6 17.4 21.4" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" />
-                  <path d="M7.2 15.6 L12.0 20.2 L16.8 15.6" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" />
-                  <path d="M12.0 20.2 L12.0 21.6" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" />
-                </svg>
-                <span>トルソー</span>
-              </button>
-              <button
                 v-if="!aiUseOnnx"
                 type="button"
                 class="face-mini-btn tuning-target-btn"
                 :class="{ 'is-active': faceTrackTargetType === 'upper' }"
                 @click.stop="setFaceTrackTargetType('upper')"
+                title="頭からVゾーンまで (上半身)"
               >
                 <svg class="tuning-target-svg" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
-                  <path d="M10.2 2.4 L13.8 2.4 L13.9 3.6 C14.0 4.3 15.2 4.9 17.2 5.4 C19.0 5.9 19.6 7.5 18.8 9.6 C18.1 11.3 17.2 12.4 16.8 13.8 C16.5 15.0 17.2 16.6 18.1 18.2 C18.7 19.3 19.0 20.5 19.1 21.5 L4.9 21.5 C5.0 20.5 5.3 19.3 5.9 18.2 C6.8 16.6 7.5 15.0 7.2 13.8 C6.8 12.4 5.9 11.3 5.2 9.6 C4.4 7.5 5.0 5.9 6.8 5.4 C8.8 4.9 10.0 4.3 10.1 3.6 Z" fill="currentColor" />
+                  <defs>
+                    <mask id="upper-cutout-tuning">
+                      <rect x="0" y="0" width="24" height="24" fill="white" />
+                      <path d="M8.4 17.8 L12.0 21.0 L15.6 17.8" fill="none" stroke="black" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
+                      <path d="M12.0 21.0 L12.0 22.4" fill="none" stroke="black" stroke-width="1.35" stroke-linecap="round" />
+                    </mask>
+                  </defs>
+                  <path mask="url(#upper-cutout-tuning)" d="M12 1.6 C9.8 1.6 8.8 3.2 8.6 5.0 C8.4 6.2 7.8 7.2 7.6 7.8 C8.4 8.3 9.4 8.4 10.2 8.0 L10.2 9.2 C7.6 9.6 6.2 10.6 5.8 12.6 C5.6 13.6 6.1 14.4 6.8 15.0 C7.5 16.0 7.6 17.2 6.8 18.8 C6.1 20.1 5.9 21.2 5.9 22.0 L18.1 22.0 C18.1 21.2 17.9 20.1 17.2 18.8 C16.4 17.2 16.5 16.0 17.2 15.0 C17.9 14.4 18.4 13.6 18.2 12.6 C17.8 10.6 16.4 9.6 13.8 9.2 L13.8 8.0 C14.6 8.4 15.6 8.3 16.4 7.8 C16.2 7.2 15.6 6.2 15.4 5.0 C15.2 3.2 14.2 1.6 12 1.6 Z" fill="currentColor" />
                 </svg>
                 <span>上半身</span>
               </button>
@@ -396,10 +399,12 @@
                   <defs>
                     <mask id="upper2-cutout-tuning">
                       <rect x="0" y="0" width="24" height="24" fill="white" />
+                      <path d="M8.4 17.8 L12.0 21.0 L15.6 17.8" fill="none" stroke="black" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
+                      <path d="M12.0 21.0 L12.0 22.4" fill="none" stroke="black" stroke-width="1.35" stroke-linecap="round" />
                       <text x="13.8" y="21.2" fill="black" stroke="black" stroke-width="2.4" stroke-linejoin="round" font-size="8.0" font-weight="900" font-family="sans-serif">AI</text>
                     </mask>
                   </defs>
-                  <path mask="url(#upper2-cutout-tuning)" d="M10.2 2.4 L13.8 2.4 L13.9 3.6 C14.0 4.3 15.2 4.9 17.2 5.4 C19.0 5.9 19.6 7.5 18.8 9.6 C18.1 11.3 17.2 12.4 16.8 13.8 C16.5 15.0 17.2 16.6 18.1 18.2 C18.7 19.3 19.0 20.5 19.1 21.5 L4.9 21.5 C5.0 20.5 5.3 19.3 5.9 18.2 C6.8 16.6 7.5 15.0 7.2 13.8 C6.8 12.4 5.9 11.3 5.2 9.6 C4.4 7.5 5.0 5.9 6.8 5.4 C8.8 4.9 10.0 4.3 10.1 3.6 Z" fill="currentColor" />
+                  <path mask="url(#upper2-cutout-tuning)" d="M12 1.6 C9.8 1.6 8.8 3.2 8.6 5.0 C8.4 6.2 7.8 7.2 7.6 7.8 C8.4 8.3 9.4 8.4 10.2 8.0 L10.2 9.2 C7.6 9.6 6.2 10.6 5.8 12.6 C5.6 13.6 6.1 14.4 6.8 15.0 C7.5 16.0 7.6 17.2 6.8 18.8 C6.1 20.1 5.9 21.2 5.9 22.0 L18.1 22.0 C18.1 21.2 17.9 20.1 17.2 18.8 C16.4 17.2 16.5 16.0 17.2 15.0 C17.9 14.4 18.4 13.6 18.2 12.6 C17.8 10.6 16.4 9.6 13.8 9.2 L13.8 8.0 C14.6 8.4 15.6 8.3 16.4 7.8 C16.2 7.2 15.6 6.2 15.4 5.0 C15.2 3.2 14.2 1.6 12 1.6 Z" fill="currentColor" />
                   <text x="13.8" y="21.2" fill="currentColor" font-size="8.0" font-weight="900" font-family="sans-serif">AI</text>
                 </svg>
                 <span>上半身AI</span>
@@ -624,6 +629,19 @@
             </svg>
           </button>
 
+          <!-- トルソー(胸〜Vゾーン)自動追従 -->
+          <button
+            type="button"
+            class="track-dock-btn"
+            :class="{ 'is-active': paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'torso' }"
+            @click.stop="toggleTrackingMode('torso', dock.pane)"
+            :title="`${dock.label ? dock.label + ': ' : ''}${paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'torso' ? 'トルソー自動追従 ON (クリックでOFF)' : 'トルソー自動追従 OFF (クリックでON)'}`"
+          >
+            <svg class="bust-icon-svg" viewBox="0 0 24 24" width="26" height="26" aria-hidden="true">
+              <path d="M10.2 2.4 L13.8 2.4 L13.9 3.6 C14.0 4.3 15.2 4.9 17.2 5.4 C19.0 5.9 19.6 7.5 18.8 9.6 C18.1 11.3 17.2 12.4 16.8 13.8 C16.5 15.0 17.2 16.6 18.1 18.2 C18.7 19.3 19.0 20.5 19.1 21.5 L4.9 21.5 C5.0 20.5 5.3 19.3 5.9 18.2 C6.8 16.6 7.5 15.0 7.2 13.8 C6.8 12.4 5.9 11.3 5.2 9.6 C4.4 7.5 5.0 5.9 6.8 5.4 C8.8 4.9 10.0 4.3 10.1 3.6 Z" fill="currentColor" />
+            </svg>
+          </button>
+
           <!-- バストアップ(顔から胸まで)自動追従 -->
           <button
             v-if="!aiUseOnnx"
@@ -669,25 +687,7 @@
             </svg>
           </button>
 
-          <!-- トルソー(胸〜Vゾーン)自動追従 -->
-          <button
-            type="button"
-            class="track-dock-btn"
-            :class="{ 'is-active': paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'torso' }"
-            @click.stop="toggleTrackingMode('torso', dock.pane)"
-            :title="`${dock.label ? dock.label + ': ' : ''}${paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'torso' ? 'トルソー自動追従 ON (クリックでOFF)' : 'トルソー自動追従 OFF (クリックでON)'}`"
-          >
-            <svg class="bust-icon-svg" viewBox="0 0 24 24" width="26" height="26" aria-hidden="true">
-              <path d="M6.4 4.2 A2.5 2.5 0 1 0 11.4 6.2" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" />
-              <path d="M17.6 4.2 A2.5 2.5 0 1 1 12.6 6.2" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" />
-              <path d="M7.0 8.0 C8.2 10.8 8.0 12.8 6.6 15.6 C5.6 17.6 5.8 19.6 6.6 21.4" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" />
-              <path d="M17.0 8.0 C15.8 10.8 16.0 12.8 17.4 15.6 C18.4 17.6 18.2 19.6 17.4 21.4" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" />
-              <path d="M7.2 15.6 L12.0 20.2 L16.8 15.6" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" />
-              <path d="M12.0 20.2 L12.0 21.6" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" />
-            </svg>
-          </button>
-
-          <!-- 上半身(顔からVゾーン)自動追従 -->
+          <!-- 上半身(頭からVゾーン)自動追従 -->
           <button
             v-if="!aiUseOnnx"
             type="button"
@@ -697,7 +697,14 @@
             :title="`${dock.label ? dock.label + ': ' : ''}${paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'upper' ? '上半身自動追従 ON (クリックでOFF)' : '上半身自動追従 OFF (クリックでON)'}`"
           >
             <svg class="bust-icon-svg" viewBox="0 0 24 24" width="26" height="26" aria-hidden="true">
-              <path d="M10.2 2.4 L13.8 2.4 L13.9 3.6 C14.0 4.3 15.2 4.9 17.2 5.4 C19.0 5.9 19.6 7.5 18.8 9.6 C18.1 11.3 17.2 12.4 16.8 13.8 C16.5 15.0 17.2 16.6 18.1 18.2 C18.7 19.3 19.0 20.5 19.1 21.5 L4.9 21.5 C5.0 20.5 5.3 19.3 5.9 18.2 C6.8 16.6 7.5 15.0 7.2 13.8 C6.8 12.4 5.9 11.3 5.2 9.6 C4.4 7.5 5.0 5.9 6.8 5.4 C8.8 4.9 10.0 4.3 10.1 3.6 Z" fill="currentColor" />
+              <defs>
+                <mask :id="`upper-cutout-${dock.pane}`">
+                  <rect x="0" y="0" width="24" height="24" fill="white" />
+                  <path d="M8.4 17.8 L12.0 21.0 L15.6 17.8" fill="none" stroke="black" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M12.0 21.0 L12.0 22.4" fill="none" stroke="black" stroke-width="1.35" stroke-linecap="round" />
+                </mask>
+              </defs>
+              <path :mask="`url(#upper-cutout-${dock.pane})`" d="M12 1.6 C9.8 1.6 8.8 3.2 8.6 5.0 C8.4 6.2 7.8 7.2 7.6 7.8 C8.4 8.3 9.4 8.4 10.2 8.0 L10.2 9.2 C7.6 9.6 6.2 10.6 5.8 12.6 C5.6 13.6 6.1 14.4 6.8 15.0 C7.5 16.0 7.6 17.2 6.8 18.8 C6.1 20.1 5.9 21.2 5.9 22.0 L18.1 22.0 C18.1 21.2 17.9 20.1 17.2 18.8 C16.4 17.2 16.5 16.0 17.2 15.0 C17.9 14.4 18.4 13.6 18.2 12.6 C17.8 10.6 16.4 9.6 13.8 9.2 L13.8 8.0 C14.6 8.4 15.6 8.3 16.4 7.8 C16.2 7.2 15.6 6.2 15.4 5.0 C15.2 3.2 14.2 1.6 12 1.6 Z" fill="currentColor" />
             </svg>
           </button>
 
@@ -714,10 +721,12 @@
               <defs>
                 <mask :id="`upper2-cutout-${dock.pane}`">
                   <rect x="0" y="0" width="24" height="24" fill="white" />
+                  <path d="M8.4 17.8 L12.0 21.0 L15.6 17.8" fill="none" stroke="black" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M12.0 21.0 L12.0 22.4" fill="none" stroke="black" stroke-width="1.35" stroke-linecap="round" />
                   <text x="13.8" y="21.2" fill="black" stroke="black" stroke-width="2.4" stroke-linejoin="round" font-size="8.0" font-weight="900" font-family="sans-serif">AI</text>
                 </mask>
               </defs>
-              <path :mask="`url(#upper2-cutout-${dock.pane})`" d="M10.2 2.4 L13.8 2.4 L13.9 3.6 C14.0 4.3 15.2 4.9 17.2 5.4 C19.0 5.9 19.6 7.5 18.8 9.6 C18.1 11.3 17.2 12.4 16.8 13.8 C16.5 15.0 17.2 16.6 18.1 18.2 C18.7 19.3 19.0 20.5 19.1 21.5 L4.9 21.5 C5.0 20.5 5.3 19.3 5.9 18.2 C6.8 16.6 7.5 15.0 7.2 13.8 C6.8 12.4 5.9 11.3 5.2 9.6 C4.4 7.5 5.0 5.9 6.8 5.4 C8.8 4.9 10.0 4.3 10.1 3.6 Z" fill="currentColor" />
+              <path :mask="`url(#upper2-cutout-${dock.pane})`" d="M12 1.6 C9.8 1.6 8.8 3.2 8.6 5.0 C8.4 6.2 7.8 7.2 7.6 7.8 C8.4 8.3 9.4 8.4 10.2 8.0 L10.2 9.2 C7.6 9.6 6.2 10.6 5.8 12.6 C5.6 13.6 6.1 14.4 6.8 15.0 C7.5 16.0 7.6 17.2 6.8 18.8 C6.1 20.1 5.9 21.2 5.9 22.0 L18.1 22.0 C18.1 21.2 17.9 20.1 17.2 18.8 C16.4 17.2 16.5 16.0 17.2 15.0 C17.9 14.4 18.4 13.6 18.2 12.6 C17.8 10.6 16.4 9.6 13.8 9.2 L13.8 8.0 C14.6 8.4 15.6 8.3 16.4 7.8 C16.2 7.2 15.6 6.2 15.4 5.0 C15.2 3.2 14.2 1.6 12 1.6 Z" fill="currentColor" />
               <text x="13.8" y="21.2" fill="currentColor" font-size="8.0" font-weight="900" font-family="sans-serif">AI</text>
             </svg>
           </button>
