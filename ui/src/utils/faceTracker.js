@@ -680,11 +680,36 @@ function runPoseOnHorizontalCrop (landmarker, canvas, cropX1, cropX2) {
  * 1人の顔と別人の肩を誤結合した巨大骨格を返した場合に、
  * FaceDetector で 2 人の顔の中間線を求めて左右別々に再検出し、骨格を分離する
  */
-async function detectPosesWithTouchingFallback (canvas) {
+async function detectPosesWithTouchingFallback (canvas, hintMidX = null) {
   const landmarker = await getPoseLandmarker()
   const result = landmarker.detect(canvas)
   const poses = result && Array.isArray(result.landmarks) ? result.landmarks.slice() : []
   if (poses.length === 0) return poses
+
+  if (typeof hintMidX === 'number' && hintMidX > 0.15 && hintMidX < 0.85) {
+    const hasCleanLeft = poses.some(lm => {
+      const sb = getPoseShoulderBoundsX(lm)
+      const ax = getPoseHeadAnchorX(lm)
+      const cx = sb ? (sb.minX + sb.maxX) * 0.5 : ax
+      return cx != null && cx < hintMidX && (!sb || sb.maxX <= hintMidX + 0.08)
+    })
+    const hasCleanRight = poses.some(lm => {
+      const sb = getPoseShoulderBoundsX(lm)
+      const ax = getPoseHeadAnchorX(lm)
+      const cx = sb ? (sb.minX + sb.maxX) * 0.5 : ax
+      return cx != null && cx >= hintMidX && (!sb || sb.minX >= hintMidX - 0.08)
+    })
+    if (!(hasCleanLeft && hasCleanRight)) {
+      const leftCropPoses = runPoseOnHorizontalCrop(landmarker, canvas, 0, Math.min(1, hintMidX + 0.02))
+      const rightCropPoses = runPoseOnHorizontalCrop(landmarker, canvas, Math.max(0, hintMidX - 0.02), 1)
+      const separated = []
+      if (leftCropPoses.length > 0) separated.push(leftCropPoses[0])
+      if (rightCropPoses.length > 0) separated.push(rightCropPoses[0])
+      if (separated.length >= 2) {
+        return separated
+      }
+    }
+  }
 
   let needsFaceCheck = poses.length === 1
   if (!needsFaceCheck && poses.length >= 2) {
@@ -1166,6 +1191,63 @@ export function mergeTorsoWithOnnxBoxes (poseResult, bustBox, vzoneBox) {
   includeBox(vzoneBox, 2.8, 0, 0.02)
   if (!mergedAny) return null
 
+  // 骨格が2人並走を1人に統合してしまった場合でも、ONNXの胸/Vゾーン候補が左右に分離していれば候補を補完する
+  const baseCandidates = Array.isArray(poseResult.candidates) ? poseResult.candidates.slice() : []
+  const onnxPool = []
+  const pushOnnx = (box) => {
+    if (!box || !Array.isArray(box.candidates)) return
+    for (let i = 0; i < box.candidates.length; i++) {
+      const c = box.candidates[i]
+      if (c && (c.score || 0) >= 0.35) onnxPool.push(c)
+    }
+  }
+  pushOnnx(bustBox)
+  pushOnnx(vzoneBox)
+  if (onnxPool.length > 0) {
+    onnxPool.sort((a, b) => a.cx - b.cx)
+    const clusters = []
+    for (let i = 0; i < onnxPool.length; i++) {
+      const c = onnxPool[i]
+      const last = clusters.length > 0 ? clusters[clusters.length - 1] : null
+      if (last && Math.abs(c.cx - last.cx) < 0.14) {
+        last.items.push(c)
+        last.cx = last.items.reduce((s, it) => s + it.cx, 0) / last.items.length
+      } else {
+        clusters.push({ cx: c.cx, items: [c] })
+      }
+    }
+    for (let i = 0; i < clusters.length; i++) {
+      const cl = clusters[i]
+      const alreadyCovered = baseCandidates.some(p => Math.abs(p.cx - cl.cx) < 0.14)
+      if (alreadyCovered) continue
+      let cx1 = Infinity
+      let cx2 = -Infinity
+      let cy1 = Infinity
+      let cy2 = -Infinity
+      let maxScore = 0
+      for (let j = 0; j < cl.items.length; j++) {
+        const it = cl.items[j]
+        const w = it.width || 0.12
+        const h = it.height || 0.12
+        cx1 = Math.min(cx1, it.cx - w * 0.5)
+        cx2 = Math.max(cx2, it.cx + w * 0.5)
+        cy1 = Math.min(cy1, it.cy - h * 0.5)
+        cy2 = Math.max(cy2, it.cy + h * 0.5)
+        if ((it.score || 0) > maxScore) maxScore = it.score || 0
+      }
+      baseCandidates.push({
+        cx: (cx1 + cx2) * 0.5,
+        cy: (cy1 + cy2) * 0.5,
+        width: Math.max(0.12, cx2 - cx1),
+        height: Math.max(0.18, cy2 - cy1),
+        score: maxScore,
+        source: 'hybrid',
+        landmarks: null
+      })
+    }
+    baseCandidates.sort((a, b) => a.cx - b.cx)
+  }
+
   return {
     cx: (x1 + x2) * 0.5,
     cy: (y1 + y2) * 0.5,
@@ -1175,14 +1257,17 @@ export function mergeTorsoWithOnnxBoxes (poseResult, bustBox, vzoneBox) {
     hasFace: poseResult.hasFace,
     isFacingCamera: poseResult.isFacingCamera,
     landmarks: poseResult.landmarks,
-    candidates: poseResult.candidates,
+    candidates: baseCandidates,
     source: 'hybrid'
   }
 }
 
-export async function detectTorsoByPose (canvas, lastCenter = null, avoidCenter = null, preferredCenter = null, sideConstraint = null) {
+/**
+ * 骨格検出によるトルソー領域（胸〜Vゾーン）を単独で算出する
+ */
+export async function detectTorsoByPose (canvas, lastCenter = null, avoidCenter = null, preferredCenter = null, sideConstraint = null, hintMidX = null) {
   if (!canvas || canvas.width === 0 || canvas.height === 0) return null
-  const poses = await detectPosesWithTouchingFallback(canvas)
+  const poses = await detectPosesWithTouchingFallback(canvas, hintMidX)
   if (poses.length === 0) return null
 
   const entries = []

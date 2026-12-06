@@ -2392,8 +2392,10 @@ export default {
           const refW = Math.max(cand.width || 0.08, prev.width || 0.08, 0.08);
           const refH = Math.max(cand.height || 0.08, prev.height || 0.08, 0.08);
           const iou = calcBoxIoU(cand, prev);
-          const closeSame = Math.abs(cand.cx - prev.cx) < refW * 0.45 && Math.abs(cand.cy - prev.cy) < refH * 0.45;
-          if (iou >= 0.38 || closeSame) {
+          const dupIouThreshold = targetType === 'torso' ? 0.52 : 0.38;
+          const dupCenterFactor = targetType === 'torso' ? 0.38 : 0.45;
+          const closeSame = Math.abs(cand.cx - prev.cx) < refW * dupCenterFactor && Math.abs(cand.cy - prev.cy) < refH * dupCenterFactor;
+          if (iou >= dupIouThreshold || closeSame) {
             isDup = true;
             break;
           }
@@ -3342,10 +3344,29 @@ export default {
             poseResult = await detectBodyByPose(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint);
           } else if (requestedType === 'torso') {
             if (this.aiUseOnnx && !rt.onnxUnavailable) {
+              const prevBust = (rt.lastOnnxBustBox && (now - rt.lastOnnxBustBoxAt <= 800)) ? rt.lastOnnxBustBox : null;
+              const prevVzone = (rt.lastOnnxVzoneBox && (now - rt.lastOnnxVzoneBoxAt <= 800)) ? rt.lastOnnxVzoneBox : null;
+              let onnxHintMidX = null;
+              const hintPool = [];
+              if (prevBust && Array.isArray(prevBust.candidates)) {
+                prevBust.candidates.forEach(c => { if (c && (c.score || 0) >= 0.35) hintPool.push(c.cx); });
+              }
+              if (prevVzone && Array.isArray(prevVzone.candidates)) {
+                prevVzone.candidates.forEach(c => { if (c && (c.score || 0) >= 0.35) hintPool.push(c.cx); });
+              }
+              if (hintPool.length >= 2) {
+                hintPool.sort((a, b) => a - b);
+                const leftCx = hintPool[0];
+                const rightCx = hintPool[hintPool.length - 1];
+                if (rightCx - leftCx >= 0.14) {
+                  onnxHintMidX = (leftCx + rightCx) * 0.5;
+                }
+              }
+
               const shouldRunOnnxTorso = now - rt.lastOnnxAt >= adaptiveOnnxInterval;
               if (shouldRunOnnxTorso) rt.lastOnnxAt = now;
               const [poseRes, onnxBoth] = await Promise.all([
-                detectTorsoByPose(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint),
+                detectTorsoByPose(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint, onnxHintMidX),
                 shouldRunOnnxTorso
                   ? detectBestBustAndVzone(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint).catch(() => ({ bust: null, vzone: null }))
                   : Promise.resolve(undefined)
