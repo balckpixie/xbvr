@@ -3073,6 +3073,22 @@ export default {
         if (!cfg.enabled) continue;
         const detectInterval = (rt.stableDetectStreak >= 3 && cfg.bustMode !== 'recover' && !rt.initialSearchPending) ? 240 : 150;
         if (now < rt.pauseUntil || now - rt.lastDetectAt < detectInterval) continue;
+        // ONNX 優先モードの待機ウィンドウ中は WebGL 検出パスの無駄な再描画・GPU読み戻しを完全にスキップ
+        if (this.aiUseOnnx && !rt.onnxUnavailable) {
+          const adaptiveOnnxInterval = (rt.stableDetectStreak >= 3 && cfg.bustMode !== 'recover' && !rt.initialSearchPending) ? 220 : 140;
+          if (now - rt.lastOnnxAt < adaptiveOnnxInterval) {
+            if (cfg.targetType === 'bust' || cfg.targetType === 'vzone') {
+              const usePoseForTarget = cfg.targetType === 'vzone' ? this.vzoneUsePose : this.bustUsePose;
+              if (cfg.bustMode === 'onnx' || !usePoseForTarget) continue;
+            } else if (cfg.targetType === 'torso') {
+              const hasRecentOnnx = Boolean(
+                (rt.lastOnnxVzoneBox && (now - rt.lastOnnxVzoneBoxAt <= 800)) ||
+                (rt.lastOnnxBustBox && (now - rt.lastOnnxBustBoxAt <= 800))
+              );
+              if (hasRecentOnnx) continue;
+            }
+          }
+        }
         const { cam } = this.getFaceTrackCameraAndControls(p);
         if (cfg.bustMode === 'recover') {
           const targetFov = typeof rt.targetFov === 'number' ? rt.targetFov : 75;
@@ -3104,8 +3120,13 @@ export default {
       const cfg = this.paneTrack[targetPane];
       const rt = this.paneRuntime[targetPane];
       const embedVerifyInterval = (rt && rt.lockedFaceEmbeddings.length >= 4 && rt.lockedPersonSide && rt.stableDetectStreak >= 2) ? 1400 : 320;
+      const isOnnxBodyPartOnly = Boolean(
+        cfg && this.aiUseOnnx && rt && !rt.onnxUnavailable &&
+        (cfg.targetType === 'bust' || cfg.targetType === 'vzone' || cfg.targetType === 'torso') &&
+        cfg.bustMode !== 'pose'
+      );
       const needHighResEmbed = Boolean(
-        cfg && cfg.enabled && rt &&
+        cfg && cfg.enabled && rt && !isOnnxBodyPartOnly &&
         ((now - rt.lastEmbedderAt >= embedVerifyInterval && ((now - rt.multiPersonSeenAt <= 3500) || (this.doubleAngle && this.doubleAngleSeparatePersons))) ||
          (rt.lockedFaceEmbeddings.length < 4 && now - rt.lastFaceSampleAt >= 500))
       );
@@ -3182,11 +3203,15 @@ export default {
       // 本描画直後の実カメラ（最新 aspect/matrix）をスナップショットし、ROI を使用するモード時のみ 160x120 キャンバスへ取得
       const requestedType = cfg.targetType;
       const debugOnly = !cfg.enabled;
-      const needsRoiCapture = !debugOnly && requestedType !== 'face' && requestedType !== 'mouth';
+      const roiRefreshDue = cfg.bustMode === 'roi' || !rt.roiLastInitAt || (now - rt.roiLastInitAt >= 700);
+      const needsRoiCapture = !debugOnly && requestedType !== 'face' && requestedType !== 'mouth' && roiRefreshDue;
       const { cam: realCam } = this.getFaceTrackCameraAndControls(pane);
       const realCamSnapshot = (needsRoiCapture && realCam) ? realCam.clone() : null;
       if (realCamSnapshot) realCamSnapshot.updateMatrixWorld(true);
       const hasRealRoiFrame = needsRoiCapture ? this.captureRealViewportToRoiCanvas(realSrcX, realSrcW, realSrcH, pane) : false;
+      if (hasRealRoiFrame) {
+        rt.roiLastInitAt = now;
+      }
 
       this.faceTrackBusy = true;
       rt.lastDetectAt = now;
