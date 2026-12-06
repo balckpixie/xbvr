@@ -935,6 +935,7 @@ function createPaneRuntime () {
     poseMissCount: 0,
     poseSpikeCount: 0,
     poseRecoverCount: 0,
+    stableDetectStreak: 0,
     instabilityScore: 0,
     lastDelta: null,
     recoverUntil: 0,
@@ -1901,6 +1902,7 @@ export default {
       rt.poseMissCount = 0;
       rt.poseSpikeCount = 0;
       rt.poseRecoverCount = 0;
+      rt.stableDetectStreak = 0;
       rt.onnxMissCount = 0;
       rt.onnxUnavailable = false;
       rt.lastOnnxHitAt = 0;
@@ -2002,7 +2004,10 @@ export default {
       if (!rt || !face || !srcCanvas || !Array.isArray(rt.lockedFaceEmbeddings) || rt.lockedFaceEmbeddings.length === 0) {
         return null;
       }
-      if (now - rt.lastEmbedderAt < 320) return null;
+      const minEmbedInterval = (rt.lockedFaceEmbeddings.length >= 4 && rt.lockedPersonSide && rt.stableDetectStreak >= 2 && distFromLock <= 0.08)
+        ? 1400
+        : 320;
+      if (now - rt.lastEmbedderAt < minEmbedInterval) return null;
       const candidates = Array.isArray(face.candidates) ? face.candidates : [];
       if (candidates.length < 2 && distFromLock <= 0.14) return null;
 
@@ -2617,6 +2622,7 @@ export default {
       rt.poseMissCount = 0;
       rt.poseSpikeCount = 0;
       rt.poseRecoverCount = 0;
+      rt.stableDetectStreak = 0;
       rt.onnxMissCount = 0;
       rt.onnxUnavailable = false;
       rt.vzoneStablePoseAnchor = null;
@@ -2770,7 +2776,8 @@ export default {
         const cfg = this.paneTrack[p];
         const rt = this.paneRuntime[p];
         if (!cfg.enabled) continue;
-        if (now < rt.pauseUntil || now - rt.lastDetectAt < 150) continue;
+        const detectInterval = (rt.stableDetectStreak >= 3 && cfg.bustMode !== 'recover' && !rt.initialSearchPending) ? 260 : 150;
+        if (now < rt.pauseUntil || now - rt.lastDetectAt < detectInterval) continue;
         const { cam } = this.getFaceTrackCameraAndControls(p);
         if (cfg.bustMode === 'recover') {
           const targetFov = typeof rt.targetFov === 'number' ? rt.targetFov : 75;
@@ -2801,9 +2808,10 @@ export default {
 
       const cfg = this.paneTrack[targetPane];
       const rt = this.paneRuntime[targetPane];
+      const embedVerifyInterval = (rt && rt.lockedFaceEmbeddings.length >= 4 && rt.lockedPersonSide && rt.stableDetectStreak >= 2) ? 1400 : 320;
       const needHighResEmbed = Boolean(
         cfg && cfg.enabled && rt &&
-        ((now - rt.lastEmbedderAt >= 320 && ((now - rt.multiPersonSeenAt <= 3500) || (this.doubleAngle && this.doubleAngleSeparatePersons))) ||
+        ((now - rt.lastEmbedderAt >= embedVerifyInterval && ((now - rt.multiPersonSeenAt <= 3500) || (this.doubleAngle && this.doubleAngleSeparatePersons))) ||
          (rt.lockedFaceEmbeddings.length < 4 && now - rt.lastFaceSampleAt >= 500))
       );
       const detW = Math.min(320, w);
@@ -2876,16 +2884,17 @@ export default {
       const rt = this.paneRuntime[pane];
       if (!cfg || !rt || (!cfg.enabled && !this.isPoseDebug)) return;
 
-      // 本描画直後の実カメラ（最新 aspect/matrix）をスナップショットし、ROI 用 160x120 キャンバスへ取得
+      // 本描画直後の実カメラ（最新 aspect/matrix）をスナップショットし、ROI を使用するモード時のみ 160x120 キャンバスへ取得
+      const requestedType = cfg.targetType;
+      const debugOnly = !cfg.enabled;
+      const needsRoiCapture = !debugOnly && requestedType !== 'face' && requestedType !== 'mouth';
       const { cam: realCam } = this.getFaceTrackCameraAndControls(pane);
-      const realCamSnapshot = realCam ? realCam.clone() : null;
+      const realCamSnapshot = (needsRoiCapture && realCam) ? realCam.clone() : null;
       if (realCamSnapshot) realCamSnapshot.updateMatrixWorld(true);
-      const hasRealRoiFrame = this.captureRealViewportToRoiCanvas(realSrcX, realSrcW, realSrcH, pane);
+      const hasRealRoiFrame = needsRoiCapture ? this.captureRealViewportToRoiCanvas(realSrcX, realSrcW, realSrcH, pane) : false;
 
       this.faceTrackBusy = true;
       rt.lastDetectAt = now;
-      const requestedType = cfg.targetType;
-      const debugOnly = !cfg.enabled;
 
       // 初期未検出による一時的な上半身→全身探索から数秒後に元のターゲットへ戻る
       if (cfg.enabled && (requestedType === 'upper' || requestedType === 'body') && rt.pendingRestoreTargetType) {
@@ -2960,8 +2969,9 @@ export default {
         // Step 0: デフォルト ONNX (AI画像認識) — バスト/Vゾーン追従かつ有効時はこちらを優先
         const useOnnxForTarget = requestedType === 'vzone' ? this.vzoneUseOnnx : this.bustUseOnnx;
         const usePoseForTarget = requestedType === 'vzone' ? this.vzoneUsePose : this.bustUsePose;
+        const adaptiveOnnxInterval = (rt.stableDetectStreak >= 3 && cfg.bustMode !== 'recover' && !rt.initialSearchPending) ? 320 : 180;
         if ((requestedType === 'bust' || requestedType === 'vzone') && useOnnxForTarget && !rt.onnxUnavailable) {
-          const onnxInterval = 180;
+          const onnxInterval = adaptiveOnnxInterval;
           if (now - rt.lastOnnxAt >= onnxInterval) {
             rt.lastOnnxAt = now;
             try {
@@ -3024,7 +3034,7 @@ export default {
           } else if (requestedType === 'upper') {
             poseResult = await detectUpperBodyByPose(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint);
           } else if (requestedType === 'upper2') {
-            const shouldRunOnnxVzone = !rt.onnxUnavailable && (now - rt.lastOnnxAt >= 180);
+            const shouldRunOnnxVzone = !rt.onnxUnavailable && (now - rt.lastOnnxAt >= adaptiveOnnxInterval);
             if (shouldRunOnnxVzone) rt.lastOnnxAt = now;
             const [poseRes, onnxVzoneRes] = await Promise.all([
               detectUpperBodyByPose(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint),
@@ -3063,7 +3073,7 @@ export default {
               sideConstraint
             );
           } else if (requestedType === 'bustup2') {
-            const shouldRunOnnxBust = !rt.onnxUnavailable && (now - rt.lastOnnxAt >= 180);
+            const shouldRunOnnxBust = !rt.onnxUnavailable && (now - rt.lastOnnxAt >= adaptiveOnnxInterval);
             if (shouldRunOnnxBust) rt.lastOnnxAt = now;
             const [poseRes, onnxBustRes] = await Promise.all([
               detectBustTopByPose(
@@ -3318,6 +3328,7 @@ export default {
           }
           if (!result || !result.box) {
             cfg.detected = false;
+            rt.stableDetectStreak = 0;
             // 顔・口・胸・Vゾーンの開始直後に見つからない場合は、まず上半身(Stage1)、それでも見つからなければ全身(Stage2)へ切り替えて捉え直す
             if (
               rt.initialSearchPending &&
@@ -3344,6 +3355,12 @@ export default {
           let face = result.box;
           const sourceCam = result.useRealCam ? realCamSnapshot : wideCamSnapshot;
           const resultNow = performance.now();
+          if (!result.useRealCam && !result.isFaceFallback && rt.lastCenter &&
+              Math.hypot(face.cx - rt.lastCenter.cx, face.cy - rt.lastCenter.cy) < 0.025) {
+            rt.stableDetectStreak = Math.min(10, rt.stableDetectStreak + 1);
+          } else {
+            rt.stableDetectStreak = 0;
+          }
 
           const embedSrcCanvas = hasHighResFrame && this.faceEmbedCanvas ? this.faceEmbedCanvas : this.faceTrackCanvas;
           // 顔特徴ベクトル (ImageEmbedder) による本人照合・フォーカス移動防止
