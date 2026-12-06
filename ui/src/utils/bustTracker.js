@@ -268,13 +268,30 @@ function selectPrimaryBox (boxes, lastCenter = null, avoidCenter = null, preferr
   return primary
 }
 
+function filterDistinctFaces (faceBoxes) {
+  if (!Array.isArray(faceBoxes) || faceBoxes.length < 2) return []
+  const distinct = []
+  const byScore = [...faceBoxes].sort((a, b) => b.score - a.score)
+  for (let i = 0; i < byScore.length; i++) {
+    const f = byScore[i]
+    const overlapsExisting = distinct.some(d =>
+      Math.abs(f.cx - d.cx) < Math.max(f.w, d.w) * 1.15
+    )
+    if (!overlapsExisting) {
+      distinct.push(f)
+    }
+  }
+  return distinct.length >= 2 ? distinct.sort((a, b) => a.cx - b.cx) : []
+}
+
 function assignFaceOwners (boxes, faceBoxes) {
-  if (!Array.isArray(faceBoxes) || faceBoxes.length < 2) return null
+  const distinctFaces = filterDistinctFaces(faceBoxes)
+  if (distinctFaces.length < 2) return null
   return boxes.map(b => {
     let bestIdx = 0
     let bestDist = Infinity
-    for (let f = 0; f < faceBoxes.length; f++) {
-      const face = faceBoxes[f]
+    for (let f = 0; f < distinctFaces.length; f++) {
+      const face = distinctFaces[f]
       const d = Math.hypot(b.cx - face.cx, (b.cy - face.cy) * 0.45)
       if (d < bestDist) {
         bestDist = d
@@ -287,10 +304,15 @@ function assignFaceOwners (boxes, faceBoxes) {
 
 function groupBustPairs (boxes, options = {}) {
   const { sideConstraint = null, faceBoxes = [] } = options
-  const hasBoundary = Boolean(sideConstraint && typeof sideConstraint.boundaryX === 'number')
-  const bx = hasBoundary ? sideConstraint.boundaryX : 0
   const sorted = [...boxes].sort((a, b) => b.score - a.score)
   const owners = assignFaceOwners(sorted, faceBoxes)
+  const hasDistinctMultiFaces = Boolean(owners)
+  const hasBoundary = Boolean(
+    sideConstraint &&
+    typeof sideConstraint.boundaryX === 'number' &&
+    (sorted.length >= 3 || hasDistinctMultiFaces)
+  )
+  const bx = hasBoundary ? sideConstraint.boundaryX : 0
   const used = new Set()
   const grouped = []
 
@@ -299,10 +321,10 @@ function groupBustPairs (boxes, options = {}) {
     const b = sorted[idxB]
     if (owners && owners[idxA] !== owners[idxB]) return null
     if (hasBoundary) {
-      const aLeft = a.cx < bx - 0.01
-      const aRight = a.cx > bx + 0.01
-      const bLeft = b.cx < bx - 0.01
-      const bRight = b.cx > bx + 0.01
+      const aLeft = a.cx < bx - 0.015
+      const aRight = a.cx > bx + 0.015
+      const bLeft = b.cx < bx - 0.015
+      const bRight = b.cx > bx + 0.015
       if ((aLeft && bRight) || (aRight && bLeft)) return null
     }
     const areaRatio = (b.w * b.h) / (a.w * a.h + 1e-6)
@@ -316,10 +338,10 @@ function groupBustPairs (boxes, options = {}) {
     const dist = Math.hypot(dx, dy)
     const mergedW = Math.max(a.x2, b.x2) - Math.min(a.x1, b.x1)
     if (
-      dy <= maxH * 0.65 &&
-      dx <= maxW * 1.55 &&
-      dist <= refSize * 1.65 &&
-      mergedW <= maxW * 2.55
+      dy <= maxH * 0.85 &&
+      dx <= maxW * 2.15 &&
+      dist <= refSize * 2.15 &&
+      mergedW <= maxW * 3.10
     ) {
       return dist
     }
@@ -342,12 +364,12 @@ function groupBustPairs (boxes, options = {}) {
       }
     }
 
-    // 相手側(companionIdx)にさらに近い別候補がある場合は横取りしない
-    if (companionIdx >= 0 && sorted.length >= 3) {
+    // 2人分(4個以上)ある場合のみ、相手側(companionIdx)にさらに近い別候補があれば横取りしない
+    if (companionIdx >= 0 && sorted.length >= 4) {
       for (let k = i + 1; k < sorted.length; k++) {
         if (k === companionIdx || used.has(k)) continue
         const otherDist = canPair(companionIdx, k)
-        if (otherDist != null && otherDist < companionDist * 0.95) {
+        if (otherDist != null && otherDist < companionDist * 0.85) {
           companionIdx = -1
           break
         }
@@ -390,7 +412,7 @@ export async function detectBestBust (canvas, lastCenter = null, avoidCenter = n
   if (boxes.length === 0) return null
 
   const faceBoxes = extractNudeNetBoxes(inf, [
-    { classId: NUDENET_CLASSES.FACE_FEMALE, minScore: 0.25, priorityBonus: 0 }
+    { classId: NUDENET_CLASSES.FACE_FEMALE, minScore: 0.42, priorityBonus: 0 }
   ])
 
   // 同一人物の左右の胸をペア統合してから候補を選定（別人の胸同士は統合しない）
