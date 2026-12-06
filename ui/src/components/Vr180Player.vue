@@ -1132,12 +1132,12 @@ function createDefaultPartRatios () {
 }
 
 const PART_RATIO_BOUNDS = {
-  torso: { min: 0.65, max: 1.08 },
-  busttop: { min: 0.62, max: 1.08 },
-  bustup2: { min: 0.65, max: 1.08 },
-  upper: { min: 0.70, max: 1.08 },
-  upper2: { min: 0.72, max: 1.08 },
-  body: { min: 0.80, max: 1.08 }
+  torso: { min: 0.65, max: 1.20 },
+  busttop: { min: 0.62, max: 1.20 },
+  bustup2: { min: 0.65, max: 1.20 },
+  upper: { min: 0.70, max: 1.20 },
+  upper2: { min: 0.72, max: 1.20 },
+  body: { min: 0.80, max: 1.20 }
 };
 
 function getPartRatioBounds (type) {
@@ -4461,6 +4461,30 @@ export default {
 
         cam.updateProjectionMatrix();
         this.currentFov = cam.fov;
+        this.needsUpdate = true;
+      } else if (this.paneTrack[this.activePane] && this.paneTrack[this.activePane].enabled) {
+        // 追従モード有効時の通常ホイール操作：各追従モードのズーム率を変更
+        event.preventDefault();
+        event.stopPropagation();
+        ctrl.enableZoom = false;
+
+        const pane = this.activePane;
+        const cfg = this.paneTrack[pane];
+        const bounds = getPartRatioBounds(cfg.targetType);
+        const currentRatio = Number(cfg.targetRatio);
+        const baseRatio = Number.isFinite(currentRatio) ? currentRatio : bounds.min;
+        const step = 0.03;
+        const rawNext = event.deltaY < 0 ? baseRatio + step : baseRatio - step;
+        const nextRatio = Math.round(Math.min(bounds.max, Math.max(bounds.min, rawNext)) * 100) / 100;
+
+        cfg.targetRatio = nextRatio;
+        this.syncRatioToTypeField(cfg, cfg.targetType, nextRatio);
+        this.savePartZoomRatios();
+
+        const rt = this.paneRuntime && this.paneRuntime[pane];
+        if (rt) {
+          rt.zoomTriggerCount = 0;
+        }
         this.needsUpdate = true;
       } else {
         // Ctrlが押されていない場合は OrbitControls のズーム（距離移動）を有効にする
