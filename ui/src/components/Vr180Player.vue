@@ -323,13 +323,14 @@
                 title="顔から胸まで (バストアップ)"
               >
                 <svg class="tuning-target-svg" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-                  <circle cx="12" cy="5.4" r="2.7" fill="none" stroke="currentColor" stroke-width="1.8" />
-                  <path d="M6.8 11.2 A3.1 3.1 0 1 0 11.4 15.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-                  <path d="M17.2 11.2 A3.1 3.1 0 1 1 12.6 15.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-                  <circle cx="8.0" cy="14.2" r="1.15" fill="currentColor" opacity="0.85" />
-                  <circle cx="16.0" cy="14.2" r="1.15" fill="currentColor" opacity="0.85" />
-                  <path d="M6.3 17.0 Q8.2 19.6 5.8 21.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
-                  <path d="M17.7 17.0 Q15.8 19.6 18.2 21.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+                  <path d="M7.2 12.0 C6.9 6.5 8.6 3.5 12.0 3.5 C15.4 3.5 17.1 6.5 16.8 12.0" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" />
+                  <path d="M8.6 7.0 Q10.9 6.7 12.1 5.2 Q13.3 6.7 15.4 7.0 C15.4 9.7 14.0 11.3 12.0 11.3 C10.0 11.3 8.6 9.7 8.6 7.0 Z" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" />
+                  <path d="M10.4 11.3 L10.2 12.6 Q6.0 13.0 5.3 16.3 L4.6 21.0" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M13.6 11.3 L13.8 12.6 Q18.0 13.0 18.7 16.3 L19.4 21.0" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" />
+                  <path d="M7.4 16.4 A2.2 2.4 0 1 0 11.5 17.7" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" />
+                  <path d="M16.6 16.4 A2.2 2.4 0 1 1 12.5 17.7" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" />
+                  <circle cx="9.4" cy="18.2" r="0.85" fill="currentColor" />
+                  <circle cx="14.6" cy="18.2" r="0.85" fill="currentColor" />
                 </svg>
                 <span>バストアップ</span>
               </button>
@@ -342,13 +343,16 @@
                 title="骨格(顔)+ONNX(胸)で頭から胸まで確実に収める"
               >
                 <svg class="tuning-target-svg" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-                  <circle cx="10.2" cy="5.4" r="2.6" fill="none" stroke="currentColor" stroke-width="1.75" />
-                  <path d="M5.2 11.2 A3.0 3.0 0 1 0 9.6 15.2" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
-                  <path d="M15.2 11.2 A3.0 3.0 0 1 1 10.8 15.2" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
-                  <circle cx="6.4" cy="14.1" r="1.1" fill="currentColor" opacity="0.85" />
-                  <circle cx="14.0" cy="14.1" r="1.1" fill="currentColor" opacity="0.85" />
-                  <path d="M4.8 17.0 Q6.6 19.6 4.4 21.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
-                  <path d="M15.6 17.0 Q13.8 19.6 16.0 21.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+                  <g transform="translate(-1.5, 0.4) scale(0.92)">
+                    <path d="M7.2 12.0 C6.9 6.5 8.6 3.5 12.0 3.5 C15.4 3.5 17.1 6.5 16.8 12.0" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" />
+                    <path d="M8.6 7.0 Q10.9 6.7 12.1 5.2 Q13.3 6.7 15.4 7.0 C15.4 9.7 14.0 11.3 12.0 11.3 C10.0 11.3 8.6 9.7 8.6 7.0 Z" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" />
+                    <path d="M10.4 11.3 L10.2 12.6 Q6.0 13.0 5.3 16.3 L4.6 21.0" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" />
+                    <path d="M13.6 11.3 L13.8 12.6 Q18.0 13.0 18.7 16.3 L19.4 21.0" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" />
+                    <path d="M7.4 16.4 A2.2 2.4 0 1 0 11.5 17.7" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" />
+                    <path d="M16.6 16.4 A2.2 2.4 0 1 1 12.5 17.7" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" />
+                    <circle cx="9.4" cy="18.2" r="0.85" fill="currentColor" />
+                    <circle cx="14.6" cy="18.2" r="0.85" fill="currentColor" />
+                  </g>
                   <text x="16.2" y="8.2" fill="currentColor" font-size="6.4" font-weight="800" font-family="sans-serif">AI</text>
                 </svg>
                 <span>バストアップAI</span>
@@ -619,13 +623,14 @@
             :title="`${dock.label ? dock.label + ': ' : ''}${paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'busttop' ? 'バストアップ自動追従 ON (クリックでOFF)' : 'バストアップ自動追従 OFF (クリックでON)'}`"
           >
             <svg class="bust-icon-svg" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-              <circle cx="12" cy="5.4" r="2.7" fill="none" stroke="currentColor" stroke-width="1.8" />
-              <path d="M6.8 11.2 A3.1 3.1 0 1 0 11.4 15.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-              <path d="M17.2 11.2 A3.1 3.1 0 1 1 12.6 15.3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
-              <circle cx="8.0" cy="14.2" r="1.15" fill="currentColor" opacity="0.85" />
-              <circle cx="16.0" cy="14.2" r="1.15" fill="currentColor" opacity="0.85" />
-              <path d="M6.3 17.0 Q8.2 19.6 5.8 21.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
-              <path d="M17.7 17.0 Q15.8 19.6 18.2 21.6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" />
+              <path d="M7.2 12.0 C6.9 6.5 8.6 3.5 12.0 3.5 C15.4 3.5 17.1 6.5 16.8 12.0" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" />
+              <path d="M8.6 7.0 Q10.9 6.7 12.1 5.2 Q13.3 6.7 15.4 7.0 C15.4 9.7 14.0 11.3 12.0 11.3 C10.0 11.3 8.6 9.7 8.6 7.0 Z" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" />
+              <path d="M10.4 11.3 L10.2 12.6 Q6.0 13.0 5.3 16.3 L4.6 21.0" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M13.6 11.3 L13.8 12.6 Q18.0 13.0 18.7 16.3 L19.4 21.0" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M7.4 16.4 A2.2 2.4 0 1 0 11.5 17.7" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" />
+              <path d="M16.6 16.4 A2.2 2.4 0 1 1 12.5 17.7" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" />
+              <circle cx="9.4" cy="18.2" r="0.85" fill="currentColor" />
+              <circle cx="14.6" cy="18.2" r="0.85" fill="currentColor" />
             </svg>
           </button>
 
@@ -639,13 +644,16 @@
             :title="`${dock.label ? dock.label + ': ' : ''}${paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'bustup2' ? 'バストアップAI自動追従 ON (クリックでOFF)' : 'バストアップAI自動追従 OFF (クリックでON)'}`"
           >
             <svg class="bust-icon-svg" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
-              <circle cx="10.2" cy="5.4" r="2.6" fill="none" stroke="currentColor" stroke-width="1.75" />
-              <path d="M5.2 11.2 A3.0 3.0 0 1 0 9.6 15.2" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
-              <path d="M15.2 11.2 A3.0 3.0 0 1 1 10.8 15.2" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" />
-              <circle cx="6.4" cy="14.1" r="1.1" fill="currentColor" opacity="0.85" />
-              <circle cx="14.0" cy="14.1" r="1.1" fill="currentColor" opacity="0.85" />
-              <path d="M4.8 17.0 Q6.6 19.6 4.4 21.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
-              <path d="M15.6 17.0 Q13.8 19.6 16.0 21.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+              <g transform="translate(-1.5, 0.4) scale(0.92)">
+                <path d="M7.2 12.0 C6.9 6.5 8.6 3.5 12.0 3.5 C15.4 3.5 17.1 6.5 16.8 12.0" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" />
+                <path d="M8.6 7.0 Q10.9 6.7 12.1 5.2 Q13.3 6.7 15.4 7.0 C15.4 9.7 14.0 11.3 12.0 11.3 C10.0 11.3 8.6 9.7 8.6 7.0 Z" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round" />
+                <path d="M10.4 11.3 L10.2 12.6 Q6.0 13.0 5.3 16.3 L4.6 21.0" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" />
+                <path d="M13.6 11.3 L13.8 12.6 Q18.0 13.0 18.7 16.3 L19.4 21.0" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" />
+                <path d="M7.4 16.4 A2.2 2.4 0 1 0 11.5 17.7" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" />
+                <path d="M16.6 16.4 A2.2 2.4 0 1 1 12.5 17.7" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" />
+                <circle cx="9.4" cy="18.2" r="0.85" fill="currentColor" />
+                <circle cx="14.6" cy="18.2" r="0.85" fill="currentColor" />
+              </g>
               <text x="16.2" y="8.2" fill="currentColor" font-size="6.4" font-weight="800" font-family="sans-serif">AI</text>
             </svg>
           </button>
