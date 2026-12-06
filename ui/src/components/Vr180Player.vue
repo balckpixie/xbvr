@@ -722,24 +722,6 @@
             </svg>
           </button>
 
-          <!-- トルソー(胸〜Vゾーン)自動追従 -->
-          <button
-            type="button"
-            class="track-dock-btn"
-            :class="{ 'is-active': paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'torso' }"
-            @click.stop="toggleTrackingMode('torso', dock.pane)"
-            :title="`${dock.label ? dock.label + ': ' : ''}${paneTrack[dock.pane].enabled && paneTrack[dock.pane].targetType === 'torso' ? 'トルソー自動追従 ON (クリックでOFF)' : 'トルソー自動追従 OFF (クリックでON)'}`"
-          >
-            <svg class="bust-icon-svg" viewBox="0 0 24 24" width="26" height="26" aria-hidden="true">
-              <path d="M6.4 4.2 A2.5 2.5 0 1 0 11.4 6.2" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" />
-              <path d="M17.6 4.2 A2.5 2.5 0 1 1 12.6 6.2" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" />
-              <path d="M7.0 8.0 C8.2 10.8 8.0 12.8 6.6 15.6 C5.6 17.6 5.8 19.6 6.6 21.4" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" />
-              <path d="M17.0 8.0 C15.8 10.8 16.0 12.8 17.4 15.6 C18.4 17.6 18.2 19.6 17.4 21.4" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" />
-              <path d="M7.2 15.6 L12.0 20.2 L16.8 15.6" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" />
-              <path d="M12.0 20.2 L12.0 21.6" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" />
-            </svg>
-          </button>
-
           <!-- 全身自動追従 -->
           <button
             type="button"
@@ -953,7 +935,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
 import { detectBestFace, detectBestMouth, detectBustByPose, detectBustTopByPose, detectUpperBodyByPose, detectTorsoByPose, detectBodyByPose, detectVzoneByPose, getForwardLeanCupMultiplier, mergeHeadAndBustBoxes, mergeHeadAndVzoneBoxes, mergeTorsoWithOnnxBoxes, extractFaceEmbedding, compareFaceEmbeddings } from '@/utils/faceTracker';
-import { detectBestBust, detectBestVzone } from '@/utils/bustTracker';
+import { detectBestBust, detectBestVzone, detectBestBustAndVzone } from '@/utils/bustTracker';
 import { VisualRoiTracker } from '@/utils/roiTracker';
 
 const POSE_DEBUG_CONNECTIONS = [
@@ -2983,7 +2965,7 @@ export default {
         const cfg = this.paneTrack[p];
         const rt = this.paneRuntime[p];
         if (!cfg.enabled) continue;
-        const detectInterval = (rt.stableDetectStreak >= 3 && cfg.bustMode !== 'recover' && !rt.initialSearchPending) ? 260 : 150;
+        const detectInterval = (rt.stableDetectStreak >= 3 && cfg.bustMode !== 'recover' && !rt.initialSearchPending) ? 240 : 150;
         if (now < rt.pauseUntil || now - rt.lastDetectAt < detectInterval) continue;
         const { cam } = this.getFaceTrackCameraAndControls(p);
         if (cfg.bustMode === 'recover') {
@@ -3188,7 +3170,7 @@ export default {
         // Step 0: デフォルト ONNX (AI画像認識) — バスト/Vゾーン追従かつ有効時はこちらを優先
         const useOnnxForTarget = this.aiUseOnnx;
         const usePoseForTarget = requestedType === 'vzone' ? this.vzoneUsePose : this.bustUsePose;
-        const adaptiveOnnxInterval = (rt.stableDetectStreak >= 3 && cfg.bustMode !== 'recover' && !rt.initialSearchPending) ? 320 : 180;
+        const adaptiveOnnxInterval = (rt.stableDetectStreak >= 3 && cfg.bustMode !== 'recover' && !rt.initialSearchPending) ? 220 : 140;
         if ((requestedType === 'bust' || requestedType === 'vzone') && useOnnxForTarget && !rt.onnxUnavailable) {
           const onnxInterval = adaptiveOnnxInterval;
           if (now - rt.lastOnnxAt >= onnxInterval) {
@@ -3258,33 +3240,30 @@ export default {
             if (this.aiUseOnnx && !rt.onnxUnavailable) {
               const shouldRunOnnxTorso = now - rt.lastOnnxAt >= adaptiveOnnxInterval;
               if (shouldRunOnnxTorso) rt.lastOnnxAt = now;
-              const [poseRes, onnxBustRes, onnxVzoneRes] = await Promise.all([
+              const [poseRes, onnxBoth] = await Promise.all([
                 detectTorsoByPose(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint),
                 shouldRunOnnxTorso
-                  ? detectBestBust(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint).catch(() => null)
-                  : Promise.resolve(undefined),
-                shouldRunOnnxTorso
-                  ? detectBestVzone(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint).catch(() => null)
+                  ? detectBestBustAndVzone(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint).catch(() => ({ bust: null, vzone: null }))
                   : Promise.resolve(undefined)
               ]);
-              if (onnxBustRes !== undefined) {
+              if (onnxBoth !== undefined) {
+                const onnxBustRes = onnxBoth && onnxBoth.bust;
+                const onnxVzoneRes = onnxBoth && onnxBoth.vzone;
                 if (onnxBustRes && !isBlockedOnnxCandidate(onnxBustRes)) {
                   rt.lastOnnxBustBox = onnxBustRes;
                   rt.lastOnnxBustBoxAt = now;
-                } else if (now - rt.lastOnnxBustBoxAt > 500) {
+                } else if (now - rt.lastOnnxBustBoxAt > 700) {
                   rt.lastOnnxBustBox = null;
                 }
-              }
-              if (onnxVzoneRes !== undefined) {
                 if (onnxVzoneRes && !isBlockedOnnxCandidate(onnxVzoneRes)) {
                   rt.lastOnnxVzoneBox = onnxVzoneRes;
                   rt.lastOnnxVzoneBoxAt = now;
-                } else if (now - rt.lastOnnxVzoneBoxAt > 500) {
+                } else if (now - rt.lastOnnxVzoneBoxAt > 700) {
                   rt.lastOnnxVzoneBox = null;
                 }
               }
-              const activeBust = (rt.lastOnnxBustBox && (now - rt.lastOnnxBustBoxAt <= 600)) ? rt.lastOnnxBustBox : null;
-              const activeVzone = (rt.lastOnnxVzoneBox && (now - rt.lastOnnxVzoneBoxAt <= 600)) ? rt.lastOnnxVzoneBox : null;
+              const activeBust = (rt.lastOnnxBustBox && (now - rt.lastOnnxBustBoxAt <= 800)) ? rt.lastOnnxBustBox : null;
+              const activeVzone = (rt.lastOnnxVzoneBox && (now - rt.lastOnnxVzoneBoxAt <= 800)) ? rt.lastOnnxVzoneBox : null;
               const merged = (poseRes && (activeBust || activeVzone)) ? mergeTorsoWithOnnxBoxes(poseRes, activeBust, activeVzone) : null;
               if (merged) {
                 poseResult = merged;
@@ -3314,11 +3293,11 @@ export default {
               if (onnxVzoneRes && !isBlockedOnnxCandidate(onnxVzoneRes)) {
                 rt.lastOnnxVzoneBox = onnxVzoneRes;
                 rt.lastOnnxVzoneBoxAt = now;
-              } else if (now - rt.lastOnnxVzoneBoxAt > 500) {
+              } else if (now - rt.lastOnnxVzoneBoxAt > 700) {
                 rt.lastOnnxVzoneBox = null;
               }
             }
-            const activeOnnxVzone = (rt.lastOnnxVzoneBox && (now - rt.lastOnnxVzoneBoxAt <= 600)) ? rt.lastOnnxVzoneBox : null;
+            const activeOnnxVzone = (rt.lastOnnxVzoneBox && (now - rt.lastOnnxVzoneBoxAt <= 800)) ? rt.lastOnnxVzoneBox : null;
             const merged = (poseRes && activeOnnxVzone) ? mergeHeadAndVzoneBoxes(poseRes, activeOnnxVzone) : null;
             if (merged) {
               poseResult = merged;
@@ -3361,11 +3340,11 @@ export default {
               if (onnxBustRes && !isBlockedOnnxCandidate(onnxBustRes)) {
                 rt.lastOnnxBustBox = onnxBustRes;
                 rt.lastOnnxBustBoxAt = now;
-              } else if (now - rt.lastOnnxBustBoxAt > 500) {
+              } else if (now - rt.lastOnnxBustBoxAt > 700) {
                 rt.lastOnnxBustBox = null;
               }
             }
-            const activeOnnxBust = (rt.lastOnnxBustBox && (now - rt.lastOnnxBustBoxAt <= 600)) ? rt.lastOnnxBustBox : null;
+            const activeOnnxBust = (rt.lastOnnxBustBox && (now - rt.lastOnnxBustBoxAt <= 800)) ? rt.lastOnnxBustBox : null;
             const merged = (poseRes && activeOnnxBust) ? mergeHeadAndBustBoxes(poseRes, activeOnnxBust) : null;
             if (merged) {
               poseResult = merged;

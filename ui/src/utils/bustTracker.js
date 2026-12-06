@@ -402,8 +402,7 @@ function groupBustPairs (boxes, options = {}) {
   return grouped
 }
 
-export async function detectBestBust (canvas, lastCenter = null, avoidCenter = null, preferredCenter = null, sideConstraint = null) {
-  const inf = await runNudeNetInference(canvas)
+function selectBustFromInference (inf, lastCenter = null, avoidCenter = null, preferredCenter = null, sideConstraint = null) {
   if (!inf) return null
 
   const boxes = extractNudeNetBoxes(inf, [
@@ -434,15 +433,12 @@ export async function detectBestBust (canvas, lastCenter = null, avoidCenter = n
   }
 }
 
-/**
- * Vゾーン（陰部・局部・露出部位）を NudeNet v3 (ONNX) で検出する
- * @param {HTMLCanvasElement} canvas
- * @param {{ cx: number, cy: number }|null} lastCenter
- * @param {{ cx: number, cy: number }|null} avoidCenter
- * @returns {Promise<{ cx: number, cy: number, width: number, height: number, score: number, classId: number, candidates: Array }|null>}
- */
-export async function detectBestVzone (canvas, lastCenter = null, avoidCenter = null, preferredCenter = null, sideConstraint = null) {
+export async function detectBestBust (canvas, lastCenter = null, avoidCenter = null, preferredCenter = null, sideConstraint = null) {
   const inf = await runNudeNetInference(canvas)
+  return selectBustFromInference(inf, lastCenter, avoidCenter, preferredCenter, sideConstraint)
+}
+
+function selectVzoneFromInference (inf, lastCenter = null, avoidCenter = null, preferredCenter = null, sideConstraint = null) {
   if (!inf) return null
 
   const femaleGenitaliaBoxes = extractNudeNetBoxes(inf, [
@@ -493,5 +489,29 @@ export async function detectBestVzone (canvas, lastCenter = null, avoidCenter = 
     score: primary.score,
     classId: primary.classId,
     candidates: sortedCandidates
+  }
+}
+
+/**
+ * Vゾーン（陰部・局部・露出部位）を NudeNet v3 (ONNX) で検出する
+ * @param {HTMLCanvasElement} canvas
+ * @param {{ cx: number, cy: number }|null} lastCenter
+ * @param {{ cx: number, cy: number }|null} avoidCenter
+ * @returns {Promise<{ cx: number, cy: number, width: number, height: number, score: number, classId: number, candidates: Array }|null>}
+ */
+export async function detectBestVzone (canvas, lastCenter = null, avoidCenter = null, preferredCenter = null, sideConstraint = null) {
+  const inf = await runNudeNetInference(canvas)
+  return selectVzoneFromInference(inf, lastCenter, avoidCenter, preferredCenter, sideConstraint)
+}
+
+/**
+ * 1回の ONNX 推論でバストと V ゾーンの両方を同時に抽出する（トルソーモード用）
+ */
+export async function detectBestBustAndVzone (canvas, lastCenter = null, avoidCenter = null, preferredCenter = null, sideConstraint = null) {
+  const inf = await runNudeNetInference(canvas)
+  if (!inf) return { bust: null, vzone: null }
+  return {
+    bust: selectBustFromInference(inf, lastCenter, avoidCenter, preferredCenter, sideConstraint),
+    vzone: selectVzoneFromInference(inf, lastCenter, avoidCenter, preferredCenter, sideConstraint)
   }
 }
