@@ -1138,6 +1138,166 @@ export function mergeHeadAndVzoneBoxes (poseResult, vzoneBox) {
   })
 }
 
+/**
+ * 骨格検出によるトルソー領域（胸〜Vゾーン）を算出し、ONNXの胸・Vゾーン検出があれば統合して確実に収める
+ */
+export function mergeTorsoWithOnnxBoxes (poseResult, bustBox, vzoneBox) {
+  if (!poseResult) return null
+  let x1 = poseResult.cx - poseResult.width * 0.5
+  let x2 = poseResult.cx + poseResult.width * 0.5
+  let y1 = poseResult.cy - poseResult.height * 0.5
+  let y2 = poseResult.cy + poseResult.height * 0.5
+  let mergedAny = false
+  let bestScore = poseResult.score || 0.5
+
+  const refSpan = Math.max(poseResult.width || 0.18, 0.18)
+  const includeBox = (box, maxHorizScale, padTop, padBottom) => {
+    if (!box) return
+    if (Math.abs(box.cx - poseResult.cx) > refSpan * maxHorizScale) return
+    x1 = Math.max(0, Math.min(x1, box.cx - box.width * 0.5 - 0.02))
+    x2 = Math.min(1, Math.max(x2, box.cx + box.width * 0.5 + 0.02))
+    y1 = Math.max(0, Math.min(y1, box.cy - box.height * 0.5 - padTop))
+    y2 = Math.min(1, Math.max(y2, box.cy + box.height * 0.5 + padBottom))
+    bestScore = Math.max(bestScore, box.score || 0.5)
+    mergedAny = true
+  }
+
+  includeBox(bustBox, 2.2, 0.02, 0)
+  includeBox(vzoneBox, 2.8, 0, 0.02)
+  if (!mergedAny) return null
+
+  return {
+    cx: (x1 + x2) * 0.5,
+    cy: (y1 + y2) * 0.5,
+    width: Math.max(0.08, x2 - x1),
+    height: Math.max(0.10, y2 - y1),
+    score: bestScore,
+    hasFace: poseResult.hasFace,
+    isFacingCamera: poseResult.isFacingCamera,
+    landmarks: poseResult.landmarks,
+    candidates: poseResult.candidates,
+    source: 'hybrid'
+  }
+}
+
+export async function detectTorsoByPose (canvas, lastCenter = null, avoidCenter = null, preferredCenter = null, sideConstraint = null) {
+  if (!canvas || canvas.width === 0 || canvas.height === 0) return null
+  const poses = await detectPosesWithTouchingFallback(canvas)
+  if (poses.length === 0) return null
+
+  const entries = []
+
+  for (let i = 0; i < poses.length; i++) {
+    const lm = poses[i]
+    if (!lm || lm.length < 25) continue
+
+    const shMetrics = resolvePairMetrics(lm, 11, 12, 0.22, 0.40)
+    const hipMetrics = resolvePairMetrics(lm, 23, 24, 0.22, 0.40)
+    if (!shMetrics.valid && !hipMetrics.valid) continue
+
+    const shVis = shMetrics.valid ? shMetrics.score : 0
+    const hipVis = hipMetrics.valid ? hipMetrics.score : 0
+    const shoulderW = shMetrics.valid
+      ? resolveEffectiveShoulderWidth(lm, shMetrics, hipMetrics)
+      : Math.max(hipMetrics.rawSpan * 1.25, 0.08)
+    if (shoulderW < 0.025) continue
+
+    let minX = Infinity
+    let maxX = -Infinity
+    let minY = Infinity
+    let maxY = -Infinity
+
+    if (shMetrics.valid && hipMetrics.valid) {
+      const sx = shMetrics.cx
+      const sy = shMetrics.cy
+      const hx = hipMetrics.cx
+      const hy = hipMetrics.cy
+      const torsoDx = hx - sx
+      const torsoDy = hy - sy
+      const torsoH = Math.hypot(torsoDx, torsoDy)
+      const hipW = Math.max(hipMetrics.rawSpan, torsoH * 0.42, shoulderW * 0.72)
+
+      // 胸の上端（肩ラインより少し下）〜 Vゾーン下端（腰より下）を収める
+      const chestTopX = sx + torsoDx * 0.14
+      const chestTopY = sy + torsoDy * 0.14
+      let vBottomX = hx
+      let vBottomY = hy + hipW * 0.52
+      if (torsoH > 0.02) {
+        const downX = torsoDx / torsoH
+        const downY = torsoDy / torsoH
+        vBottomX = hx + downX * hipW * 0.52
+        vBottomY = hy + downY * hipW * 0.52
+      }
+      const spanW = Math.max(shoulderW * 0.52, hipW * 0.65)
+      minX = Math.min(chestTopX, vBottomX) - spanW
+      maxX = Math.max(chestTopX, vBottomX) + spanW
+      minY = Math.min(chestTopY, vBottomY)
+      maxY = Math.max(chestTopY, vBottomY)
+    } else if (shMetrics.valid) {
+      const sx = shMetrics.cx
+      const sy = shMetrics.cy
+      let downX = 0
+      let downY = 1
+      if (shMetrics.rawSpan >= 0.02 && shMetrics.pA && shMetrics.pB) {
+        const dx = shMetrics.pB.x - shMetrics.pA.x
+        const dy = shMetrics.pB.y - shMetrics.pA.y
+        downX = -dy / shMetrics.rawSpan
+        downY = dx / shMetrics.rawSpan
+        if (downY < 0) {
+          downX = -downX
+          downY = -downY
+        }
+      }
+      const topX = sx + downX * shoulderW * 0.22
+      const topY = sy + downY * shoulderW * 0.22
+      const botX = sx + downX * shoulderW * 1.48
+      const botY = sy + downY * shoulderW * 1.48
+      minX = Math.min(topX, botX) - shoulderW * 0.52
+      maxX = Math.max(topX, botX) + shoulderW * 0.52
+      minY = Math.min(topY, botY)
+      maxY = Math.max(topY, botY)
+    } else {
+      // 腰のみ見えている場合は上方向へ胸位置まで外挿
+      const hx = hipMetrics.cx
+      const hy = hipMetrics.cy
+      const hipW = Math.max(hipMetrics.rawSpan, 0.08)
+      minX = hx - hipW * 0.72
+      maxX = hx + hipW * 0.72
+      minY = hy - hipW * 1.35
+      maxY = hy + hipW * 0.55
+    }
+
+    minX = Math.max(0, minX)
+    maxX = Math.min(1, maxX)
+    minY = Math.max(0, minY)
+    maxY = Math.min(1, maxY)
+
+    const width = Math.max(0.08, maxX - minX)
+    const height = Math.max(0.10, maxY - minY)
+    const cx = Math.max(0, Math.min(1, (minX + maxX) * 0.5))
+    const cy = Math.max(0, Math.min(1, (minY + maxY) * 0.5))
+    const baseScore = Math.max(shVis, hipVis)
+    const evalRes = evaluatePosePriority(lm, cx, cy, width, height, shVis, hipVis, shoulderW, lastCenter)
+
+    entries.push({
+      rank: evalRes.rank,
+      item: {
+        cx,
+        cy,
+        width,
+        height,
+        score: baseScore,
+        hasFace: evalRes.hasFace,
+        isFacingCamera: evalRes.isFacingCamera,
+        landmarks: lm,
+        source: 'pose'
+      }
+    })
+  }
+
+  return pickBestCandidate(entries, avoidCenter, preferredCenter, sideConstraint)
+}
+
 export async function detectUpperBodyByPose (canvas, lastCenter = null, avoidCenter = null, preferredCenter = null, sideConstraint = null) {
   return detectUpperRangeByPose(canvas, lastCenter, {
     includeElbows: true,
