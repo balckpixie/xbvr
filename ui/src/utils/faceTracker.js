@@ -762,8 +762,11 @@ async function detectPosesWithTouchingFallback (canvas, hintMidX = null) {
   }
   if (!needsFaceCheck) return poses
 
-  const splitByX = (midX) => {
+  const yieldFrame = () => new Promise(resolve => setTimeout(resolve, 0))
+  const splitByX = async (midX) => {
+    await yieldFrame()
     const leftCropPoses = runPoseOnHorizontalCrop(landmarker, canvas, 0, Math.min(1, midX + 0.02))
+    await yieldFrame()
     const rightCropPoses = runPoseOnHorizontalCrop(landmarker, canvas, Math.max(0, midX - 0.02), 1)
     const separated = []
     if (leftCropPoses.length > 0) separated.push(leftCropPoses[0])
@@ -810,7 +813,7 @@ async function detectPosesWithTouchingFallback (canvas, hintMidX = null) {
           })
           if (hasCleanLeft && hasCleanRight) return poses
 
-          const separated = splitByX(midX)
+          const separated = await splitByX(midX)
           if (separated.length >= 2 || (separated.length === 1 && poses.length === 1)) {
             return separated
           }
@@ -832,7 +835,7 @@ async function detectPosesWithTouchingFallback (canvas, hintMidX = null) {
         if (boundsList[i].maxX > maxAll) maxAll = boundsList[i].maxX
       }
       const midX = Math.max(0.25, Math.min(0.75, (minAll + maxAll) * 0.5))
-      const separated = splitByX(midX)
+      const separated = await splitByX(midX)
       if (separated.length >= 2) {
         return separated
       }

@@ -986,7 +986,7 @@
 <script>
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
-import { detectBestFace, detectBestMouth, detectBustByPose, detectBustTopByPose, detectUpperBodyByPose, detectTorsoByPose, detectBodyByPose, detectVzoneByPose, getForwardLeanCupMultiplier, mergeHeadAndBustBoxes, mergeHeadAndVzoneBoxes, mergeTorsoWithOnnxBoxes, extractFaceEmbedding, compareFaceEmbeddings } from '@/utils/faceTracker';
+import { detectBestFace, detectBestMouth, detectBustByPose, detectBustTopByPose, detectUpperBodyByPose, detectTorsoByPose, detectBodyByPose, detectVzoneByPose, getForwardLeanCupMultiplier, mergeHeadAndBustBoxes, mergeHeadAndVzoneBoxes, extractFaceEmbedding, compareFaceEmbeddings } from '@/utils/faceTracker';
 import { detectBestBust, detectBestVzone, detectBestBustAndVzone, buildTorsoFromOnnx } from '@/utils/bustTracker';
 import { VisualRoiTracker } from '@/utils/roiTracker';
 
@@ -3344,34 +3344,23 @@ export default {
             poseResult = await detectBodyByPose(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint);
           } else if (requestedType === 'torso') {
             if (this.aiUseOnnx && !rt.onnxUnavailable) {
-              const prevBust = (rt.lastOnnxBustBox && (now - rt.lastOnnxBustBoxAt <= 800)) ? rt.lastOnnxBustBox : null;
-              const prevVzone = (rt.lastOnnxVzoneBox && (now - rt.lastOnnxVzoneBoxAt <= 800)) ? rt.lastOnnxVzoneBox : null;
-              let onnxHintMidX = null;
-              const hintPool = [];
-              if (prevBust && Array.isArray(prevBust.candidates)) {
-                prevBust.candidates.forEach(c => { if (c && (c.score || 0) >= 0.35) hintPool.push(c.cx); });
-              }
-              if (prevVzone && Array.isArray(prevVzone.candidates)) {
-                prevVzone.candidates.forEach(c => { if (c && (c.score || 0) >= 0.35) hintPool.push(c.cx); });
-              }
-              if (hintPool.length >= 2) {
-                hintPool.sort((a, b) => a - b);
-                const leftCx = hintPool[0];
-                const rightCx = hintPool[hintPool.length - 1];
-                if (rightCx - leftCx >= 0.14) {
-                  onnxHintMidX = (leftCx + rightCx) * 0.5;
-                }
-              }
-
+              const hasRecentOnnx = Boolean(
+                (rt.lastOnnxVzoneBox && (now - rt.lastOnnxVzoneBoxAt <= 800)) ||
+                (rt.lastOnnxBustBox && (now - rt.lastOnnxBustBoxAt <= 800))
+              );
               const shouldRunOnnxTorso = now - rt.lastOnnxAt >= adaptiveOnnxInterval;
-              if (shouldRunOnnxTorso) rt.lastOnnxAt = now;
-              const [poseRes, onnxBoth] = await Promise.all([
-                detectTorsoByPose(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint, onnxHintMidX),
-                shouldRunOnnxTorso
-                  ? detectBestBustAndVzone(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint).catch(() => ({ bust: null, vzone: null }))
-                  : Promise.resolve(undefined)
-              ]);
-              if (onnxBoth !== undefined) {
+              if (!shouldRunOnnxTorso && hasRecentOnnx) {
+                return { hold: true };
+              }
+              if (shouldRunOnnxTorso) {
+                rt.lastOnnxAt = now;
+                const onnxBoth = await detectBestBustAndVzone(
+                  this.faceTrackCanvas,
+                  rt.lastCenter,
+                  avoidCenter,
+                  preferredCenter,
+                  sideConstraint
+                ).catch(() => ({ bust: null, vzone: null }));
                 const onnxBustRes = onnxBoth && onnxBoth.bust;
                 const onnxVzoneRes = onnxBoth && onnxBoth.vzone;
                 if (onnxBustRes && (!isBlockedOnnxCandidate(onnxBustRes) || (Array.isArray(onnxBustRes.candidates) && onnxBustRes.candidates.length >= 2))) {
@@ -3392,34 +3381,12 @@ export default {
               const onnxTorso = (activeBust || activeVzone)
                 ? buildTorsoFromOnnx(activeBust, activeVzone, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint)
                 : null;
-              // トルソーAIでは Vゾーン検出・複数人ONNX検出・骨格が横幅過大(交差)な場合に ONNX 構築トルソーを最優先する
-              if (onnxTorso && (onnxTorso.hasAnyVzone || onnxTorso.candidates.length >= 2 || !poseRes || (poseRes.width || 0) > 0.46)) {
-                let matchedLandmarks = null;
-                if (poseRes && Array.isArray(poseRes.candidates)) {
-                  const cleanPose = poseRes.candidates.find(c =>
-                    c && c.landmarks &&
-                    Math.abs(c.cx - onnxTorso.cx) < 0.14 &&
-                    (c.width || 0) <= 0.46
-                  );
-                  if (cleanPose) matchedLandmarks = cleanPose.landmarks;
-                } else if (poseRes && poseRes.landmarks && Math.abs(poseRes.cx - onnxTorso.cx) < 0.14 && (poseRes.width || 0) <= 0.46) {
-                  matchedLandmarks = poseRes.landmarks;
-                }
-                poseResult = {
-                  ...onnxTorso,
-                  hasFace: Boolean(poseRes && poseRes.hasFace && matchedLandmarks),
-                  isFacingCamera: Boolean(poseRes && poseRes.isFacingCamera && matchedLandmarks),
-                  landmarks: matchedLandmarks
-                };
+              if (onnxTorso) {
+                // ONNX（Vゾーン優先＋バスト）でトルソーを構築できた場合は骨格推論をスキップして描画負荷を抑える
+                poseResult = onnxTorso;
                 hybridModeActive = true;
               } else {
-                const merged = (poseRes && (activeBust || activeVzone)) ? mergeTorsoWithOnnxBoxes(poseRes, activeBust, activeVzone) : null;
-                if (merged) {
-                  poseResult = merged;
-                  hybridModeActive = true;
-                } else {
-                  poseResult = onnxTorso || poseRes;
-                }
+                poseResult = await detectTorsoByPose(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint);
               }
             } else {
               poseResult = await detectTorsoByPose(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint);
