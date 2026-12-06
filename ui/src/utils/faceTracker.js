@@ -680,24 +680,55 @@ function runPoseOnHorizontalCrop (landmarker, canvas, cropX1, cropX2) {
  * 1人の顔と別人の肩を誤結合した巨大骨格を返した場合に、
  * FaceDetector で 2 人の顔の中間線を求めて左右別々に再検出し、骨格を分離する
  */
+function getPoseTorsoBoundsX (lm) {
+  if (!lm || lm.length < 25) return null
+  const pts = [lm[11], lm[12], lm[23], lm[24]].filter(p => p && (p.visibility ?? 0) >= 0.20)
+  if (pts.length < 2) return getPoseShoulderBoundsX(lm)
+  let minX = Infinity
+  let maxX = -Infinity
+  for (let i = 0; i < pts.length; i++) {
+    if (pts[i].x < minX) minX = pts[i].x
+    if (pts[i].x > maxX) maxX = pts[i].x
+  }
+  return { minX, maxX, cx: (minX + maxX) * 0.5, span: Math.max(0, maxX - minX) }
+}
+
+function hasTangledMultiPose (poses) {
+  if (!poses || poses.length < 2) return false
+  const boundsList = poses.map(getPoseTorsoBoundsX).filter(Boolean)
+  for (let i = 0; i < boundsList.length; i++) {
+    for (let j = i + 1; j < boundsList.length; j++) {
+      const a = boundsList[i]
+      const b = boundsList[j]
+      const maxSpan = Math.max(a.span, b.span, 0.12)
+      if (Math.abs(a.cx - b.cx) < maxSpan * 0.45) {
+        return true
+      }
+    }
+  }
+  return false
+}
+
 async function detectPosesWithTouchingFallback (canvas, hintMidX = null) {
   const landmarker = await getPoseLandmarker()
   const result = landmarker.detect(canvas)
   const poses = result && Array.isArray(result.landmarks) ? result.landmarks.slice() : []
   if (poses.length === 0) return poses
 
+  const tangled = hasTangledMultiPose(poses)
+
   if (typeof hintMidX === 'number' && hintMidX > 0.15 && hintMidX < 0.85) {
-    const hasCleanLeft = poses.some(lm => {
-      const sb = getPoseShoulderBoundsX(lm)
+    const hasCleanLeft = !tangled && poses.some(lm => {
+      const tb = getPoseTorsoBoundsX(lm)
       const ax = getPoseHeadAnchorX(lm)
-      const cx = sb ? (sb.minX + sb.maxX) * 0.5 : ax
-      return cx != null && cx < hintMidX && (!sb || sb.maxX <= hintMidX + 0.08)
+      const cx = tb ? tb.cx : ax
+      return cx != null && cx < hintMidX && (!tb || tb.maxX <= hintMidX + 0.04)
     })
-    const hasCleanRight = poses.some(lm => {
-      const sb = getPoseShoulderBoundsX(lm)
+    const hasCleanRight = !tangled && poses.some(lm => {
+      const tb = getPoseTorsoBoundsX(lm)
       const ax = getPoseHeadAnchorX(lm)
-      const cx = sb ? (sb.minX + sb.maxX) * 0.5 : ax
-      return cx != null && cx >= hintMidX && (!sb || sb.minX >= hintMidX - 0.08)
+      const cx = tb ? tb.cx : ax
+      return cx != null && cx >= hintMidX && (!tb || tb.minX >= hintMidX - 0.04)
     })
     if (!(hasCleanLeft && hasCleanRight)) {
       const leftCropPoses = runPoseOnHorizontalCrop(landmarker, canvas, 0, Math.min(1, hintMidX + 0.02))
@@ -727,66 +758,85 @@ async function detectPosesWithTouchingFallback (canvas, hintMidX = null) {
         }
       }
     }
-    needsFaceCheck = wideShoulder || closeAnchors
+    needsFaceCheck = tangled || wideShoulder || closeAnchors
   }
   if (!needsFaceCheck) return poses
+
+  const splitByX = (midX) => {
+    const leftCropPoses = runPoseOnHorizontalCrop(landmarker, canvas, 0, Math.min(1, midX + 0.02))
+    const rightCropPoses = runPoseOnHorizontalCrop(landmarker, canvas, Math.max(0, midX - 0.02), 1)
+    const separated = []
+    if (leftCropPoses.length > 0) separated.push(leftCropPoses[0])
+    if (rightCropPoses.length > 0) separated.push(rightCropPoses[0])
+    return separated
+  }
 
   try {
     const detector = await getFaceDetector()
     const faceResult = detector.detect(canvas)
     const detections = faceResult && Array.isArray(faceResult.detections) ? faceResult.detections : []
-    if (detections.length < 2) return poses
+    if (detections.length >= 2) {
+      const w = canvas.width
+      const faces = []
+      for (let i = 0; i < detections.length; i++) {
+        const det = detections[i]
+        const box = det.boundingBox
+        if (!box || box.width <= 0 || box.height <= 0) continue
+        const score = (det.categories && det.categories[0] && det.categories[0].score) || 0.5
+        faces.push({
+          cx: (box.originX + box.width * 0.5) / w,
+          nw: box.width / w,
+          score
+        })
+      }
+      const strongFaces = faces.filter(f => f.score >= 0.48)
+      if (strongFaces.length >= 2) {
+        strongFaces.sort((a, b) => b.score - a.score)
+        const topTwo = strongFaces.slice(0, 2).sort((a, b) => a.cx - b.cx)
+        const faceL = topTwo[0]
+        const faceR = topTwo[1]
+        const minFaceSep = Math.max(0.10, Math.max(faceL.nw, faceR.nw) * 0.75)
+        if (faceR.cx - faceL.cx >= minFaceSep) {
+          const midX = (faceL.cx + faceR.cx) * 0.5
+          const hasCleanLeft = !tangled && poses.some(lm => {
+            const ax = getPoseHeadAnchorX(lm)
+            const sb = getPoseShoulderBoundsX(lm)
+            return ax != null && ax < midX && (!sb || sb.maxX <= midX + 0.08)
+          })
+          const hasCleanRight = !tangled && poses.some(lm => {
+            const ax = getPoseHeadAnchorX(lm)
+            const sb = getPoseShoulderBoundsX(lm)
+            return ax != null && ax >= midX && (!sb || sb.minX >= midX - 0.08)
+          })
+          if (hasCleanLeft && hasCleanRight) return poses
 
-    const w = canvas.width
-    const faces = []
-    for (let i = 0; i < detections.length; i++) {
-      const det = detections[i]
-      const box = det.boundingBox
-      if (!box || box.width <= 0 || box.height <= 0) continue
-      const score = (det.categories && det.categories[0] && det.categories[0].score) || 0.5
-      faces.push({
-        cx: (box.originX + box.width * 0.5) / w,
-        nw: box.width / w,
-        score
-      })
-    }
-    if (faces.length < 2) return poses
-
-    // 信頼度上位2顔を取得し、一定以上の信頼度かつ左右に並んでいることを確認
-    const strongFaces = faces.filter(f => f.score >= 0.48)
-    if (strongFaces.length < 2) return poses
-    strongFaces.sort((a, b) => b.score - a.score)
-    const topTwo = strongFaces.slice(0, 2).sort((a, b) => a.cx - b.cx)
-    const faceL = topTwo[0]
-    const faceR = topTwo[1]
-    const minFaceSep = Math.max(0.10, Math.max(faceL.nw, faceR.nw) * 0.75)
-    if (faceR.cx - faceL.cx < minFaceSep) return poses
-
-    const midX = (faceL.cx + faceR.cx) * 0.5
-    const hasCleanLeft = poses.some(lm => {
-      const ax = getPoseHeadAnchorX(lm)
-      const sb = getPoseShoulderBoundsX(lm)
-      return ax != null && ax < midX && (!sb || sb.maxX <= midX + 0.08)
-    })
-    const hasCleanRight = poses.some(lm => {
-      const ax = getPoseHeadAnchorX(lm)
-      const sb = getPoseShoulderBoundsX(lm)
-      return ax != null && ax >= midX && (!sb || sb.minX >= midX - 0.08)
-    })
-    if (hasCleanLeft && hasCleanRight) return poses
-
-    const leftCropPoses = runPoseOnHorizontalCrop(landmarker, canvas, 0, Math.min(1, midX + 0.02))
-    const rightCropPoses = runPoseOnHorizontalCrop(landmarker, canvas, Math.max(0, midX - 0.02), 1)
-
-    const separated = []
-    if (leftCropPoses.length > 0) separated.push(leftCropPoses[0])
-    if (rightCropPoses.length > 0) separated.push(rightCropPoses[0])
-
-    if (separated.length >= 2 || (separated.length === 1 && poses.length === 1)) {
-      return separated
+          const separated = splitByX(midX)
+          if (separated.length >= 2 || (separated.length === 1 && poses.length === 1)) {
+            return separated
+          }
+        }
+      }
     }
   } catch (e) {
-    // フォールバック失敗時は元の検出結果をそのまま返す
+    // フォールバック失敗時は下の骨格交差分離へ進む
+  }
+
+  // 顔がフレーム外で見切れている場合でも、2人以上の骨格が中央で交差・重複していれば横分割で再分離する
+  if (tangled && poses.length >= 2) {
+    const boundsList = poses.map(getPoseTorsoBoundsX).filter(Boolean)
+    if (boundsList.length >= 2) {
+      let minAll = Infinity
+      let maxAll = -Infinity
+      for (let i = 0; i < boundsList.length; i++) {
+        if (boundsList[i].minX < minAll) minAll = boundsList[i].minX
+        if (boundsList[i].maxX > maxAll) maxAll = boundsList[i].maxX
+      }
+      const midX = Math.max(0.25, Math.min(0.75, (minAll + maxAll) * 0.5))
+      const separated = splitByX(midX)
+      if (separated.length >= 2) {
+        return separated
+      }
+    }
   }
 
   return poses
