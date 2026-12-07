@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strings"
 
 	restfulspec "github.com/emicklei/go-restful-openapi/v2"
 	"github.com/emicklei/go-restful/v3"
@@ -53,7 +54,7 @@ type SiteConfig struct {
 var SiteConfigs = map[SiteType]SiteConfig{
 	SiteBing: { // Bing画像検索
 		BaseURL:      "https://www.bing.com/images/search",
-		QueryPattern: "q=%s&qft=+filterui:aspect-tall",
+		QueryPattern: "q=%s",
 	},
 }
 
@@ -101,7 +102,7 @@ func (i ImagesResource) searchActorImage(req *restful.Request, resp *restful.Res
 	}
 
 	var imageURLs []string
-	query := "(\"" + actor.Name + "\") " + r.Keyword
+	query := buildSearchQuery(actor.Name, r.Keyword)
 	switch r.Site {
 	case SiteBing:
 		imageURLs, err = getImageURLsFromBing(query)
@@ -159,9 +160,11 @@ func getImageURLsFromBing(query string) ([]string, error) {
 		colly.UserAgent(userAgent),
 	)
 
-	imageCollector.OnRequest(func(r *colly.Request) {
-		imageCollector.SetCookies("http://www.bing.com", cookies)
-	})
+	if config, ok := SiteConfigs[SiteBing]; ok {
+		if err := imageCollector.SetCookies(config.BaseURL, cookies); err != nil {
+			log.Warnf("failed to set bing cookies: %v", err)
+		}
+	}
 
 	imageCollector.OnHTML("div.imgpt > a.iusc", func(e *colly.HTMLElement) {
 		href := e.Attr("href")
@@ -184,6 +187,19 @@ func getImageURLsFromBing(query string) ([]string, error) {
 
 	return imageURLs, nil
 
+}
+
+// buildSearchQuery builds a natural search query without wrapping the actor name in quotes/parentheses.
+func buildSearchQuery(actorName, keyword string) string {
+	name := strings.TrimSpace(actorName)
+	kw := strings.TrimSpace(keyword)
+	if name == "" {
+		return kw
+	}
+	if kw == "" {
+		return name
+	}
+	return name + " " + kw
 }
 
 func buildSearchURL(site SiteType, keyword string) (string, error) {
