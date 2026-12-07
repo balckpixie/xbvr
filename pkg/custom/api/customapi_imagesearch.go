@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
-	"strings"
 
 	restfulspec "github.com/emicklei/go-restful-openapi/v2"
 	"github.com/emicklei/go-restful/v3"
@@ -54,7 +53,7 @@ type SiteConfig struct {
 var SiteConfigs = map[SiteType]SiteConfig{
 	SiteBing: { // Bing画像検索
 		BaseURL:      "https://www.bing.com/images/search",
-		QueryPattern: "q=%s",
+		QueryPattern: "q=%s&qft=+filterui:aspect-tall",
 	},
 }
 
@@ -102,7 +101,7 @@ func (i ImagesResource) searchActorImage(req *restful.Request, resp *restful.Res
 	}
 
 	var imageURLs []string
-	query := buildSearchQuery(actor.Name, r.Keyword)
+	query := "(\"" + actor.Name + "\") " + r.Keyword
 	switch r.Site {
 	case SiteBing:
 		imageURLs, err = getImageURLsFromBing(query)
@@ -142,6 +141,12 @@ func (i ImagesResource) searchActorImage(req *restful.Request, resp *restful.Res
 }
 
 func getImageURLsFromBing(query string) ([]string, error) {
+	// Cookie取得
+	cookies, err := fetchBingCookies()
+	if err != nil {
+		return nil, fmt.Errorf("failed to fetch cookies: %w", err)
+	}
+
 	searchURL, err := buildSearchURL(SiteBing, url.QueryEscape(query))
 	if err != nil {
 		return nil, err
@@ -155,7 +160,7 @@ func getImageURLsFromBing(query string) ([]string, error) {
 	)
 
 	imageCollector.OnRequest(func(r *colly.Request) {
-		r.Headers.Set("Accept-Language", "ja,en-US;q=0.9,en;q=0.8")
+		imageCollector.SetCookies("http://www.bing.com", cookies)
 	})
 
 	imageCollector.OnHTML("div.imgpt > a.iusc", func(e *colly.HTMLElement) {
@@ -181,19 +186,6 @@ func getImageURLsFromBing(query string) ([]string, error) {
 
 }
 
-// buildSearchQuery builds a natural search query without wrapping the actor name in quotes/parentheses.
-func buildSearchQuery(actorName, keyword string) string {
-	name := strings.TrimSpace(actorName)
-	kw := strings.TrimSpace(keyword)
-	if name == "" {
-		return kw
-	}
-	if kw == "" {
-		return name
-	}
-	return name + " " + kw
-}
-
 func buildSearchURL(site SiteType, keyword string) (string, error) {
 	config, ok := SiteConfigs[site]
 	if !ok {
@@ -212,4 +204,24 @@ func extractImageURLFromBing(href string) string {
 		}
 	}
 	return ""
+}
+
+// Bingのトップページを訪問してCookieを取得する
+func fetchBingCookies() ([]*http.Cookie, error) {
+	var cookies []*http.Cookie
+
+	cookieCollector := colly.NewCollector(colly.UserAgent(userAgent))
+	cookieCollector.OnResponse(func(r *colly.Response) {
+		cookies = cookieCollector.Cookies(r.Request.URL.String())
+		for _, cookie := range cookies {
+			if cookie.Name == "SRCHHPGUSR" {
+				cookie.Value += "&ADLT=OFF"
+			}
+		}
+	})
+	config, _ := SiteConfigs[SiteBing]
+	if err := cookieCollector.Visit(config.BaseURL); err != nil {
+		return nil, err
+	}
+	return cookies, nil
 }
