@@ -391,6 +391,68 @@
                       <b-icon pack="mdi" icon="open-in-new" size="is-small" />
                       <span>ブラウザで開く</span>
                     </button>
+                    <button
+                      type="button"
+                      class="action-btn is-accent"
+                      @click="importImagesFromClipboard()"
+                      title="クリップボードの画像URL一覧を取り込む"
+                    >
+                      <b-icon pack="mdi" icon="clipboard-arrow-down-outline" size="is-small" />
+                      <span>URL取込</span>
+                    </button>
+                    <button
+                      type="button"
+                      class="action-btn is-neutral"
+                      :class="{ 'is-active-help': showBookmarkletHelp }"
+                      @click="showBookmarkletHelp = !showBookmarkletHelp"
+                      title="ブラウザからURL一覧を抽出するブックマークレット・手動貼り付け"
+                    >
+                      <b-icon pack="mdi" icon="bookmark-outline" size="is-small" />
+                      <span>抽出手順</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div v-if="showBookmarkletHelp" class="bookmarklet-help-box">
+                  <div class="bookmarklet-help-row">
+                    <span class="bookmarklet-help-text">
+                      1. 下のリンクをブラウザのブックマークバーへドラッグ（またはコピーして登録）し、Bing検索結果画面でクリック → 本画面の「URL取込」を押してください。
+                    </span>
+                    <div class="bookmarklet-actions">
+                      <a
+                        :href="bookmarkletCode"
+                        class="action-btn is-primary-solid bookmarklet-drag-link"
+                        @click.prevent="copyBookmarkletCode()"
+                        title="ブックマークバーへドラッグ＆ドロップ（クリックでコードコピー）"
+                      >
+                        <b-icon pack="mdi" icon="bookmark-plus-outline" size="is-small" />
+                        <span>XBVR画像URL取得</span>
+                      </a>
+                      <button
+                        type="button"
+                        class="action-btn is-neutral"
+                        @click="copyBookmarkletCode()"
+                      >
+                        <b-icon pack="mdi" icon="content-copy" size="is-small" />
+                        <span>コードコピー</span>
+                      </button>
+                    </div>
+                  </div>
+                  <div class="manual-import-row">
+                    <textarea
+                      v-model="manualImportText"
+                      class="manual-import-textarea"
+                      rows="2"
+                      placeholder="クリップボードから自動読込できない場合は、ここにURL一覧を貼り付けて「貼り付けから取込」を押してください"
+                    ></textarea>
+                    <button
+                      type="button"
+                      class="action-btn is-accent"
+                      :disabled="!manualImportText.trim()"
+                      @click="importImagesFromText(manualImportText)"
+                    >
+                      <span>貼り付けから取込</span>
+                    </button>
                   </div>
                 </div>
 
@@ -769,7 +831,9 @@ export default {
       ],
       searchImageTags: {},
       isAnalyzingSearch: false,
-      searchAnalyzeProgress: { done: 0, total: 0 }
+      searchAnalyzeProgress: { done: 0, total: 0 },
+      showBookmarkletHelp: false,
+      manualImportText: ''
     }
   },
   computed: {
@@ -851,6 +915,9 @@ export default {
     },
     selectableFilteredSearchImages () {
       return this.filteredSearchImages.filter(img => !img.disabled)
+    },
+    bookmarkletCode () {
+      return "javascript:(function(){var u=[],s={},a=function(x){if(x&&/^https?:\\/\\//i.test(x)&&!s[x]){s[x]=1;u.push(x);}};document.querySelectorAll('div.imgpt > a.iusc, a.iusc').forEach(function(el){var m=el.getAttribute('m');if(m){try{var o=JSON.parse(m);if(o&&o.murl)a(o.murl);}catch(e){}}var h=el.getAttribute('href')||'';var mt=h.match(/mediaurl=([^&]+)/);if(mt&&mt[1]){try{a(decodeURIComponent(mt[1]));}catch(e){}}});if(!u.length){alert('画像URLが見つかりませんでした');return;}var t=u.join('\\n');var d=function(){alert(u.length+'件の画像URLをコピーしました。XBVRの「URL取込」を押してください。');};if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(d).catch(fb);}else{fb();}function fb(){var ta=document.createElement('textarea');ta.value=t;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();try{document.execCommand('copy');d();}catch(e){prompt('以下をコピーしてください',t);}document.body.removeChild(ta);}})();"
     }
   },
   watch: {
@@ -1291,6 +1358,104 @@ export default {
       const query = [actorName, kw].filter(Boolean).join(' ')
       const url = `https://www.bing.com/images/search?q=${encodeURIComponent(query)}`
       window.open(url, '_blank', 'noopener,noreferrer')
+    },
+    parseImageUrlsFromText (rawText) {
+      if (!rawText || typeof rawText !== 'string') return []
+      const trimmed = rawText.trim()
+      if (!trimmed) return []
+      let candidates = []
+      if (trimmed.startsWith('[')) {
+        try {
+          const parsed = JSON.parse(trimmed)
+          if (Array.isArray(parsed)) {
+            candidates = parsed.map(v => (typeof v === 'string' ? v : (v && v.src) || ''))
+          }
+        } catch {
+          candidates = trimmed.split(/[\r\n\s]+/)
+        }
+      } else {
+        candidates = trimmed.split(/[\r\n\s]+/)
+      }
+      const seen = new Set()
+      const urls = []
+      candidates.forEach(item => {
+        const u = (item || '').trim()
+        if (/^https?:\/\//i.test(u) && !seen.has(u)) {
+          seen.add(u)
+          urls.push(u)
+        }
+      })
+      return urls
+    },
+    importImagesFromText (rawText) {
+      const urls = this.parseImageUrlsFromText(rawText)
+      if (urls.length === 0) {
+        this.$buefy.toast.open({
+          message: '有効な画像URLが見つかりませんでした',
+          type: 'is-warning'
+        })
+        return
+      }
+      this.resetSelection()
+      this._searchAnalyzeRunId = (this._searchAnalyzeRunId || 0) + 1
+      this.searchImageTags = {}
+      this.searchAnalyzeProgress = { done: 0, total: 0 }
+      this.isAnalyzingSearch = false
+      const imgs = urls.map((src, idx) => ({
+        id: `clip-${Date.now()}-${idx + 1}`,
+        src,
+        alt: ''
+      }))
+      this.getImages = imgs
+      this.manualImportText = ''
+      this.$buefy.toast.open({
+        message: `${imgs.length} 件の画像URLを取り込みました`,
+        type: 'is-success'
+      })
+      this.analyzeSearchResults(imgs)
+    },
+    async importImagesFromClipboard () {
+      if (!navigator.clipboard || !navigator.clipboard.readText) {
+        this.showBookmarkletHelp = true
+        this.$buefy.toast.open({
+          message: 'クリップボードの自動読込に対応していないため、下の入力欄に貼り付けてください',
+          type: 'is-warning'
+        })
+        return
+      }
+      try {
+        const text = await navigator.clipboard.readText()
+        if (!text || !text.trim()) {
+          this.$buefy.toast.open({
+            message: 'クリップボードが空です',
+            type: 'is-warning'
+          })
+          return
+        }
+        this.importImagesFromText(text)
+      } catch {
+        this.showBookmarkletHelp = true
+        this.$buefy.toast.open({
+          message: 'クリップボードの読込が許可されませんでした。下の入力欄に貼り付けて取り込んでください',
+          type: 'is-warning'
+        })
+      }
+    },
+    async copyBookmarkletCode () {
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(this.bookmarkletCode)
+          this.$buefy.toast.open({
+            message: 'ブックマークレットをコピーしました（ブックマークのURL欄に貼り付けて登録してください）',
+            type: 'is-success',
+            duration: 4000
+          })
+          return
+        }
+      } catch {
+        // fallback below
+      }
+      window.prompt('以下のコードをブックマークのURL欄に貼り付けてください', this.bookmarkletCode)
     },
     clearSelection () {
       this.selectedKeywords = []
@@ -2624,5 +2789,64 @@ export default {
   max-height: 100%;
   object-fit: contain;
   margin: 0 auto;
+}
+
+.action-btn.is-active-help {
+  background: #2b3b4c;
+  border-color: #00a8e1;
+  color: #ffffff;
+}
+
+.bookmarklet-help-box {
+  margin-top: 0.55rem;
+  padding: 0.6rem 0.75rem;
+  border-radius: 6px;
+  background: #16202a;
+  border: 1px solid #2b3b4c;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.bookmarklet-help-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.bookmarklet-help-text {
+  font-size: 0.75rem;
+  color: #cbd5e1;
+  line-height: 1.4;
+  flex: 1 1 260px;
+}
+
+.bookmarklet-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.bookmarklet-drag-link {
+  text-decoration: none;
+}
+
+.manual-import-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+
+.manual-import-textarea {
+  flex: 1;
+  background: #0f171e;
+  color: #e2e8f0;
+  border: 1px solid #2b3b4c;
+  border-radius: 5px;
+  padding: 0.35rem 0.5rem;
+  font-size: 0.75rem;
+  resize: vertical;
 }
 </style>
