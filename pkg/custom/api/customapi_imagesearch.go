@@ -142,12 +142,6 @@ func (i ImagesResource) searchActorImage(req *restful.Request, resp *restful.Res
 }
 
 func getImageURLsFromBing(query string) ([]string, error) {
-	// Cookie取得
-	cookies, err := fetchBingCookies()
-	if err != nil {
-		return nil, fmt.Errorf("failed to fetch cookies: %w", err)
-	}
-
 	searchURL, err := buildSearchURL(SiteBing, url.QueryEscape(query))
 	if err != nil {
 		return nil, err
@@ -160,11 +154,9 @@ func getImageURLsFromBing(query string) ([]string, error) {
 		colly.UserAgent(userAgent),
 	)
 
-	if config, ok := SiteConfigs[SiteBing]; ok {
-		if err := imageCollector.SetCookies(config.BaseURL, cookies); err != nil {
-			log.Warnf("failed to set bing cookies: %v", err)
-		}
-	}
+	imageCollector.OnRequest(func(r *colly.Request) {
+		r.Headers.Set("Accept-Language", "ja,en-US;q=0.9,en;q=0.8")
+	})
 
 	imageCollector.OnHTML("div.imgpt > a.iusc", func(e *colly.HTMLElement) {
 		href := e.Attr("href")
@@ -220,24 +212,4 @@ func extractImageURLFromBing(href string) string {
 		}
 	}
 	return ""
-}
-
-// Bingのトップページを訪問してCookieを取得する
-func fetchBingCookies() ([]*http.Cookie, error) {
-	var cookies []*http.Cookie
-
-	cookieCollector := colly.NewCollector(colly.UserAgent(userAgent))
-	cookieCollector.OnResponse(func(r *colly.Response) {
-		cookies = cookieCollector.Cookies(r.Request.URL.String())
-		for _, cookie := range cookies {
-			if cookie.Name == "SRCHHPGUSR" {
-				cookie.Value += "&ADLT=OFF"
-			}
-		}
-	})
-	config, _ := SiteConfigs[SiteBing]
-	if err := cookieCollector.Visit(config.BaseURL); err != nil {
-		return nil, err
-	}
-	return cookies, nil
 }

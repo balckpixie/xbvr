@@ -382,6 +382,15 @@
                     >
                       <span>{{ $t('Clear All') }}</span>
                     </button>
+                    <button
+                      type="button"
+                      class="action-btn is-neutral"
+                      @click="openSearchInBrowser()"
+                      title="現在の検索条件で Bing 画像検索をブラウザで開く"
+                    >
+                      <b-icon pack="mdi" icon="open-in-new" size="is-small" />
+                      <span>ブラウザで開く</span>
+                    </button>
                   </div>
                 </div>
 
@@ -1268,11 +1277,20 @@ export default {
         this.selectedKeywords.splice(index, 1)
       }
     },
-    searchWithSelectedKeywords () {
-      const keywordString = this.selectedKeywords
+    buildKeywordString () {
+      return this.selectedKeywords
         .map(kw => (kw.includes(' ') ? `"${kw}"` : kw))
         .join(' ')
-      this.scrapeActorImage(this.selectedSite, keywordString)
+    },
+    searchWithSelectedKeywords () {
+      this.scrapeActorImage(this.selectedSite, this.buildKeywordString())
+    },
+    openSearchInBrowser () {
+      const actorName = (this.actor && this.actor.name) ? this.actor.name.trim() : ''
+      const kw = this.buildKeywordString().trim()
+      const query = [actorName, kw].filter(Boolean).join(' ')
+      const url = `https://www.bing.com/images/search?q=${encodeURIComponent(query)}`
+      window.open(url, '_blank', 'noopener,noreferrer')
     },
     clearSelection () {
       this.selectedKeywords = []
