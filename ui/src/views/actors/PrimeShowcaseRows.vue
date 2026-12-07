@@ -1,19 +1,34 @@
 <template>
   <div class="prime-showcase">
     <!-- 1. ピックアップ -->
-    <section v-if="pickupActors.length > 0" class="prime-row-section">
+    <section v-if="loadingRows.pickup || pickupActors.length > 0" class="prime-row-section">
       <div class="prime-row-header">
         <div class="prime-row-title-wrap">
           <span class="prime-row-badge is-pickup">PICKUP</span>
           <h3 class="prime-row-title">ピックアップ</h3>
           <span class="prime-row-sub">おすすめサジェスト（最大50件）</span>
         </div>
-        <div class="prime-row-nav-btns">
+        <div v-if="!loadingRows.pickup" class="prime-row-nav-btns">
           <button type="button" class="prime-row-arrow-sm" @click="scrollRow('pickup', -1)" title="前へ">&#9664;</button>
           <button type="button" class="prime-row-arrow-sm" @click="scrollRow('pickup', 1)" title="次へ">&#9654;</button>
         </div>
       </div>
-      <div class="prime-row-viewport">
+      <div v-if="loadingRows.pickup" class="prime-row-loading-viewport">
+        <div class="prime-row-track is-loading-track">
+          <div v-for="n in skeletonCount" :key="`pickup-skel-${n}`" class="prime-row-card-item prime-skeleton-card" :style="rowCardStyle">
+            <div class="prime-skeleton-poster"></div>
+            <div class="prime-skeleton-footer">
+              <div class="prime-skeleton-line is-title"></div>
+              <div class="prime-skeleton-line is-sub"></div>
+            </div>
+          </div>
+        </div>
+        <div class="prime-loading-overlay">
+          <b-icon pack="mdi" icon="loading" custom-class="mdi-spin" size="is-small" />
+          <span>取得中...</span>
+        </div>
+      </div>
+      <div v-else class="prime-row-viewport">
         <button type="button" class="prime-edge-btn is-left" @click="scrollRow('pickup', -1)" aria-label="Previous">&#10094;</button>
         <div ref="pickupTrack" class="prime-row-track">
           <div v-for="actor in pickupActors" :key="`pickup-${actor.id}`" class="prime-row-card-item" :style="rowCardStyle">
@@ -25,19 +40,34 @@
     </section>
 
     <!-- 2. 新着 -->
-    <section v-if="newActors.length > 0" class="prime-row-section">
+    <section v-if="loadingRows.new || newActors.length > 0" class="prime-row-section">
       <div class="prime-row-header">
         <div class="prime-row-title-wrap">
           <span class="prime-row-badge is-new">NEW</span>
           <h3 class="prime-row-title">新着</h3>
           <span class="prime-row-sub">直近で登録されたActor（最大50件）</span>
         </div>
-        <div class="prime-row-nav-btns">
+        <div v-if="!loadingRows.new" class="prime-row-nav-btns">
           <button type="button" class="prime-row-arrow-sm" @click="scrollRow('new', -1)" title="前へ">&#9664;</button>
           <button type="button" class="prime-row-arrow-sm" @click="scrollRow('new', 1)" title="次へ">&#9654;</button>
         </div>
       </div>
-      <div class="prime-row-viewport">
+      <div v-if="loadingRows.new" class="prime-row-loading-viewport">
+        <div class="prime-row-track is-loading-track">
+          <div v-for="n in skeletonCount" :key="`new-skel-${n}`" class="prime-row-card-item prime-skeleton-card" :style="rowCardStyle">
+            <div class="prime-skeleton-poster"></div>
+            <div class="prime-skeleton-footer">
+              <div class="prime-skeleton-line is-title"></div>
+              <div class="prime-skeleton-line is-sub"></div>
+            </div>
+          </div>
+        </div>
+        <div class="prime-loading-overlay">
+          <b-icon pack="mdi" icon="loading" custom-class="mdi-spin" size="is-small" />
+          <span>取得中...</span>
+        </div>
+      </div>
+      <div v-else class="prime-row-viewport">
         <button type="button" class="prime-edge-btn is-left" @click="scrollRow('new', -1)" aria-label="Previous">&#10094;</button>
         <div ref="newTrack" class="prime-row-track">
           <div v-for="actor in newActors" :key="`new-${actor.id}`" class="prime-row-card-item" :style="rowCardStyle">
@@ -49,19 +79,34 @@
     </section>
 
     <!-- 3. ランキング：総合 -->
-    <section v-if="overallRankingRow && overallRankingRow.actors.length > 0" class="prime-row-section">
+    <section v-if="loadingRows.rank_overall || (overallRankingRow && overallRankingRow.actors.length > 0)" class="prime-row-section">
       <div class="prime-row-header">
         <div class="prime-row-title-wrap">
           <span class="prime-row-badge is-ranking">RANKING</span>
           <h3 class="prime-row-title">ランキング：総合</h3>
           <span class="prime-row-sub">総合評価順（最大50件）</span>
         </div>
-        <div class="prime-row-nav-btns">
+        <div v-if="!loadingRows.rank_overall" class="prime-row-nav-btns">
           <button type="button" class="prime-row-arrow-sm" @click="scrollRow('rank_overall', -1)" title="前へ">&#9664;</button>
           <button type="button" class="prime-row-arrow-sm" @click="scrollRow('rank_overall', 1)" title="次へ">&#9654;</button>
         </div>
       </div>
-      <div class="prime-row-viewport">
+      <div v-if="loadingRows.rank_overall" class="prime-row-loading-viewport">
+        <div class="prime-row-track is-loading-track">
+          <div v-for="n in skeletonCount" :key="`rank-overall-skel-${n}`" class="prime-row-card-item prime-skeleton-card" :style="rowCardStyle">
+            <div class="prime-skeleton-poster"></div>
+            <div class="prime-skeleton-footer">
+              <div class="prime-skeleton-line is-title"></div>
+              <div class="prime-skeleton-line is-sub"></div>
+            </div>
+          </div>
+        </div>
+        <div class="prime-loading-overlay">
+          <b-icon pack="mdi" icon="loading" custom-class="mdi-spin" size="is-small" />
+          <span>取得中...</span>
+        </div>
+      </div>
+      <div v-else class="prime-row-viewport">
         <button type="button" class="prime-edge-btn is-left" @click="scrollRow('rank_overall', -1)" aria-label="Previous">&#10094;</button>
         <div ref="track-rank_overall" class="prime-row-track">
           <div v-for="(actor, idx) in overallRankingRow.actors" :key="`rank_overall-${actor.id}`" class="prime-row-card-item" :style="rowCardStyle">
@@ -74,7 +119,7 @@
     </section>
 
     <!-- 3. ランキング：詳細 (顔 / バスト / スタイル / 色気 / エロさ / 推し度 切替) -->
-    <section v-if="activeDetailRankingRow && activeDetailRankingRow.actors.length > 0" class="prime-row-section">
+    <section v-if="isActiveDetailRankLoading || (activeDetailRankingRow && activeDetailRankingRow.actors.length > 0)" class="prime-row-section">
       <div class="prime-row-header">
         <div class="prime-row-title-wrap">
           <span class="prime-row-badge is-ranking">RANKING</span>
@@ -93,12 +138,27 @@
           </div>
           <span class="prime-row-sub">{{ activeDetailRankingRow.sub }}（最大50件）</span>
         </div>
-        <div class="prime-row-nav-btns">
+        <div v-if="!isActiveDetailRankLoading" class="prime-row-nav-btns">
           <button type="button" class="prime-row-arrow-sm" @click="scrollRow('rank_detail', -1)" title="前へ">&#9664;</button>
           <button type="button" class="prime-row-arrow-sm" @click="scrollRow('rank_detail', 1)" title="次へ">&#9654;</button>
         </div>
       </div>
-      <div class="prime-row-viewport">
+      <div v-if="isActiveDetailRankLoading" class="prime-row-loading-viewport">
+        <div class="prime-row-track is-loading-track">
+          <div v-for="n in skeletonCount" :key="`rank-detail-skel-${n}`" class="prime-row-card-item prime-skeleton-card" :style="rowCardStyle">
+            <div class="prime-skeleton-poster"></div>
+            <div class="prime-skeleton-footer">
+              <div class="prime-skeleton-line is-title"></div>
+              <div class="prime-skeleton-line is-sub"></div>
+            </div>
+          </div>
+        </div>
+        <div class="prime-loading-overlay">
+          <b-icon pack="mdi" icon="loading" custom-class="mdi-spin" size="is-small" />
+          <span>取得中...</span>
+        </div>
+      </div>
+      <div v-else class="prime-row-viewport">
         <button type="button" class="prime-edge-btn is-left" @click="scrollRow('rank_detail', -1)" aria-label="Previous">&#10094;</button>
         <div ref="track-rank_detail" class="prime-row-track">
           <div v-for="(actor, idx) in activeDetailRankingRow.actors" :key="`${activeDetailRankKey}-${actor.id}`" class="prime-row-card-item" :style="rowCardStyle">
@@ -111,19 +171,34 @@
     </section>
 
     <!-- 4. ランキング：シーン総合 -->
-    <section v-if="sceneRankingRow && sceneRankingRow.actors.length > 0" class="prime-row-section">
+    <section v-if="loadingRows.rank_scene || (sceneRankingRow && sceneRankingRow.actors.length > 0)" class="prime-row-section">
       <div class="prime-row-header">
         <div class="prime-row-title-wrap">
           <span class="prime-row-badge is-ranking">RANKING</span>
           <h3 class="prime-row-title">ランキング：シーン総合</h3>
           <span class="prime-row-sub">シーン総合点の平均値順（最大50件）</span>
         </div>
-        <div class="prime-row-nav-btns">
+        <div v-if="!loadingRows.rank_scene" class="prime-row-nav-btns">
           <button type="button" class="prime-row-arrow-sm" @click="scrollRow('rank_scene', -1)" title="前へ">&#9664;</button>
           <button type="button" class="prime-row-arrow-sm" @click="scrollRow('rank_scene', 1)" title="次へ">&#9654;</button>
         </div>
       </div>
-      <div class="prime-row-viewport">
+      <div v-if="loadingRows.rank_scene" class="prime-row-loading-viewport">
+        <div class="prime-row-track is-loading-track">
+          <div v-for="n in skeletonCount" :key="`rank-scene-skel-${n}`" class="prime-row-card-item prime-skeleton-card" :style="rowCardStyle">
+            <div class="prime-skeleton-poster"></div>
+            <div class="prime-skeleton-footer">
+              <div class="prime-skeleton-line is-title"></div>
+              <div class="prime-skeleton-line is-sub"></div>
+            </div>
+          </div>
+        </div>
+        <div class="prime-loading-overlay">
+          <b-icon pack="mdi" icon="loading" custom-class="mdi-spin" size="is-small" />
+          <span>取得中...</span>
+        </div>
+      </div>
+      <div v-else class="prime-row-viewport">
         <button type="button" class="prime-edge-btn is-left" @click="scrollRow('rank_scene', -1)" aria-label="Previous">&#10094;</button>
         <div ref="track-rank_scene" class="prime-row-track">
           <div v-for="(actor, idx) in sceneRankingRow.actors" :key="`rank_scene-${actor.id}`" class="prime-row-card-item" :style="rowCardStyle">
@@ -188,11 +263,16 @@ export default {
     }
   },
   data () {
+    const initialLoading = { pickup: true, new: true }
+    RANKING_DEFS.forEach(def => { initialLoading[def.key] = true })
     return {
       pickupActors: [],
       newActors: [],
       rankingRows: RANKING_DEFS.map(def => ({ ...def, actors: [] })),
       recentActors: [],
+      loadingRows: initialLoading,
+      showcaseRequestId: 0,
+      skeletonCount: 8,
       activeDetailRankKey: 'rank_face',
       detailRankTabs: [
         { key: 'rank_face', shortKey: 'face', label: '顔' },
@@ -228,6 +308,9 @@ export default {
     },
     sceneRankingRow () {
       return this.rankingRows.find(r => r.key === 'rank_scene') || null
+    },
+    isActiveDetailRankLoading () {
+      return Boolean(this.loadingRows[this.activeDetailRankKey])
     },
     visibleRecentActors () {
       if (!this.selectedTags.length) return this.recentActors
@@ -306,32 +389,46 @@ export default {
       }, overrides)
     },
     async loadShowcaseRows () {
-      try {
-        const pickupPromise = ky.post('/api/actor/list', {
-          json: this.baseQuery({ sort: 'random', min_avail: 1, limit: 50 })
-        }).json()
-        const newPromise = ky.post('/api/actor/list', {
-          json: this.baseQuery({ sort: 'added_desc', limit: 50 })
-        }).json()
-        const rankingPromises = RANKING_DEFS.map(def =>
-          ky.post('/api/actor/list', {
-            json: this.baseQuery({ sort: def.sort, limit: 50 })
+      const reqId = ++this.showcaseRequestId
+      this.$set(this.loadingRows, 'pickup', true)
+      this.$set(this.loadingRows, 'new', true)
+      RANKING_DEFS.forEach(def => {
+        this.$set(this.loadingRows, def.key, true)
+      })
+
+      const fetchRow = async (key, queryParams, onSuccess) => {
+        try {
+          const res = await ky.post('/api/actor/list', {
+            json: this.baseQuery(queryParams)
           }).json()
-        )
-        const [pickupRes, newRes, ...rankingResList] = await Promise.all([pickupPromise, newPromise, ...rankingPromises])
-        this.pickupActors = (pickupRes && Array.isArray(pickupRes.actors)) ? pickupRes.actors.slice(0, 50) : []
-        this.newActors = (newRes && Array.isArray(newRes.actors)) ? newRes.actors.slice(0, 50) : []
-        this.rankingRows = RANKING_DEFS.map((def, idx) => {
-          const res = rankingResList[idx]
-          const rawActors = (res && Array.isArray(res.actors)) ? res.actors : []
-          return {
-            ...def,
-            actors: rawActors.slice(0, 50)
+          if (reqId !== this.showcaseRequestId) return
+          const actors = (res && Array.isArray(res.actors)) ? res.actors.slice(0, 50) : []
+          onSuccess(actors)
+        } catch (e) {
+          if (reqId !== this.showcaseRequestId) return
+          onSuccess([])
+        } finally {
+          if (reqId === this.showcaseRequestId) {
+            this.$set(this.loadingRows, key, false)
           }
-        })
-      } catch (e) {
-        // ignore network errors
+        }
       }
+
+      const promises = [
+        fetchRow('pickup', { sort: 'random', min_avail: 1, limit: 50 }, (actors) => {
+          this.pickupActors = actors
+        }),
+        fetchRow('new', { sort: 'added_desc', limit: 50 }, (actors) => {
+          this.newActors = actors
+        }),
+        ...RANKING_DEFS.map((def, idx) =>
+          fetchRow(def.key, { sort: def.sort, limit: 50 }, (actors) => {
+            this.$set(this.rankingRows, idx, { ...def, actors })
+          })
+        )
+      ]
+
+      await Promise.all(promises)
     },
     loadRecentActors () {
       try {
@@ -600,5 +697,80 @@ export default {
 
 .prime-edge-btn.is-right {
   right: 4px;
+}
+
+.prime-row-loading-viewport {
+  position: relative;
+  overflow: hidden;
+}
+
+.is-loading-track {
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.prime-skeleton-card {
+  border-radius: 8px;
+  overflow: hidden;
+  background: #16202a;
+  border: 1px solid #22303e;
+}
+
+.prime-skeleton-poster {
+  width: 100%;
+  aspect-ratio: 3 / 4;
+  background: linear-gradient(90deg, #16202a 25%, #1e2c3a 50%, #16202a 75%);
+  background-size: 200% 100%;
+  animation: prime-skeleton-shimmer 1.4s ease-in-out infinite;
+}
+
+.prime-skeleton-footer {
+  padding: 0.55rem 0.6rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.prime-skeleton-line {
+  height: 12px;
+  border-radius: 4px;
+  background: #1f2d3b;
+}
+
+.prime-skeleton-line.is-title {
+  width: 72%;
+}
+
+.prime-skeleton-line.is-sub {
+  width: 45%;
+  height: 10px;
+}
+
+.prime-loading-overlay {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.45rem 0.95rem;
+  border-radius: 999px;
+  background: rgba(15, 23, 30, 0.88);
+  border: 1px solid #2b3b4c;
+  color: #e2e8f0;
+  font-size: 0.82rem;
+  font-weight: 700;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  z-index: 5;
+}
+
+@keyframes prime-skeleton-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
 }
 </style>

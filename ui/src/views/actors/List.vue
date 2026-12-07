@@ -150,7 +150,7 @@
     <PrimeShowcaseRows v-if="isPrimeCollection && collectionView === 'home'" :showFace="showFace" />
 
     <!-- 2つ目: 検索結果表示 (すべての検索結果 + 頭文字検索 + 無限スクロール) -->
-    <template v-if="isPrimeCollection && collectionView === 'results'">
+    <template v-else-if="isPrimeCollection && collectionView === 'results'">
       <div class="prime-results-header">
         <span class="prime-results-title">すべての検索結果</span>
         <span class="prime-results-count">{{ actors.length }} / {{ total }} 件表示中</span>
@@ -232,7 +232,7 @@
     </template>
 
     <!-- 従来のActorsタブ一覧 -->
-    <template v-else>
+    <template v-else-if="!isPrimeCollection">
       <div class="columns is-multiline">
         <div :class="['column', 'is-multiline', cardSizeClass]"
              v-for="actor in actors" :key="actor.id">
