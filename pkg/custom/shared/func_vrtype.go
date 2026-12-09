@@ -1,10 +1,11 @@
 package shared
 
 import (
+	"fmt"
+	"math"
 	"path/filepath"
 	"strings"
 	"time"
-	"math"
 
 	"github.com/xbapps/xbvr/pkg/ffprobe"
 )
@@ -178,17 +179,24 @@ func DetectVRType(filePath string, timeout time.Duration) (string, error) {
 	if err != nil {
 		return "UNKNOWN", err
 	}
-	if len(data.Streams) == 0 {
-		return "UNKNOWN", nil
+	var stream *ffprobe.Stream
+	for _, s := range data.Streams {
+		if s == nil {
+			continue
+		}
+		if strings.EqualFold(s.CodecType, "video") && s.Width > 0 && s.Height > 0 {
+			stream = s
+			break
+		}
+		if stream == nil && s.Width > 0 && s.Height > 0 {
+			stream = s
+		}
+	}
+	if stream == nil {
+		return "UNKNOWN", fmt.Errorf("no video stream with dimensions found in %s", filePath)
 	}
 
-	stream := data.Streams[0]
 	w, h := stream.Width, stream.Height
-	if w == 0 || h == 0 {
-		return "UNKNOWN", nil
-	}
-
-	ratio := float64(w) / float64(h)
 
 	proj := strings.ToLower(stream.Tags.Projection)
 	mode := strings.ToLower(stream.Tags.StereoMode)
@@ -232,35 +240,42 @@ func DetectVRType(filePath string, timeout time.Duration) (string, error) {
 		}
 	}
 
-	// --- 3. 解像度ヒューリスティック（最重要） ---
+	return DetectVRTypeFromDimensions(w, h), nil
+}
 
+// DetectVRTypeFromDimensions は動画の幅・高さから VR 投影方式を推定します。
+func DetectVRTypeFromDimensions(w, h int) string {
+	if w <= 0 || h <= 0 {
+		return "UNKNOWN"
+	}
+	ratio := float64(w) / float64(h)
 	eyeRatioTB := float64(h) / 2 / float64(w)
 
 	switch {
 	// 360 SBS（4:1）
 	case ratio > 3.5 && ratio < 4.1:
-		return "360_sbs", nil
+		return "360_sbs"
 
 	// 2:1（180 SBS or 360 mono）
 	case ratio >= 1.85 && ratio <= 2.15:
-		return "180_sbs", nil
+		return "180_sbs"
 
 	// 1:1（180 TB or 360 TB）
 	case ratio > 0.95 && ratio < 1.05:
 		if math.Abs(eyeRatioTB-1.0) < 0.05 {
-			return "180_tb", nil
+			return "180_tb"
 		}
-		return "360_tb", nil
+		return "360_tb"
 
 	// 通常の 16:9
 	case ratio > 1.75 && ratio < 1.79:
-		return "flat", nil
+		return "flat"
 
 	// 180 mono（おおよそ 16:10〜16:9）
 	case ratio > 1.6 && ratio < 1.8:
-		return "180_mono", nil
+		return "180_mono"
 
 	default:
-		return "flat", nil
+		return "flat"
 	}
 }

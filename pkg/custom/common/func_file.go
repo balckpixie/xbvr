@@ -24,9 +24,18 @@ func ResetProjection(fileId uint, projection string) models.Scene {
 
 	err := db.Preload("Volume").Where(&models.File{ID: fileId}).First(&file).Error
 	if err == nil {
-		if (projection == "") {
-			if vrType, err := shared.DetectVRType(file.GetPath(),time.Second*5); err == nil {
+		if projection == "" {
+			if vrType, err := shared.DetectVRType(file.GetPath(), time.Second*15); err == nil && vrType != "" && vrType != "UNKNOWN" {
+				projection = vrType
+			} else {
+				if err != nil {
+					log.Warnf("DetectVRType failed for file %d (%s): %v", file.ID, file.Filename, err)
+				}
+				if file.VideoWidth > 0 && file.VideoHeight > 0 {
+					projection = shared.DetectVRTypeFromDimensions(file.VideoWidth, file.VideoHeight)
+				} else if vrType != "" {
 					projection = vrType
+				}
 			}
 		}
 		db.Model(&file).Where("id = ?", fileId).Update("video_projection", projection)

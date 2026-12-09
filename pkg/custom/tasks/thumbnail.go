@@ -68,9 +68,17 @@ func GenerateThumbnailForFile(file *models.File) error {
 
 	projection := strings.TrimSpace(file.VideoProjection)
 	if projection == "" || strings.EqualFold(projection, "UNKNOWN") {
-		if vrType, err := shared.DetectVRType(file.GetPath(), time.Second*5); err == nil && vrType != "" && vrType != "UNKNOWN" {
+		if vrType, err := shared.DetectVRType(file.GetPath(), time.Second*15); err == nil && vrType != "" && vrType != "UNKNOWN" {
 			projection = vrType
 			file.VideoProjection = vrType
+		} else {
+			if err != nil {
+				log.Warnf("DetectVRType failed for file %d (%s): %v", file.ID, file.Filename, err)
+			}
+			if file.VideoWidth > 0 && file.VideoHeight > 0 {
+				projection = shared.DetectVRTypeFromDimensions(file.VideoWidth, file.VideoHeight)
+				file.VideoProjection = projection
+			}
 		}
 	}
 
