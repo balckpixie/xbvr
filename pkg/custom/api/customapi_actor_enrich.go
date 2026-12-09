@@ -52,12 +52,15 @@ func (i ActorResource) enrichActor(req *restful.Request, resp *restful.Response)
 		return
 	}
 
+	log.Infof("enrichActor start: id=%d name=%q furigana=%q scenes=%d", actor.ID, actor.Name, actor.Furigana, len(actor.Scenes))
 	changed := enrichActorProfile(&actor)
 	if changed {
 		if err := actor.Save(); err != nil {
 			log.Errorf("enrichActor save error: %v", err)
 		}
 	}
+	log.Infof("enrichActor done: id=%d name=%q changed=%v cup=%q bust=%d waist=%d hip=%d height=%d",
+		actor.ID, actor.Name, changed, actor.CupSize, actor.BandSize, actor.WaistSize, actor.HipSize, actor.Height)
 
 	resp.WriteHeaderAndEntity(http.StatusOK, map[string]interface{}{
 		"actor":   actor,
@@ -81,16 +84,22 @@ func (i ActorResource) enrichAllActors(req *restful.Request, resp *restful.Respo
 	).Find(&actors)
 
 	total := len(actors)
+	log.Infof("Batch actor enrichment started: total=%d", total)
 	go func(list []models.Actor) {
 		defer atomic.StoreInt32(&enrichAllRunning, 0)
 		updated := 0
 		for idx := range list {
 			a := list[idx]
-			if enrichActorProfile(&a) {
+			changed := enrichActorProfile(&a)
+			if changed {
 				if err := a.Save(); err == nil {
 					updated++
+				} else {
+					log.Errorf("Batch enrich save error: id=%d name=%q err=%v", a.ID, a.Name, err)
 				}
 			}
+			log.Infof("Batch enrich [%d/%d] id=%d name=%q changed=%v cup=%q bust=%d waist=%d hip=%d height=%d",
+				idx+1, len(list), a.ID, a.Name, changed, a.CupSize, a.BandSize, a.WaistSize, a.HipSize, a.Height)
 			time.Sleep(350 * time.Millisecond)
 		}
 		log.Infof("Batch actor enrichment completed: checked=%d updated=%d", len(list), updated)
@@ -131,6 +140,7 @@ func enrichFromDMM(actor *models.Actor) bool {
 	apiID := strings.TrimSpace(config.Config.Custom.DmmAPIKey.DmmApiId)
 	affID := strings.TrimSpace(config.Config.Custom.DmmAPIKey.DmmAffiliateId)
 	if apiID == "" || affID == "" {
+		log.Infof("enrichFromDMM skipped (API key not set): id=%d name=%q", actor.ID, actor.Name)
 		return false
 	}
 
@@ -173,16 +183,19 @@ func enrichFromDMM(actor *models.Actor) bool {
 
 		res, err := client.Get("https://api.dmm.com/affiliate/v3/ActressSearch?" + params.Encode())
 		if err != nil {
+			log.Warnf("enrichFromDMM request error: id=%d name=%q query=%q err=%v", actor.ID, actor.Name, kw, err)
 			continue
 		}
 		body, err := io.ReadAll(res.Body)
 		res.Body.Close()
 		if err != nil || res.StatusCode != http.StatusOK {
+			log.Warnf("enrichFromDMM bad response: id=%d name=%q query=%q status=%d err=%v", actor.ID, actor.Name, kw, res.StatusCode, err)
 			continue
 		}
 
 		var dmmResp dmmActressSearchResp
 		if err := json.Unmarshal(body, &dmmResp); err != nil || len(dmmResp.Result.Actress) == 0 {
+			log.Infof("enrichFromDMM no results: id=%d name=%q query=%q err=%v", actor.ID, actor.Name, kw, err)
 			continue
 		}
 
@@ -197,6 +210,7 @@ func enrichFromDMM(actor *models.Actor) bool {
 			matchedIdx = 0
 		}
 		if matchedIdx == -1 {
+			log.Infof("enrichFromDMM no exact name match: id=%d name=%q query=%q count=%d", actor.ID, actor.Name, kw, len(dmmResp.Result.Actress))
 			continue
 		}
 
@@ -243,6 +257,8 @@ func enrichFromDMM(actor *models.Actor) bool {
 			actor.ImageUrl = strings.TrimSpace(item.ImageURL.Large)
 			changed = true
 		}
+		log.Infof("enrichFromDMM matched: id=%d name=%q dmmName=%q cup=%q bust=%q waist=%q hip=%q height=%q changed=%v",
+			actor.ID, actor.Name, item.Name, item.Cup, item.Bust, item.Waist, item.Hip, item.Height, changed)
 		return changed
 	}
 
@@ -390,8 +406,10 @@ func enrichFromJavDatabase(actor *models.Actor) bool {
 	client := &http.Client{Timeout: 12 * time.Second}
 	targetURL := findJavDatabaseIdolURL(client, actor)
 	if targetURL == "" {
+		log.Infof("enrichFromJavDatabase idol URL not found: id=%d name=%q scenes=%d", actor.ID, actor.Name, len(actor.Scenes))
 		return false
 	}
+	log.Infof("enrichFromJavDatabase fetching: id=%d name=%q url=%s", actor.ID, actor.Name, targetURL)
 
 	detailReq, err := http.NewRequest("GET", targetURL, nil)
 	if err != nil {
@@ -401,11 +419,13 @@ func enrichFromJavDatabase(actor *models.Actor) bool {
 
 	detailRes, err := client.Do(detailReq)
 	if err != nil {
+		log.Warnf("enrichFromJavDatabase request error: id=%d name=%q url=%s err=%v", actor.ID, actor.Name, targetURL, err)
 		return false
 	}
 	detailBodyBytes, err := io.ReadAll(detailRes.Body)
 	detailRes.Body.Close()
 	if err != nil || detailRes.StatusCode != http.StatusOK {
+		log.Warnf("enrichFromJavDatabase bad response: id=%d name=%q url=%s status=%d err=%v", actor.ID, actor.Name, targetURL, detailRes.StatusCode, err)
 		return false
 	}
 	detailHTML := html.UnescapeString(string(detailBodyBytes))
@@ -471,6 +491,8 @@ func enrichFromJavDatabase(actor *models.Actor) bool {
 	if changed {
 		actor.AddToActorUrlArray(models.ActorLink{Url: targetURL, Type: "javdatabase"})
 	}
+	log.Infof("enrichFromJavDatabase done: id=%d name=%q changed=%v cup=%q bust=%d waist=%d hip=%d height=%d",
+		actor.ID, actor.Name, changed, actor.CupSize, actor.BandSize, actor.WaistSize, actor.HipSize, actor.Height)
 
 	return changed
 }
