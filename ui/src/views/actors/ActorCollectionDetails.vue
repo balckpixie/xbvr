@@ -73,8 +73,11 @@
                         &#10094;
                       </button>
                       <img
-                        :src="getImageURL(galleryImages[carouselSlide], '1200,fit')"
+                        :key="`main-${actor ? actor.id : 0}-${galleryMode}-${carouselSlide}-${galleryImages[carouselSlide] || ''}`"
+                        :src="getImageURL(galleryImages[carouselSlide], '700x')"
                         class="gallery-main-img"
+                        fetchpriority="high"
+                        decoding="async"
                         alt="Gallery Image"
                       />
                       <button
@@ -125,19 +128,23 @@
                     </div>
 
                     <div v-if="galleryImages.length > 0" class="gallery-thumbs" ref="galleryThumbsRef">
-                      <div
-                        v-for="(imgUrl, i) in galleryImages"
-                        :key="i"
-                        class="gallery-thumb-item"
-                        :class="{ 'is-active': carouselSlide === i }"
-                        @click="selectGallerySlide(i)"
-                      >
-                        <vue-load-image>
-                          <img slot="image" :src="getIndicatorURL(i)" alt="Thumb" />
-                          <img slot="preloader" src="/ui/images/blank.png" alt="Loading" />
-                          <img slot="error" src="/ui/images/blank_female_profile.png" alt="Error" />
-                        </vue-load-image>
-                      </div>
+                      <template v-if="galleryThumbsReady">
+                        <div
+                          v-for="(imgUrl, i) in galleryImages"
+                          :key="`${imgUrl}-${i}`"
+                          class="gallery-thumb-item"
+                          :class="{ 'is-active': carouselSlide === i }"
+                          @click="selectGallerySlide(i)"
+                        >
+                          <img
+                            :src="getIndicatorURL(i)"
+                            loading="lazy"
+                            decoding="async"
+                            alt="Thumb"
+                            @error="$event.target.src = '/ui/images/blank_female_profile.png'"
+                          />
+                        </div>
+                      </template>
                     </div>
                   </div>
 
@@ -902,6 +909,10 @@ export default {
       activeMedia: 0,
       galleryMode: 'all',
       carouselSlide: 0,
+      galleryThumbsReady: true,
+      thumbStripTimer: null,
+      prefetchTimer: null,
+      sceneLoadRunId: 0,
       hideRightPane: false,
       isDoubleAngle: false,
       doubleAngleLeftRatio: 30,
@@ -1079,6 +1090,7 @@ export default {
         this.galleryMode = 'actor'
         this.carouselSlide = 0
         this.editingBodySizes = false
+        this.scheduleThumbStripAndPrefetch()
         if (this.headerTransitionTimer) {
           clearTimeout(this.headerTransitionTimer)
           this.headerTransitionTimer = null
@@ -1117,8 +1129,54 @@ export default {
       this.actorHeaderObserver.disconnect()
       this.actorHeaderObserver = null
     }
+    if (this.thumbStripTimer) {
+      clearTimeout(this.thumbStripTimer)
+      this.thumbStripTimer = null
+    }
+    if (this.prefetchTimer) {
+      clearTimeout(this.prefetchTimer)
+      this.prefetchTimer = null
+    }
   },
   methods: {
+    getActorPrimaryGalleryUrl (targetActor) {
+      if (!targetActor) return ''
+      if (targetActor.image_arr) {
+        try {
+          const arr = JSON.parse(targetActor.image_arr).filter(im => im && im !== '')
+          if (arr.length > 0) return arr[0]
+        } catch (e) {
+          // ignore parse error
+        }
+      }
+      return targetActor.image_url || ''
+    },
+    scheduleThumbStripAndPrefetch () {
+      this.galleryThumbsReady = false
+      if (this.thumbStripTimer) {
+        clearTimeout(this.thumbStripTimer)
+        this.thumbStripTimer = null
+      }
+      if (this.prefetchTimer) {
+        clearTimeout(this.prefetchTimer)
+        this.prefetchTimer = null
+      }
+      // 1枚目のメイン画像とActorタブの通信を優先した直後にサムネイルストリップを描画する
+      this.thumbStripTimer = setTimeout(() => {
+        this.thumbStripTimer = null
+        this.galleryThumbsReady = true
+      }, 60)
+      // 切り替え落ち着いた後に前後のActorの1枚目画像を先読みする
+      this.prefetchTimer = setTimeout(() => {
+        this.prefetchTimer = null
+        ;[this.nextActorObj, this.prevActorObj].forEach(adj => {
+          const rawUrl = this.getActorPrimaryGalleryUrl(adj)
+          if (!rawUrl) return
+          const img = new Image()
+          img.src = this.getImageURL(rawUrl, '700x')
+        })
+      }, 280)
+    },
     async refreshCurrentActorFromServer () {
       const targetId = this.actor && this.actor.id
       if (!targetId) return
@@ -1450,7 +1508,9 @@ export default {
       return imgs
     },
     async loadActorScenes () {
-      if (!this.actor || !this.actor.scenes) {
+      const runId = ++this.sceneLoadRunId
+      const targetActorId = this.actor && this.actor.id
+      if (!targetActorId || !this.actor.scenes) {
         this.detailedScenes = []
         return
       }
@@ -1458,13 +1518,36 @@ export default {
       this.selectedScene = null
       this.carouselSlide = 0
       this.expandedSceneIds = {}
+      this.detailedScenes = []
+
+      const rawScenes = [...this.actor.scenes]
+      const results = new Array(rawScenes.length)
+      const concurrency = 4
+      let cursor = 0
+
+      const worker = async () => {
+        while (cursor < rawScenes.length) {
+          if (runId !== this.sceneLoadRunId || !this.actor || this.actor.id !== targetActorId) {
+            return
+          }
+          const idx = cursor++
+          const s = rawScenes[idx]
+          results[idx] = await ky.get(`/api/scene/${s.id}`).json().catch(() => s)
+        }
+      }
 
       try {
-        const scenes = await Promise.all(
-          this.actor.scenes.map(s =>
-            ky.get(`/api/scene/${s.id}`).json().catch(() => s)
-          )
-        )
+        // メイン画像とActor情報のリクエストが先に発火できるよう1フレーム待機
+        await new Promise(resolve => setTimeout(resolve, 40))
+        if (runId !== this.sceneLoadRunId || !this.actor || this.actor.id !== targetActorId) {
+          return
+        }
+        const workers = Array.from({ length: Math.min(concurrency, rawScenes.length) }, () => worker())
+        await Promise.all(workers)
+        if (runId !== this.sceneLoadRunId || !this.actor || this.actor.id !== targetActorId) {
+          return
+        }
+        const scenes = results.filter(Boolean)
         this.detailedScenes = scenes
         const expanded = {}
         scenes.forEach(sc => {
@@ -1475,7 +1558,9 @@ export default {
           this.selectedScene = scenes[0]
         }
       } finally {
-        this.loadingScenes = false
+        if (runId === this.sceneLoadRunId) {
+          this.loadingScenes = false
+        }
       }
     },
     getVideoFiles (scene) {
