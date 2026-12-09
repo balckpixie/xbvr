@@ -399,7 +399,106 @@ func findJavDatabaseIdolURL(client *http.Client, actor *models.Actor) string {
 		}
 	}
 
+	// 4. ふりがな（例: あらかわそら -> sora-arakawa）から直接スラッグ候補を試す
+	if hira := extractActorFurigana(actor); hira != "" {
+		nameVariants := extractActorNameVariants(actor.Name)
+		for _, slug := range buildRomajiSlugCandidates(hira) {
+			candidateURL := "https://www.javdatabase.com/idols/" + slug + "/"
+			req, err := http.NewRequest("GET", candidateURL, nil)
+			if err != nil {
+				continue
+			}
+			req.Header.Set("User-Agent", userAgent)
+			res, err := client.Do(req)
+			if err != nil {
+				continue
+			}
+			bodyBytes, err := io.ReadAll(res.Body)
+			res.Body.Close()
+			if err != nil || res.StatusCode != http.StatusOK {
+				continue
+			}
+			bodyStr := string(bodyBytes)
+			for _, nv := range nameVariants {
+				if nv != "" && strings.Contains(bodyStr, nv) {
+					log.Infof("findJavDatabaseIdolURL matched by furigana: id=%d name=%q url=%s", actor.ID, actor.Name, candidateURL)
+					return candidateURL
+				}
+			}
+		}
+	}
+
 	return ""
+}
+
+func extractActorNameVariants(name string) []string {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return nil
+	}
+	variants := []string{trimmed}
+	// 全角・半角括弧の別名表記がある場合は括弧前の本名も候補に含める
+	for _, sep := range []string{"（", "("} {
+		if idx := strings.Index(trimmed, sep); idx > 0 {
+			base := strings.TrimSpace(trimmed[:idx])
+			if base != "" {
+				variants = append(variants, base)
+			}
+		}
+	}
+	return variants
+}
+
+func buildRomajiSlugCandidates(hira string) []string {
+	cleaned := strings.TrimSpace(hira)
+	if cleaned == "" {
+		return nil
+	}
+	seen := make(map[string]bool)
+	var slugs []string
+	addPair := func(part1, part2 string) {
+		r1 := strings.ToLower(strings.TrimSpace(shared.HiraganaToRomaji(part1)))
+		r2 := strings.ToLower(strings.TrimSpace(shared.HiraganaToRomaji(part2)))
+		r1 = regexp.MustCompile(`[^a-z0-9]+`).ReplaceAllString(r1, "")
+		r2 = regexp.MustCompile(`[^a-z0-9]+`).ReplaceAllString(r2, "")
+		if r1 == "" || r2 == "" {
+			return
+		}
+		for _, s := range []string{r2 + "-" + r1, r1 + "-" + r2} {
+			if !seen[s] {
+				seen[s] = true
+				slugs = append(slugs, s)
+			}
+		}
+	}
+
+	// スペース・中黒で区切られている場合はそれを優先
+	fields := strings.FieldsFunc(cleaned, func(r rune) bool {
+		return r == ' ' || r == '　' || r == '・'
+	})
+	if len(fields) == 2 {
+		addPair(fields[0], fields[1])
+		return slugs
+	}
+
+	// 区切りがない場合はひらがなの分割位置候補（苗字2〜4文字を優先）を試す
+	joined := strings.Join(fields, "")
+	runes := []rune(joined)
+	if len(runes) < 3 {
+		return slugs
+	}
+	invalidStart := "んっゃゅょぁぃぅぇぉー"
+	splitOrder := []int{3, 4, 2, 5, 1}
+	for _, pos := range splitOrder {
+		if pos <= 0 || pos >= len(runes) {
+			continue
+		}
+		if strings.ContainsRune(invalidStart, runes[pos]) {
+			continue
+		}
+		addPair(string(runes[:pos]), string(runes[pos:]))
+	}
+	return slugs
 }
 
 func enrichFromJavDatabase(actor *models.Actor) bool {
