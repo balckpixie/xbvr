@@ -4895,7 +4895,8 @@ export default {
         return;
       }
 
-      const thumbnailUrl = '/api_custom/thumbnail/image/' + file.id;
+      const bust = file._thumbVersion ? `?v=${encodeURIComponent(file._thumbVersion)}` : '';
+      const thumbnailUrl = '/api_custom/thumbnail/image/' + file.id + bust;
       const parsed = parseThumbnailParams(file.thumbnail_parameters);
       const tileHeight = calculateTileHeight(file, parsed.resolution);
 

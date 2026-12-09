@@ -234,7 +234,6 @@ func DetectVRType(filePath string, timeout time.Duration) (string, error) {
 
 	// --- 3. 解像度ヒューリスティック（最重要） ---
 
-	eyeRatioSBS := float64(w) / 2 / float64(h)
 	eyeRatioTB := float64(h) / 2 / float64(w)
 
 	switch {
@@ -243,11 +242,8 @@ func DetectVRType(filePath string, timeout time.Duration) (string, error) {
 		return "360_sbs", nil
 
 	// 2:1（180 SBS or 360 mono）
-	case ratio > 1.9 && ratio < 2.1:
-		if math.Abs(eyeRatioSBS-1.0) < 0.05 {
-			return "180_sbs", nil
-		}
-		return "360_mono", nil
+	case ratio >= 1.85 && ratio <= 2.15:
+		return "180_sbs", nil
 
 	// 1:1（180 TB or 360 TB）
 	case ratio > 0.95 && ratio < 1.05:
