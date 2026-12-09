@@ -498,7 +498,7 @@ export default {
     align-items: center;
     gap: 0.2rem;
     padding: 0.38rem 0.42rem;
-    background: rgba(15, 23, 30, 0.88);
+    background: rgba(15, 23, 30, 0.45);
     backdrop-filter: blur(4px);
     border-top: 1px solid rgba(255, 255, 255, 0.1);
     opacity: 0;
