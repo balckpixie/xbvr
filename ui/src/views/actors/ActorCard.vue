@@ -1,6 +1,12 @@
 <template>
   <!-- Amazon Prime Video 風カード (Collectionタブ) -->
-  <div v-if="isPrimeCollection" class="prime-card" @click="showDetails(actor)">
+  <div
+    v-if="isPrimeCollection"
+    class="prime-card"
+    @click="showDetails(actor)"
+    @mouseenter="isHovered = true"
+    @mouseleave="isHovered = false"
+  >
     <div class="prime-poster-wrap">
       <div
         class="prime-poster-img"
@@ -159,6 +165,7 @@ export default {
   data () {
     return {
       preview: false,
+      isHovered: false,
       format,
       parseISO
     }
@@ -214,7 +221,8 @@ export default {
     // Custom Black(顔表示用のメソッド追加)
     getActorImageURL(actor) {
       if (!actor) return ''
-      return (this.showFace && actor.face_image_url) ? actor.face_image_url : actor.image_url
+      const useFace = this.isPrimeCollection && this.isHovered ? !this.showFace : this.showFace
+      return (useFace && actor.face_image_url) ? actor.face_image_url : actor.image_url
     },
     // Custom END
     getImageURL (u) {
