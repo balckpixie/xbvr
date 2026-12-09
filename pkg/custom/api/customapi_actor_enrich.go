@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"html"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -16,6 +17,7 @@ import (
 	"github.com/xbapps/xbvr/pkg/config"
 	shared "github.com/xbapps/xbvr/pkg/custom/shared"
 	"github.com/xbapps/xbvr/pkg/models"
+	"github.com/xbapps/xbvr/pkg/scrape"
 )
 
 var enrichAllRunning int32
@@ -115,6 +117,26 @@ func needsBodyEnrichment(a *models.Actor) bool {
 	return a.CupSize == "" || a.BandSize == 0 || a.WaistSize == 0 || a.HipSize == 0 || a.Height == 0
 }
 
+func isASCIIActorName(name string) bool {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return false
+	}
+	for _, r := range trimmed {
+		if r > 127 {
+			return false
+		}
+	}
+	return true
+}
+
+func inchToCm(inch float64) int {
+	if inch <= 0 {
+		return 0
+	}
+	return int(math.Round(inch * 2.54))
+}
+
 func enrichActorProfile(actor *models.Actor) bool {
 	if actor == nil || actor.Name == "" {
 		return false
@@ -126,7 +148,20 @@ func enrichActorProfile(actor *models.Actor) bool {
 		changed = true
 	}
 
-	// 2. Fallback: javdatabase.com
+	// 2. 英字名(欧米人)は StashDB -> Babepedia -> IAFD -> JAVDatabase の順で補完
+	if needsBodyEnrichment(actor) && isASCIIActorName(actor.Name) {
+		if enrichFromStashDB(actor) {
+			changed = true
+		}
+		if needsBodyEnrichment(actor) && enrichFromBabepedia(actor) {
+			changed = true
+		}
+		if needsBodyEnrichment(actor) && enrichFromIAFD(actor) {
+			changed = true
+		}
+	}
+
+	// 3. Fallback: javdatabase.com
 	if needsBodyEnrichment(actor) {
 		if enrichFromJavDatabase(actor) {
 			changed = true
@@ -383,14 +418,7 @@ func findJavDatabaseIdolURL(client *http.Client, actor *models.Actor) string {
 	}
 
 	// 3. 英字名（例: Anna Bella -> anna-bella）を直接試す
-	isASCII := true
-	for _, r := range actor.Name {
-		if r > 127 {
-			isASCII = false
-			break
-		}
-	}
-	if isASCII {
+	if isASCIIActorName(actor.Name) {
 		slug := strings.ToLower(strings.TrimSpace(actor.Name))
 		slug = regexp.MustCompile(`[^a-z0-9]+`).ReplaceAllString(slug, "-")
 		slug = strings.Trim(slug, "-")
@@ -593,5 +621,306 @@ func enrichFromJavDatabase(actor *models.Actor) bool {
 	log.Infof("enrichFromJavDatabase done: id=%d name=%q changed=%v cup=%q bust=%d waist=%d hip=%d height=%d",
 		actor.ID, actor.Name, changed, actor.CupSize, actor.BandSize, actor.WaistSize, actor.HipSize, actor.Height)
 
+	return changed
+}
+
+func enrichFromStashDB(actor *models.Actor) bool {
+	if strings.TrimSpace(config.Config.Advanced.StashApiKey) == "" {
+		log.Infof("enrichFromStashDB skipped (StashApiKey not set): id=%d name=%q", actor.ID, actor.Name)
+		return false
+	}
+
+	term := strings.ReplaceAll(strings.TrimSpace(actor.Name), `"`, "")
+	if term == "" {
+		return false
+	}
+
+	res := scrape.SearchStashPerformer(term)
+	performers := res.Data.Performers
+	if len(performers) == 0 {
+		log.Infof("enrichFromStashDB no results: id=%d name=%q", actor.ID, actor.Name)
+		return false
+	}
+
+	var matched *models.StashPerformer
+	for idx := range performers {
+		p := &performers[idx]
+		if p.Deleted {
+			continue
+		}
+		if strings.EqualFold(strings.TrimSpace(p.Name), strings.TrimSpace(actor.Name)) {
+			matched = p
+			break
+		}
+		for _, alias := range p.Aliases {
+			if strings.EqualFold(strings.TrimSpace(alias), strings.TrimSpace(actor.Name)) {
+				matched = p
+				break
+			}
+		}
+		if matched != nil {
+			break
+		}
+	}
+	if matched == nil && len(performers) == 1 && !performers[0].Deleted {
+		matched = &performers[0]
+	}
+	if matched == nil {
+		log.Infof("enrichFromStashDB no exact match: id=%d name=%q count=%d", actor.ID, actor.Name, len(performers))
+		return false
+	}
+
+	changed := false
+	if actor.CupSize == "" {
+		if cup := models.NormalizeCupSize(matched.CupSize); cup != "" {
+			actor.CupSize = cup
+			changed = true
+		}
+	}
+	if actor.BandSize == 0 && matched.BandSize > 0 {
+		actor.BandSize = inchToCm(float64(matched.BandSize))
+		changed = true
+	}
+	if actor.WaistSize == 0 && matched.WaistSize > 0 {
+		actor.WaistSize = inchToCm(float64(matched.WaistSize))
+		changed = true
+	}
+	if actor.HipSize == 0 && matched.HipSize > 0 {
+		actor.HipSize = inchToCm(float64(matched.HipSize))
+		changed = true
+	}
+	if actor.Height == 0 && matched.Height > 0 {
+		actor.Height = matched.Height
+		changed = true
+	}
+	if actor.BirthDate.Year() <= 1 && strings.TrimSpace(matched.BirthDate) != "" {
+		if t, err := time.Parse("2006-01-02", strings.TrimSpace(matched.BirthDate)); err == nil {
+			actor.BirthDate = t
+			changed = true
+		}
+	}
+	if actor.ImageUrl == "" && len(matched.Images) > 0 && strings.TrimSpace(matched.Images[0].URL) != "" {
+		actor.ImageUrl = strings.TrimSpace(matched.Images[0].URL)
+		changed = true
+	}
+
+	if changed && matched.ID != "" {
+		actor.AddToActorUrlArray(models.ActorLink{Url: "https://stashdb.org/performers/" + matched.ID, Type: "stashdb"})
+	}
+	log.Infof("enrichFromStashDB done: id=%d name=%q stashName=%q changed=%v cup=%q bust=%d waist=%d hip=%d height=%d",
+		actor.ID, actor.Name, matched.Name, changed, actor.CupSize, actor.BandSize, actor.WaistSize, actor.HipSize, actor.Height)
+	return changed
+}
+
+func fetchHTMLWithUA(client *http.Client, targetURL string) (string, int, error) {
+	req, err := http.NewRequest("GET", targetURL, nil)
+	if err != nil {
+		return "", 0, err
+	}
+	req.Header.Set("User-Agent", userAgent)
+	res, err := client.Do(req)
+	if err != nil {
+		return "", 0, err
+	}
+	bodyBytes, err := io.ReadAll(res.Body)
+	res.Body.Close()
+	if err != nil {
+		return "", res.StatusCode, err
+	}
+	return html.UnescapeString(string(bodyBytes)), res.StatusCode, nil
+}
+
+func enrichFromBabepedia(actor *models.Actor) bool {
+	slug := strings.Join(strings.Fields(strings.TrimSpace(actor.Name)), "_")
+	if slug == "" {
+		return false
+	}
+	targetURL := "https://www.babepedia.com/babe/" + url.PathEscape(slug)
+	client := &http.Client{Timeout: 12 * time.Second}
+	bodyHTML, status, err := fetchHTMLWithUA(client, targetURL)
+	if err != nil || status != http.StatusOK {
+		log.Infof("enrichFromBabepedia not found: id=%d name=%q url=%s status=%d err=%v", actor.ID, actor.Name, targetURL, status, err)
+		return false
+	}
+
+	changed := false
+
+	// Bra/cup size: 32J
+	braRe := regexp.MustCompile(`(?i)Bra/cup size:\s*</span>\s*<span[^>]*>\s*(\d{2})([A-Za-z]{1,4})`)
+	if bm := braRe.FindStringSubmatch(bodyHTML); len(bm) == 3 {
+		if actor.CupSize == "" {
+			if cup := models.NormalizeCupSize(bm[2]); cup != "" {
+				actor.CupSize = cup
+				changed = true
+			}
+		}
+	}
+
+	// Measurements: 40–28–38 in (... or 101.6–71.1–96.5 cm)
+	measCmRe := regexp.MustCompile(`(?i)Measurements:\s*</span>.*?or\s*([0-9.]+)\s*[–-]\s*([0-9.]+)\s*[–-]\s*([0-9.]+)\s*cm`)
+	measInRe := regexp.MustCompile(`(?i)Measurements:\s*</span>\s*<span[^>]*>\s*(\d{2})\s*[–-]\s*(\d{2})\s*[–-]\s*(\d{2})\s*in`)
+	var bustCm, waistCm, hipCm int
+	if mm := measCmRe.FindStringSubmatch(bodyHTML); len(mm) == 4 {
+		if v, err := strconv.ParseFloat(mm[1], 64); err == nil && v > 0 {
+			bustCm = int(math.Round(v))
+		}
+		if v, err := strconv.ParseFloat(mm[2], 64); err == nil && v > 0 {
+			waistCm = int(math.Round(v))
+		}
+		if v, err := strconv.ParseFloat(mm[3], 64); err == nil && v > 0 {
+			hipCm = int(math.Round(v))
+		}
+	} else if mm := measInRe.FindStringSubmatch(bodyHTML); len(mm) == 4 {
+		if v, err := strconv.ParseFloat(mm[1], 64); err == nil && v > 0 {
+			bustCm = inchToCm(v)
+		}
+		if v, err := strconv.ParseFloat(mm[2], 64); err == nil && v > 0 {
+			waistCm = inchToCm(v)
+		}
+		if v, err := strconv.ParseFloat(mm[3], 64); err == nil && v > 0 {
+			hipCm = inchToCm(v)
+		}
+	}
+	if actor.BandSize == 0 && bustCm > 0 {
+		actor.BandSize = bustCm
+		changed = true
+	}
+	if actor.WaistSize == 0 && waistCm > 0 {
+		actor.WaistSize = waistCm
+		changed = true
+	}
+	if actor.HipSize == 0 && hipCm > 0 {
+		actor.HipSize = hipCm
+		changed = true
+	}
+
+	// Height: 5'3" (or 160 cm)
+	heightRe := regexp.MustCompile(`(?i)Height:\s*</span>\s*<span[^>]*>[^<]*?(\d{2,3})\s*cm`)
+	if hm := heightRe.FindStringSubmatch(bodyHTML); len(hm) == 2 {
+		if actor.Height == 0 {
+			if v, err := strconv.Atoi(hm[1]); err == nil && v > 0 {
+				actor.Height = v
+				changed = true
+			}
+		}
+	}
+
+	if changed {
+		actor.AddToActorUrlArray(models.ActorLink{Url: targetURL, Type: "babepedia"})
+	}
+	log.Infof("enrichFromBabepedia done: id=%d name=%q url=%s changed=%v cup=%q bust=%d waist=%d hip=%d height=%d",
+		actor.ID, actor.Name, targetURL, changed, actor.CupSize, actor.BandSize, actor.WaistSize, actor.HipSize, actor.Height)
+	return changed
+}
+
+func enrichFromIAFD(actor *models.Actor) bool {
+	client := &http.Client{Timeout: 12 * time.Second}
+	personURL := ""
+
+	iafdURLRe := regexp.MustCompile(`https?://(?:www\.)?iafd\.com/person\.rme/[^\s"'<>]+`)
+	if actor.URLs != "" {
+		if m := iafdURLRe.FindString(actor.URLs); m != "" {
+			personURL = m
+		}
+	}
+
+	if personURL == "" {
+		searchURL := "https://www.iafd.com/results.asp?searchtype=comprehensive&searchstring=" + url.QueryEscape(strings.TrimSpace(actor.Name))
+		searchHTML, status, err := fetchHTMLWithUA(client, searchURL)
+		if err != nil || status != http.StatusOK {
+			log.Infof("enrichFromIAFD search failed: id=%d name=%q status=%d err=%v", actor.ID, actor.Name, status, err)
+			return false
+		}
+		linkRe := regexp.MustCompile(`(?i)<a\s+href=["'](/person\.rme/id=[^"']+)["'][^>]*>([^<]*)</a>`)
+		matches := linkRe.FindAllStringSubmatch(searchHTML, -1)
+		var fallbackPath string
+		for _, m := range matches {
+			if len(m) != 3 {
+				continue
+			}
+			if fallbackPath == "" {
+				fallbackPath = m[1]
+			}
+			if strings.EqualFold(strings.TrimSpace(m[2]), strings.TrimSpace(actor.Name)) {
+				personURL = "https://www.iafd.com" + m[1]
+				break
+			}
+		}
+		if personURL == "" && fallbackPath != "" && len(matches) == 1 {
+			personURL = "https://www.iafd.com" + fallbackPath
+		}
+	}
+
+	if personURL == "" {
+		log.Infof("enrichFromIAFD person URL not found: id=%d name=%q", actor.ID, actor.Name)
+		return false
+	}
+
+	bodyHTML, status, err := fetchHTMLWithUA(client, personURL)
+	if err != nil || status != http.StatusOK {
+		log.Infof("enrichFromIAFD fetch failed: id=%d name=%q url=%s status=%d err=%v", actor.ID, actor.Name, personURL, status, err)
+		return false
+	}
+
+	changed := false
+
+	// Measurements: 32GG-28-38
+	measBlockRe := regexp.MustCompile(`(?i)Measurements</p>\s*<p[^>]*class=["']biodata["'][^>]*>\s*([^<]+)</p>`)
+	if mb := measBlockRe.FindStringSubmatch(bodyHTML); len(mb) == 2 {
+		measValRe := regexp.MustCompile(`(\d{2})([A-Za-z]{1,4})\s*-\s*(\d{2})\s*-\s*(\d{2})`)
+		if mv := measValRe.FindStringSubmatch(strings.TrimSpace(mb[1])); len(mv) == 5 {
+			if actor.CupSize == "" {
+				if cup := models.NormalizeCupSize(mv[2]); cup != "" {
+					actor.CupSize = cup
+					changed = true
+				}
+			}
+			if actor.BandSize == 0 {
+				if v, err := strconv.ParseFloat(mv[1], 64); err == nil && v > 0 {
+					actor.BandSize = inchToCm(v)
+					changed = true
+				}
+			}
+			if actor.WaistSize == 0 {
+				if v, err := strconv.ParseFloat(mv[3], 64); err == nil && v > 0 {
+					actor.WaistSize = inchToCm(v)
+					changed = true
+				}
+			}
+			if actor.HipSize == 0 {
+				if v, err := strconv.ParseFloat(mv[4], 64); err == nil && v > 0 {
+					actor.HipSize = inchToCm(v)
+					changed = true
+				}
+			}
+		}
+	}
+
+	// Height: 5'3" (160 cm) or 5 feet, 3 inches
+	heightBlockRe := regexp.MustCompile(`(?i)Height</p>\s*<p[^>]*class=["']biodata["'][^>]*>\s*([^<]+)</p>`)
+	if hb := heightBlockRe.FindStringSubmatch(bodyHTML); len(hb) == 2 && actor.Height == 0 {
+		hText := strings.TrimSpace(hb[1])
+		cmRe := regexp.MustCompile(`(\d{2,3})\s*cm`)
+		ftInRe := regexp.MustCompile(`(\d)\s*(?:'|feet?,?)\s*(\d{1,2})`)
+		if cm := cmRe.FindStringSubmatch(hText); len(cm) == 2 {
+			if v, err := strconv.Atoi(cm[1]); err == nil && v > 0 {
+				actor.Height = v
+				changed = true
+			}
+		} else if fi := ftInRe.FindStringSubmatch(hText); len(fi) == 3 {
+			ft, err1 := strconv.Atoi(fi[1])
+			in, err2 := strconv.Atoi(fi[2])
+			if err1 == nil && err2 == nil && ft > 0 {
+				actor.Height = inchToCm(float64(ft*12 + in))
+				changed = true
+			}
+		}
+	}
+
+	if changed {
+		actor.AddToActorUrlArray(models.ActorLink{Url: personURL, Type: "iafd"})
+	}
+	log.Infof("enrichFromIAFD done: id=%d name=%q url=%s changed=%v cup=%q bust=%d waist=%d hip=%d height=%d",
+		actor.ID, actor.Name, personURL, changed, actor.CupSize, actor.BandSize, actor.WaistSize, actor.HipSize, actor.Height)
 	return changed
 }
