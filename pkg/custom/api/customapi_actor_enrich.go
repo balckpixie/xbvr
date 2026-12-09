@@ -168,6 +168,13 @@ func enrichActorProfile(actor *models.Actor) bool {
 		}
 	}
 
+	// 4. Fallback: ja.wikipedia.org
+	if needsBodyEnrichment(actor) {
+		if enrichFromWikipedia(actor) {
+			changed = true
+		}
+	}
+
 	return changed
 }
 
@@ -977,5 +984,209 @@ func enrichFromIAFD(actor *models.Actor) bool {
 	}
 	log.Infof("enrichFromIAFD done: id=%d name=%q url=%s changed=%v cup=%q bust=%d waist=%d hip=%d height=%d",
 		actor.ID, actor.Name, personURL, changed, actor.CupSize, actor.BandSize, actor.WaistSize, actor.HipSize, actor.Height)
+	return changed
+}
+
+type wikipediaAPIResp struct {
+	Query struct {
+		Pages []struct {
+			Title     string `json:"title"`
+			Missing   bool   `json:"missing"`
+			Revisions []struct {
+				Slots struct {
+					Main struct {
+						Content string `json:"content"`
+					} `json:"main"`
+				} `json:"slots"`
+			} `json:"revisions"`
+		} `json:"pages"`
+	} `json:"query"`
+}
+
+func isAdultActorWikipediaArticle(content string) bool {
+	markers := []string{
+		"{{AV女優",
+		"{{グラビアアイドル",
+		"AV女優",
+		"アダルトビデオ",
+		"セクシー女優",
+	}
+	for _, m := range markers {
+		if strings.Contains(content, m) {
+			return true
+		}
+	}
+	return false
+}
+
+func cleanWikiFieldValue(raw string) string {
+	refRe := regexp.MustCompile(`(?is)<ref[^>]*>.*?</ref>|<ref[^/]*/>|<!--.*?-->`)
+	s := refRe.ReplaceAllString(raw, "")
+	s = strings.TrimSpace(s)
+	return s
+}
+
+func extractWikiInt(fields map[string]string, keys ...string) int {
+	numRe := regexp.MustCompile(`(\d{2,3})`)
+	for _, k := range keys {
+		val, ok := fields[k]
+		if !ok || val == "" {
+			continue
+		}
+		if m := numRe.FindStringSubmatch(val); len(m) == 2 {
+			if v, err := strconv.Atoi(m[1]); err == nil && v > 0 {
+				return v
+			}
+		}
+	}
+	return 0
+}
+
+func enrichFromWikipedia(actor *models.Actor) bool {
+	client := &http.Client{Timeout: 10 * time.Second}
+	titleCandidates := extractActorNameVariants(actor.Name)
+	if len(titleCandidates) == 0 {
+		return false
+	}
+
+	var matchedTitle, content string
+	for _, title := range titleCandidates {
+		apiURL := "https://ja.wikipedia.org/w/api.php?action=query&prop=revisions&rvprop=content&rvslots=main&redirects=1&format=json&formatversion=2&titles=" + url.QueryEscape(title)
+		req, err := http.NewRequest("GET", apiURL, nil)
+		if err != nil {
+			continue
+		}
+		req.Header.Set("User-Agent", "XBVR/1.0 (https://github.com/xbapps/xbvr)")
+		res, err := client.Do(req)
+		if err != nil {
+			log.Warnf("enrichFromWikipedia request error: id=%d name=%q title=%q err=%v", actor.ID, actor.Name, title, err)
+			continue
+		}
+		body, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		if err != nil || res.StatusCode != http.StatusOK {
+			continue
+		}
+
+		var wikiResp wikipediaAPIResp
+		if err := json.Unmarshal(body, &wikiResp); err != nil || len(wikiResp.Query.Pages) == 0 {
+			continue
+		}
+		page := wikiResp.Query.Pages[0]
+		if page.Missing || len(page.Revisions) == 0 {
+			continue
+		}
+		c := page.Revisions[0].Slots.Main.Content
+		if !isAdultActorWikipediaArticle(c) {
+			log.Infof("enrichFromWikipedia skipped non-actor article: id=%d name=%q title=%q", actor.ID, actor.Name, page.Title)
+			continue
+		}
+		matchedTitle = page.Title
+		content = c
+		break
+	}
+
+	if content == "" {
+		log.Infof("enrichFromWikipedia not found: id=%d name=%q", actor.ID, actor.Name)
+		return false
+	}
+
+	// Infobox の "|キー=値" を抽出
+	fields := make(map[string]string)
+	fieldRe := regexp.MustCompile(`^\|\s*([^=\r\n]+?)\s*=\s*(.*)$`)
+	for _, line := range strings.Split(content, "\n") {
+		line = strings.TrimSpace(line)
+		if m := fieldRe.FindStringSubmatch(line); len(m) == 3 {
+			k := strings.TrimSpace(m[1])
+			v := cleanWikiFieldValue(m[2])
+			if k != "" && v != "" {
+				if _, exists := fields[k]; !exists {
+					fields[k] = v
+				}
+			}
+		}
+	}
+
+	changed := false
+
+	if actor.Height == 0 {
+		if h := extractWikiInt(fields, "身長"); h > 0 {
+			actor.Height = h
+			changed = true
+		}
+	}
+
+	bust := extractWikiInt(fields, "バスト", "B")
+	waist := extractWikiInt(fields, "ウエスト", "W")
+	hip := extractWikiInt(fields, "ヒップ", "H")
+	if (bust == 0 || waist == 0 || hip == 0) && fields["スリーサイズ"] != "" {
+		threeRe := regexp.MustCompile(`(\d{2,3})\s*[-–−/]\s*(\d{2,3})\s*[-–−/]\s*(\d{2,3})`)
+		if tm := threeRe.FindStringSubmatch(fields["スリーサイズ"]); len(tm) == 4 {
+			if bust == 0 {
+				bust, _ = strconv.Atoi(tm[1])
+			}
+			if waist == 0 {
+				waist, _ = strconv.Atoi(tm[2])
+			}
+			if hip == 0 {
+				hip, _ = strconv.Atoi(tm[3])
+			}
+		}
+	}
+	if actor.BandSize == 0 && bust > 0 {
+		actor.BandSize = bust
+		changed = true
+	}
+	if actor.WaistSize == 0 && waist > 0 {
+		actor.WaistSize = waist
+		changed = true
+	}
+	if actor.HipSize == 0 && hip > 0 {
+		actor.HipSize = hip
+		changed = true
+	}
+
+	if actor.CupSize == "" {
+		for _, k := range []string{"カップ", "ブラサイズ"} {
+			if rawCup, ok := fields[k]; ok && rawCup != "" {
+				cupRe := regexp.MustCompile(`([A-Za-z]{1,4})`)
+				if cm := cupRe.FindStringSubmatch(rawCup); len(cm) == 2 {
+					if cup := models.NormalizeCupSize(cm[1]); cup != "" {
+						actor.CupSize = cup
+						changed = true
+						break
+					}
+				}
+			}
+		}
+	}
+
+	if actor.BirthDate.Year() <= 1 {
+		y := extractWikiInt(fields, "生年")
+		m := extractWikiInt(fields, "生月")
+		d := extractWikiInt(fields, "生日")
+		if y >= 1950 && m >= 1 && m <= 12 && d >= 1 && d <= 31 {
+			actor.BirthDate = time.Date(y, time.Month(m), d, 0, 0, 0, 0, time.UTC)
+			changed = true
+		} else if dobRaw, ok := fields["生年月日"]; ok {
+			dobRe := regexp.MustCompile(`(\d{4})\|(\d{1,2})\|(\d{1,2})`)
+			if dm := dobRe.FindStringSubmatch(dobRaw); len(dm) == 4 {
+				yy, _ := strconv.Atoi(dm[1])
+				mm, _ := strconv.Atoi(dm[2])
+				dd, _ := strconv.Atoi(dm[3])
+				if yy >= 1950 && mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31 {
+					actor.BirthDate = time.Date(yy, time.Month(mm), dd, 0, 0, 0, 0, time.UTC)
+					changed = true
+				}
+			}
+		}
+	}
+
+	wikiURL := "https://ja.wikipedia.org/wiki/" + url.PathEscape(strings.ReplaceAll(matchedTitle, " ", "_"))
+	if changed {
+		actor.AddToActorUrlArray(models.ActorLink{Url: wikiURL, Type: "wikipedia"})
+	}
+	log.Infof("enrichFromWikipedia done: id=%d name=%q title=%q changed=%v cup=%q bust=%d waist=%d hip=%d height=%d",
+		actor.ID, actor.Name, matchedTitle, changed, actor.CupSize, actor.BandSize, actor.WaistSize, actor.HipSize, actor.Height)
 	return changed
 }
