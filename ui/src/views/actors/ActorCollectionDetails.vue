@@ -731,7 +731,7 @@
       </section>
 
       <!-- 右側 Actor 一覧サイドレール -->
-      <aside class="actor-rail">
+      <aside class="actor-rail" @wheel.prevent="onActorRailWheel">
         <button
           type="button"
           class="actor-rail-scroll-btn"
@@ -1942,6 +1942,19 @@ export default {
       const el = this.$refs.actorRailListRef
       if (!el) return
       el.scrollBy({ top: delta, behavior: 'smooth' })
+    },
+    onActorRailWheel (e) {
+      if (!e || e.deltaY === 0) return
+      const now = Date.now()
+      if (this._actorRailWheelLastAt && now - this._actorRailWheelLastAt < 80) {
+        return
+      }
+      this._actorRailWheelLastAt = now
+      if (e.deltaY > 0) {
+        this.nextActor()
+      } else {
+        this.prevActor()
+      }
     },
     scrollActiveActorIntoView () {
       this.$nextTick(() => {
