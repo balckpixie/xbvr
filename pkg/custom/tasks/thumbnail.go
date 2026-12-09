@@ -40,13 +40,55 @@ func GenerateThumnbnails(endTime *time.Time) {
 			if endTime != nil && time.Now().After(*endTime) {
 				return
 			}
+			if shouldSkipFailedThumbnail(&file) {
+				continue
+			}
 			log.Infof("Thumbnail Checking %v", file.ID)
 			if err := GenerateThumbnailForFile(&file); err != nil {
 				log.Warn(err)
+				markThumbnailFailed(&file, err)
 			}
 		}
 	}
 	log.Infof("Thumnbnails generate task finishd")
+}
+
+func shouldSkipFailedThumbnail(file *models.File) bool {
+	if file == nil || strings.TrimSpace(file.ThumbnailParameters) == "" {
+		return false
+	}
+	var meta struct {
+		Failed     bool  `json:"failed"`
+		FailedSize int64 `json:"failedSize"`
+	}
+	if err := json.Unmarshal([]byte(file.ThumbnailParameters), &meta); err != nil {
+		return false
+	}
+	if !meta.Failed {
+		return false
+	}
+	// ファイルサイズが変化していなければ（同一破損ファイル）自動バッチでは再試行しない
+	if meta.FailedSize == 0 || meta.FailedSize == file.Size {
+		return true
+	}
+	return false
+}
+
+func markThumbnailFailed(file *models.File, genErr error) {
+	if file == nil || genErr == nil {
+		return
+	}
+	payload := map[string]interface{}{
+		"failed":     true,
+		"failedSize": file.Size,
+		"error":      genErr.Error(),
+	}
+	if b, err := json.Marshal(payload); err == nil {
+		file.ThumbnailParameters = string(b)
+		if saveErr := file.Save(); saveErr != nil {
+			log.Warnf("failed to save thumbnail failure state for file %d: %v", file.ID, saveErr)
+		}
+	}
 }
 
 // GenerateThumbnailForFile は指定された単一動画ファイルのサムネイルを生成して DB を更新します。
@@ -188,11 +230,32 @@ func RenderThumnbnails(inputFile string, destFile string, videoProjection string
 		}
 		lastErr = runErr
 		lastStderr = stderrStr
+		if isFatalStreamCorruption(stderrStr) {
+			log.Warnf("Aborting thumbnail FFmpeg retries due to stream corruption for %s", inputFile)
+			break
+		}
 	}
 
 	log.Error("Error:", lastErr)
 	fmt.Printf("Stderr: %s\n", lastStderr)
 	return lastErr
+}
+
+func isFatalStreamCorruption(stderr string) bool {
+	if stderr == "" {
+		return false
+	}
+	markers := []string{
+		"Invalid NAL unit size",
+		"Error splitting the input into NAL units",
+		"moov atom not found",
+	}
+	for _, m := range markers {
+		if strings.Contains(stderr, m) {
+			return true
+		}
+	}
+	return false
 }
 
 func isCUDAEnabled() bool {
