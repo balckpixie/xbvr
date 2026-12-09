@@ -71,6 +71,9 @@ func (i ActorResource) WebService() *restful.WebService {
 		Consumes("*/*").
 		Metadata(restfulspec.KeyOpenAPITags, tags))
 
+	ws.Route(ws.POST("/body/{actor-id}").To(i.updateActorBodySizes).
+		Metadata(restfulspec.KeyOpenAPITags, tags))
+
 	ws.Route(ws.POST("/enrich_all").To(i.enrichAllActors).
 		Consumes("*/*").
 		Metadata(restfulspec.KeyOpenAPITags, tags))

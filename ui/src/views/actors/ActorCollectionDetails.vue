@@ -351,10 +351,98 @@
                           type="button"
                           class="button is-small is-dark actor-enrich-btn"
                           :class="{ 'is-loading': enrichingActor }"
-                          title="DMM API + JAVDatabase からカップ・3サイズ等を補完"
+                          title="DMM API + JAVDatabase 等からカップ・3サイズ等を補完"
                           @click="enrichCurrentActor"
                         >
                           <b-icon pack="mdi" icon="auto-fix" size="is-small" />
+                        </button>
+                        <button
+                          type="button"
+                          class="button is-small is-dark actor-enrich-btn"
+                          :class="{ 'is-info': editingBodySizes }"
+                          title="カップ・3サイズ・身長を手動編集"
+                          @click="toggleBodySizeEditor"
+                        >
+                          <b-icon pack="mdi" icon="pencil" size="is-small" />
+                        </button>
+                      </div>
+
+                      <div v-if="editingBodySizes" class="actor-body-edit-row">
+                        <label class="body-edit-field">
+                          <span>カップ</span>
+                          <input
+                            v-model.trim="bodyForm.cup_size"
+                            type="text"
+                            maxlength="4"
+                            placeholder="例: F"
+                            class="body-edit-input is-cup"
+                            @keyup.enter="saveBodySizes"
+                          />
+                        </label>
+                        <label class="body-edit-field">
+                          <span>B</span>
+                          <input
+                            v-model.number="bodyForm.band_size"
+                            type="number"
+                            min="0"
+                            max="250"
+                            placeholder="cm"
+                            class="body-edit-input"
+                            @keyup.enter="saveBodySizes"
+                          />
+                        </label>
+                        <label class="body-edit-field">
+                          <span>W</span>
+                          <input
+                            v-model.number="bodyForm.waist_size"
+                            type="number"
+                            min="0"
+                            max="250"
+                            placeholder="cm"
+                            class="body-edit-input"
+                            @keyup.enter="saveBodySizes"
+                          />
+                        </label>
+                        <label class="body-edit-field">
+                          <span>H</span>
+                          <input
+                            v-model.number="bodyForm.hip_size"
+                            type="number"
+                            min="0"
+                            max="250"
+                            placeholder="cm"
+                            class="body-edit-input"
+                            @keyup.enter="saveBodySizes"
+                          />
+                        </label>
+                        <label class="body-edit-field">
+                          <span>T</span>
+                          <input
+                            v-model.number="bodyForm.height"
+                            type="number"
+                            min="0"
+                            max="250"
+                            placeholder="cm"
+                            class="body-edit-input"
+                            @keyup.enter="saveBodySizes"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          class="button is-small is-info"
+                          :class="{ 'is-loading': savingBodySizes }"
+                          :disabled="savingBodySizes"
+                          @click="saveBodySizes"
+                        >
+                          保存
+                        </button>
+                        <button
+                          type="button"
+                          class="button is-small is-dark"
+                          :disabled="savingBodySizes"
+                          @click="editingBodySizes = false"
+                        >
+                          キャンセル
                         </button>
                       </div>
 
@@ -833,6 +921,15 @@ export default {
       lastCollapseTimestamp: 0,
       actorHeaderObserver: null,
       enrichingActor: false,
+      editingBodySizes: false,
+      savingBodySizes: false,
+      bodyForm: {
+        cup_size: '',
+        band_size: 0,
+        waist_size: 0,
+        hip_size: 0,
+        height: 0
+      },
       showDeleteActorModal: false,
       deleteActorMode: 'actor_only',
       deletingActor: false,
@@ -977,6 +1074,7 @@ export default {
         this.prevHideRightPaneBeforeDouble = null
         this.galleryMode = 'actor'
         this.carouselSlide = 0
+        this.editingBodySizes = false
         if (this.headerTransitionTimer) {
           clearTimeout(this.headerTransitionTimer)
           this.headerTransitionTimer = null
@@ -1099,6 +1197,60 @@ export default {
         this.$buefy.toast.open({ message: 'プロフィール補完に失敗しました', type: 'is-danger' })
       } finally {
         this.enrichingActor = false
+      }
+    },
+    toggleBodySizeEditor () {
+      if (this.editingBodySizes) {
+        this.editingBodySizes = false
+        this.$nextTick(() => this.updateActorHeaderHeight())
+        return
+      }
+      const a = this.actor || {}
+      this.bodyForm = {
+        cup_size: a.cup_size || '',
+        band_size: a.band_size || 0,
+        waist_size: a.waist_size || 0,
+        hip_size: a.hip_size || 0,
+        height: a.height || 0
+      }
+      this.editingBodySizes = true
+      this.$nextTick(() => this.updateActorHeaderHeight())
+    },
+    async saveBodySizes () {
+      if (!this.actor || !this.actor.id || this.savingBodySizes) return
+      this.savingBodySizes = true
+      try {
+        const toInt = (v) => {
+          const n = parseInt(v, 10)
+          return Number.isFinite(n) && n > 0 ? n : 0
+        }
+        const res = await ky.post(`/api_custom/actor/body/${this.actor.id}`, {
+          json: {
+            cup_size: (this.bodyForm.cup_size || '').trim(),
+            band_size: toInt(this.bodyForm.band_size),
+            waist_size: toInt(this.bodyForm.waist_size),
+            hip_size: toInt(this.bodyForm.hip_size),
+            height: toInt(this.bodyForm.height)
+          }
+        }).json()
+        if (res && res.actor) {
+          this.$store.commit('overlay/updateActorCollectionActor', res.actor)
+          this.$store.commit('actorList/updateActor', res.actor)
+          window.dispatchEvent(new CustomEvent('xbvr-actor-updated', { detail: res.actor }))
+        }
+        this.editingBodySizes = false
+        this.$nextTick(() => this.updateActorHeaderHeight())
+        this.$buefy.toast.open({
+          message: 'サイズ情報を保存しました',
+          type: 'is-success'
+        })
+      } catch (e) {
+        this.$buefy.toast.open({
+          message: 'サイズ情報の保存に失敗しました（カップ表記などをご確認ください）',
+          type: 'is-danger'
+        })
+      } finally {
+        this.savingBodySizes = false
       }
     },
     deleteCurrentActor () {
@@ -2978,6 +3130,42 @@ export default {
   height: 24px;
   padding: 0 7px;
   border-color: #3f4451;
+}
+
+.actor-body-edit-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: rgba(20, 23, 31, 0.9);
+  border: 1px solid #353945;
+}
+
+.body-edit-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.76rem;
+  color: #cbd5e1;
+}
+
+.body-edit-input {
+  width: 58px;
+  height: 26px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid #3f4451;
+  background: #0f131a;
+  color: #f8fafc;
+  font-size: 0.78rem;
+}
+
+.body-edit-input.is-cup {
+  width: 48px;
+  text-transform: uppercase;
 }
 
 .actor-delete-btn:hover {

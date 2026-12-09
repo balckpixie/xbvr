@@ -41,6 +41,69 @@ type dmmActressSearchResp struct {
 	} `json:"result"`
 }
 
+type RequestUpdateActorBody struct {
+	CupSize   string `json:"cup_size"`
+	BandSize  int    `json:"band_size"`
+	WaistSize int    `json:"waist_size"`
+	HipSize   int    `json:"hip_size"`
+	Height    int    `json:"height"`
+}
+
+func (i ActorResource) updateActorBodySizes(req *restful.Request, resp *restful.Response) {
+	actorID, err := strconv.Atoi(req.PathParameter("actor-id"))
+	if err != nil || actorID <= 0 {
+		resp.WriteErrorString(http.StatusBadRequest, "invalid actor id")
+		return
+	}
+
+	var r RequestUpdateActorBody
+	if err := req.ReadEntity(&r); err != nil {
+		resp.WriteErrorString(http.StatusBadRequest, err.Error())
+		return
+	}
+
+	var actor models.Actor
+	if err := actor.GetIfExistByPKWithSceneAvg(uint(actorID)); err != nil || actor.ID == 0 {
+		resp.WriteErrorString(http.StatusNotFound, "actor not found")
+		return
+	}
+
+	clipNonNeg := func(v int) int {
+		if v < 0 {
+			return 0
+		}
+		return v
+	}
+
+	rawCup := strings.TrimSpace(r.CupSize)
+	if rawCup == "" {
+		actor.CupSize = ""
+	} else if normalized := models.NormalizeCupSize(rawCup); normalized != "" {
+		actor.CupSize = normalized
+	} else {
+		resp.WriteErrorString(http.StatusBadRequest, "invalid cup size")
+		return
+	}
+
+	actor.BandSize = clipNonNeg(r.BandSize)
+	actor.WaistSize = clipNonNeg(r.WaistSize)
+	actor.HipSize = clipNonNeg(r.HipSize)
+	actor.Height = clipNonNeg(r.Height)
+
+	if err := actor.Save(); err != nil {
+		log.Errorf("updateActorBodySizes save error: id=%d err=%v", actor.ID, err)
+		resp.WriteErrorString(http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	log.Infof("updateActorBodySizes: id=%d name=%q cup=%q bust=%d waist=%d hip=%d height=%d",
+		actor.ID, actor.Name, actor.CupSize, actor.BandSize, actor.WaistSize, actor.HipSize, actor.Height)
+
+	resp.WriteHeaderAndEntity(http.StatusOK, map[string]interface{}{
+		"actor": actor,
+	})
+}
+
 func (i ActorResource) enrichActor(req *restful.Request, resp *restful.Response) {
 	actorID, err := strconv.Atoi(req.PathParameter("actor-id"))
 	if err != nil {
