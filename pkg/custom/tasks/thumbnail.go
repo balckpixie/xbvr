@@ -103,6 +103,34 @@ func GenerateThumnbnails(endTime *time.Time) {
 	log.Infof("Thumnbnails generate task finishd")
 }
 
+func buildThumbnailFFmpegArgs(inputFile, destFile, vfArgs string, ss int, useCUDA bool, skipNonKey bool) []string {
+	args := []string{"-y"}
+	if useCUDA {
+		args = append(args, "-hwaccel", "cuda")
+	}
+	args = append(args, "-ss", strconv.Itoa(ss))
+	if skipNonKey {
+		args = append(args, "-skip_frame", "nokey")
+	}
+	args = append(args,
+		"-i", inputFile,
+		"-vf", vfArgs,
+		"-vframes", "1",
+		"-q:v", "3",
+		destFile,
+	)
+	return args
+}
+
+func runThumbnailFFmpeg(args []string) (string, error) {
+	log.Infof("Args: %s\n", args)
+	cmd := tasks.BuildCmdEx(tasks.GetBinPath("ffmpeg"), args...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	return stderr.String(), err
+}
+
 func RenderThumnbnails(inputFile string, destFile string, videoProjection string, startTime int, interval int, resolution int, useCUDA bool) error {
 
 	os.MkdirAll(common.VideoThumbnailDir, os.ModePerm)
@@ -117,47 +145,39 @@ func RenderThumnbnails(inputFile string, destFile string, videoProjection string
 	vfArgs := fmt.Sprintf("crop=%v,scale=%v:-1:flags=lanczos,fps=1/%v:round=near,tile=20x%v", crop, resolution, interval, row)
 	ss := int(math.Max(0, float64(startTime-1)))
 
-	var args []string
-	if isCUDAEnabled() && useCUDA{
-		args = []string{
-			"-y",
-			"-hwaccel", "cuda",
-			// "-i", inputFile,
-			"-ss", strconv.Itoa(ss),
-			"-skip_frame",
-			"nokey",
-			"-i", inputFile,
-			"-vf", vfArgs,
-			"-vframes", "1",
-			"-q:v", "3",
-			destFile,
+	cudaEnabled := isCUDAEnabled() && useCUDA
+
+	type attempt struct {
+		cuda       bool
+		skipNonKey bool
+	}
+	attempts := []attempt{}
+	if cudaEnabled {
+		attempts = append(attempts, attempt{cuda: true, skipNonKey: true})
+	}
+	attempts = append(attempts,
+		attempt{cuda: false, skipNonKey: true},
+		attempt{cuda: false, skipNonKey: false},
+	)
+
+	var lastErr error
+	var lastStderr string
+	for idx, att := range attempts {
+		if idx > 0 {
+			log.Warnf("Retrying thumbnail FFmpeg (cuda=%v, skipNonKey=%v) for %s", att.cuda, att.skipNonKey, inputFile)
 		}
-	} else {
-		args = []string{
-			"-y",
-			// "-i", inputFile,
-			"-ss", strconv.Itoa(ss),
-			"-skip_frame",
-			"nokey",
-			"-i", inputFile,
-			"-vf", vfArgs,
-			"-vframes", "1",
-			"-q:v", "3",
-			destFile,
+		args := buildThumbnailFFmpegArgs(inputFile, destFile, vfArgs, ss, att.cuda, att.skipNonKey)
+		stderrStr, runErr := runThumbnailFFmpeg(args)
+		if runErr == nil {
+			return nil
 		}
+		lastErr = runErr
+		lastStderr = stderrStr
 	}
 
-	log.Infof("Args: %s\n", args) 
-	cmd := tasks.BuildCmdEx(tasks.GetBinPath("ffmpeg"), args...)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	err = cmd.Run()
-	if err != nil {
-		log.Error("Error:", err)
-		fmt.Printf("Stderr: %s\n", stderr.String()) // Stderrを出力
-		return err
-	}
-	return nil
+	log.Error("Error:", lastErr)
+	fmt.Printf("Stderr: %s\n", lastStderr)
+	return lastErr
 }
 
 func isCUDAEnabled() bool {
