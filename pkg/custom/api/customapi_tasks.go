@@ -1,10 +1,13 @@
 package api
 
 import (
+	"net/http"
+
 	restfulspec "github.com/emicklei/go-restful-openapi/v2"
 	"github.com/emicklei/go-restful/v3"
 
 	customtasks "github.com/xbapps/xbvr/pkg/custom/tasks"
+	"github.com/xbapps/xbvr/pkg/models"
 )
 
 type TaskResource struct{}
@@ -25,5 +28,15 @@ func (i TaskResource) WebService() *restful.WebService {
 }
 
 func (i TaskResource) thumbnailGenerate(req *restful.Request, resp *restful.Response) {
+	if models.CheckLock("thumnbnails") {
+		resp.WriteHeaderAndEntity(http.StatusOK, map[string]interface{}{
+			"started": false,
+			"message": "サムネイル作成処理は既に実行中です",
+		})
+		return
+	}
 	go customtasks.GenerateThumnbnails(nil)
+	resp.WriteHeaderAndEntity(http.StatusOK, map[string]interface{}{
+		"started": true,
+	})
 }
