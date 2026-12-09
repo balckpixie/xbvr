@@ -4,6 +4,10 @@
 
 <script setup>
 import { ref, defineExpose, defineEmits, watch } from 'vue'
+import {
+  parseThumbnailParams,
+  calculateTileGrid as calcTileGridFromSprite
+} from '../utils/thumbnailSprite'
 
 const props = defineProps({
   file: {
@@ -49,26 +53,13 @@ function loadThumbnails() {
 }
 
 function fetchAndDisplayThumbnails(imageUrl, container, file) {
-  // thumbnail_parameters をパースして値を取得
-  let parsed = {}
-  try {
-    // 文字列なら JSON.parse、すでにオブジェクトならそのまま
-    parsed = (typeof file.thumbnail_parameters === 'string')
-      ? JSON.parse(file.thumbnail_parameters || '{}')
-      : (file.thumbnail_parameters || {})
-  } catch (e) {
-    console.error('Failed to parse thumbnail_parameters:', e)
-    parsed = {}
-  }
-
-  const start = parsed.start ?? 15
-  const interval = parsed.interval ?? 15
-  const tileWidthSetting = parsed.resolution ?? 200
+  const { start, interval, resolution: tileWidthSetting, projection: paramProjection } = parseThumbnailParams(file.thumbnail_parameters)
+  const effectiveProjection = paramProjection || file.projection
 
   loadImage(imageUrl)
     .then((img) => {
       const canvas = drawImageToCanvas(img)
-      const { tileWidth, tileHeight, rows, cols } = calculateTileGrid(canvas, file, tileWidthSetting)
+      const { tileWidth, tileHeight, rows, cols } = calcTileGridFromSprite(canvas, file, tileWidthSetting)
 
       let duration = start
 
@@ -81,7 +72,7 @@ function fetchAndDisplayThumbnails(imageUrl, container, file) {
             col,
             tileWidth,
             tileHeight,
-            file.projection
+            effectiveProjection
           )
           if (!thumbnailCanvas) continue
 
@@ -156,54 +147,6 @@ function drawImageToCanvas(img) {
   const ctx = canvas.getContext('2d')
   ctx.drawImage(img, 0, 0)
   return canvas
-}
-
-function calculateTileGrid(canvas, file, tileWidthSetting) {
-  const tileWidth = tileWidthSetting
-
-  // デフォルトはオリジナルサイズ
-  let croppedWidth = file.video_width
-  let croppedHeight = file.video_height
-
-  switch (file?.projection) {
-    case 'flat':
-    case '180_mono':
-    case '360_mono':
-      croppedWidth = file.video_width
-      croppedHeight = file.video_height
-      break
-
-    case '180_sbs':
-    case '360_sbs':
-      croppedWidth = file.video_width / 2
-      croppedHeight = file.video_height
-      break
-
-    case '180_tb':
-    case '360_tb':
-      croppedWidth = file.video_width
-      croppedHeight = file.video_height / 2
-      break
-
-    default:
-      // 不明なタイプはそのまま
-      croppedWidth = file.video_width
-      croppedHeight = file.video_height
-      break
-  }
-
-  // FFmpegの scale=tileWidth:-1 と同じ処理
-  const tileHeight = Math.round((croppedHeight / croppedWidth) * tileWidth)
-
-  const rows = Math.floor(canvas.height / tileHeight)
-  const cols = Math.floor(canvas.width / tileWidth)
-
-  return {
-    tileWidth,
-    tileHeight,
-    rows,
-    cols
-  }
 }
 
 

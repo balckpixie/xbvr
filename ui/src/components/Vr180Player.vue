@@ -989,6 +989,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
 import { detectBestFace, detectBestMouth, detectBustByPose, detectBustTopByPose, detectUpperBodyByPose, detectTorsoByPose, detectBodyByPose, detectVzoneByPose, getForwardLeanCupMultiplier, mergeHeadAndBustBoxes, mergeHeadAndVzoneBoxes, extractFaceEmbedding, compareFaceEmbeddings } from '@/utils/faceTracker';
 import { detectBestBust, detectBestVzone, detectBestBustAndVzone, buildTorsoFromOnnx } from '@/utils/bustTracker';
 import { VisualRoiTracker } from '@/utils/roiTracker';
+import { calculateTileHeight, parseThumbnailParams } from '@/utils/thumbnailSprite';
 
 const POSE_DEBUG_CONNECTIONS = [
   // 顔（簡易）
@@ -4895,14 +4896,8 @@ export default {
       }
 
       const thumbnailUrl = '/api_custom/thumbnail/image/' + file.id;
-      const parsed = (typeof file.thumbnail_parameters === 'string')
-        ? JSON.parse(file.thumbnail_parameters)
-        : file.thumbnail_parameters;
-
-      let tileHeight = parsed.resolution;
-      if (file.projection === 'flat') {
-        tileHeight = (file.video_height / file.video_width) * parsed.resolution;
-      }
+      const parsed = parseThumbnailParams(file.thumbnail_parameters);
+      const tileHeight = calculateTileHeight(file, parsed.resolution);
 
       // --- 画像サイズを取得する処理 ---
       const img = new Image();
@@ -4926,6 +4921,7 @@ export default {
           width: parsed.resolution, // 1コマの幅
           height: tileHeight,       // 1コマの高さ
           columns: columns,         // 計算された列数
+          rows: rows,               // 計算された行数
           totalWidth: fullWidth,    // 画像全体の幅
           totalHeight: fullHeight   // 画像全体の高さ
         };

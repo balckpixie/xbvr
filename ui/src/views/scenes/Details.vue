@@ -573,6 +573,7 @@ import 'videojs-thumbnail-sprite-custom';
 import { Splitpanes, Pane } from 'splitpanes'
 import 'splitpanes/dist/splitpanes.css'
 import ThumbnailTab from '../../components/ThumbnailTab.vue'
+import { calculateTileHeight, parseThumbnailParams } from '../../utils/thumbnailSprite'
 import DeleteButton from '../../components/DeleteButton.vue'
 import { vi } from 'date-fns/locale'; // スプライト用？
 
@@ -1046,15 +1047,8 @@ export default {
 
     spriteParams(file) {
       const thumbnailUrl = '/api_custom/thumbnail/image/' + file.id
-      // thumbnail_parameters が文字列かオブジェクトかを安全に処理
-      const parsed = (typeof file.thumbnail_parameters === 'string')
-        ? JSON.parse(file.thumbnail_parameters)
-        : file.thumbnail_parameters
-
-      let tileHeight = parsed.resolution
-      if (file.projection === 'flat') {
-        tileHeight = (file.video_height / file.video_width) * parsed.resolution
-      }
+      const parsed = parseThumbnailParams(file.thumbnail_parameters)
+      const tileHeight = calculateTileHeight(file, parsed.resolution)
 
       return {
         url: thumbnailUrl,

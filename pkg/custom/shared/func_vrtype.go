@@ -256,13 +256,13 @@ func DetectVRType(filePath string, timeout time.Duration) (string, error) {
 		}
 		return "360_tb", nil
 
-	// 180 mono（おおよそ 16:10〜16:9）
-	case ratio > 1.6 && ratio < 1.8:
-		return "180_mono", nil
-
 	// 通常の 16:9
 	case ratio > 1.75 && ratio < 1.79:
 		return "flat", nil
+
+	// 180 mono（おおよそ 16:10〜16:9）
+	case ratio > 1.6 && ratio < 1.8:
+		return "180_mono", nil
 
 	default:
 		return "flat", nil

@@ -10,7 +10,8 @@ export function parseThumbnailParams (rawParams) {
   return {
     start: parsed.start ?? 15,
     interval: parsed.interval ?? 15,
-    resolution: parsed.resolution ?? 200
+    resolution: parsed.resolution ?? 200,
+    projection: parsed.projection || ''
   }
 }
 
@@ -40,14 +41,21 @@ export function drawImageToCanvas (img) {
   return canvas
 }
 
-export function calculateTileGrid (canvas, file, tileWidthSetting) {
-  const tileWidth = tileWidthSetting
-  let croppedWidth = file.video_width || 1920
-  let croppedHeight = file.video_height || 1080
+export function calculateTileHeight (file, tileWidth, projectionOverride = '') {
+  const { projection: paramProjection } = parseThumbnailParams(file && file.thumbnail_parameters)
+  const projection = projectionOverride || paramProjection || (file && file.projection) || ''
+  let croppedWidth = (file && file.video_width) || 1920
+  let croppedHeight = (file && file.video_height) || 1080
 
-  switch (file?.projection) {
+  switch (projection) {
     case '180_sbs':
     case '360_sbs':
+    case 'fisheye':
+    case 'fisheye190':
+    case 'mkx200':
+    case 'mkx220':
+    case 'vrca220':
+    case 'rf52':
       croppedWidth = croppedWidth / 2
       break
     case '180_tb':
@@ -58,7 +66,12 @@ export function calculateTileGrid (canvas, file, tileWidthSetting) {
       break
   }
 
-  const tileHeight = Math.max(1, Math.round((croppedHeight / croppedWidth) * tileWidth))
+  return Math.max(1, Math.round((croppedHeight / croppedWidth) * tileWidth))
+}
+
+export function calculateTileGrid (canvas, file, tileWidthSetting) {
+  const tileWidth = tileWidthSetting
+  const tileHeight = calculateTileHeight(file, tileWidth)
   const rows = Math.floor(canvas.height / tileHeight)
   const cols = Math.floor(canvas.width / tileWidth)
 

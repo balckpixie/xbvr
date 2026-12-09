@@ -54,9 +54,12 @@ func GenerateThumnbnails(endTime *time.Time) {
 					}
 				}
 
-				projection := file.VideoProjection
-				if vrType, err := shared.DetectVRType(file.GetPath(),time.Second*5); err == nil {
-					projection = vrType
+				projection := strings.TrimSpace(file.VideoProjection)
+				if projection == "" || strings.EqualFold(projection, "UNKNOWN") {
+					if vrType, err := shared.DetectVRType(file.GetPath(), time.Second*5); err == nil && vrType != "" && vrType != "UNKNOWN" {
+						projection = vrType
+						file.VideoProjection = vrType
+					}
 				}
 
 				err := RenderThumnbnails(
@@ -70,7 +73,14 @@ func GenerateThumnbnails(endTime *time.Time) {
 				)
 				if err == nil {
 					log.Infof("Thumbnail Rendering File_ID %v - Finish", file.ID)
-					jsonBytes, err := json.Marshal(config.Config.Custom.ThumbnailParams)
+					paramPayload := map[string]interface{}{
+						"start":         config.Config.Custom.ThumbnailParams.Start,
+						"interval":      config.Config.Custom.ThumbnailParams.Interval,
+						"resolution":    config.Config.Custom.ThumbnailParams.Resolution,
+						"useCUDAEncode": config.Config.Custom.ThumbnailParams.UseCUDAEncode,
+						"projection":    projection,
+					}
+					jsonBytes, err := json.Marshal(paramPayload)
 					if err != nil {
 						log.Warn(err)
 					} else {
