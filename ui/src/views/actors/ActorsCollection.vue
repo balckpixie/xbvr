@@ -153,6 +153,26 @@ export default {
           }
         })
       })
+      if (f.scene_title && String(f.scene_title).trim() !== '') {
+        chips.push({
+          key: 'scene-title',
+          label: `シーン名: ${String(f.scene_title).trim()}`,
+          clear: () => {
+            this.$set(f, 'scene_title', '')
+            this.reloadFilters(true)
+          }
+        })
+      }
+      if (f.scene_id && String(f.scene_id).trim() !== '') {
+        chips.push({
+          key: 'scene-id',
+          label: `シーンID: ${String(f.scene_id).trim()}`,
+          clear: () => {
+            this.$set(f, 'scene_id', '')
+            this.reloadFilters(true)
+          }
+        })
+      }
       cupSizes.forEach(cup => {
         chips.push({
           key: `cup-${cup}`,

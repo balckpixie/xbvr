@@ -81,6 +81,8 @@ type RequestActorList struct {
 	Sites          []optional.String `json:"sites"`
 	Tags                []optional.String `json:"tags"`
 	SceneTags           []optional.String `json:"scene_tags"`
+	SceneTitle          optional.String   `json:"scene_title"`
+	SceneID             optional.String   `json:"scene_id"`
 	CupSizes            []optional.String `json:"cup_sizes"`
 	Attributes     []optional.String `json:"attributes"`
 	JumpTo         optional.String   `json:"jumpTo"`
@@ -595,6 +597,12 @@ func QueryActors(r RequestActorList, enablePreload bool) ResponseActorList {
 			inTag := strings.TrimPrefix(tag, "&")
 			tx = tx.Where("EXISTS (SELECT 1 FROM scene_cast sc JOIN scenes s ON s.id = sc.scene_id WHERE sc.actor_id = actors.id AND s.deleted_at IS NULL AND s.genre_tags LIKE ?)", "%\""+inTag+"\"%")
 		}
+	}
+	if sceneTitle := strings.TrimSpace(r.SceneTitle.OrElse("")); sceneTitle != "" {
+		tx = tx.Where("EXISTS (SELECT 1 FROM scene_cast sc JOIN scenes s ON s.id = sc.scene_id WHERE sc.actor_id = actors.id AND s.deleted_at IS NULL AND LOWER(s.title) LIKE ?)", "%"+strings.ToLower(sceneTitle)+"%")
+	}
+	if sceneID := strings.TrimSpace(r.SceneID.OrElse("")); sceneID != "" {
+		tx = tx.Where("EXISTS (SELECT 1 FROM scene_cast sc JOIN scenes s ON s.id = sc.scene_id WHERE sc.actor_id = actors.id AND s.deleted_at IS NULL AND LOWER(s.scene_id) LIKE ?)", "%"+strings.ToLower(sceneID)+"%")
 	}
 	// Custom END
 

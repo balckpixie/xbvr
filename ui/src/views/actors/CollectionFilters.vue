@@ -82,6 +82,59 @@
       </div>
     </div>
 
+    <!-- シーン名・シーンID検索 -->
+    <div class="amz-section">
+      <button type="button" class="amz-section-head" @click="toggleSection('sceneSearch')">
+        <span class="amz-section-title">
+          シーン検索
+          <span v-if="sceneTitle || sceneId" class="amz-inline-val">
+            {{ (sceneTitle ? 1 : 0) + (sceneId ? 1 : 0) }}
+          </span>
+        </span>
+        <span class="amz-chevron">{{ sections.sceneSearch ? '▾' : '▸' }}</span>
+      </button>
+      <div v-show="sections.sceneSearch" class="amz-section-body amz-scene-search-body">
+        <div class="amz-search-input-wrap">
+          <input
+            v-model="sceneTitleInput"
+            type="text"
+            class="amz-search-input"
+            placeholder="シーン名（部分一致）"
+            @input="scheduleSceneSearch"
+            @keyup.enter="applySceneSearchNow"
+          />
+          <button
+            v-if="sceneTitleInput"
+            type="button"
+            class="amz-input-clear"
+            title="クリア"
+            @click="clearSceneSearchField('sceneTitle')"
+          >
+            &times;
+          </button>
+        </div>
+        <div class="amz-search-input-wrap">
+          <input
+            v-model="sceneIdInput"
+            type="text"
+            class="amz-search-input"
+            placeholder="シーンID（例: DSVR-1786）"
+            @input="scheduleSceneSearch"
+            @keyup.enter="applySceneSearchNow"
+          />
+          <button
+            v-if="sceneIdInput"
+            type="button"
+            class="amz-input-clear"
+            title="クリア"
+            @click="clearSceneSearchField('sceneId')"
+          >
+            &times;
+          </button>
+        </div>
+      </div>
+    </div>
+
     <!-- カップサイズ (複数選択) -->
     <div class="amz-section">
       <button type="button" class="amz-section-head" @click="toggleSection('cupSizes')">
@@ -512,6 +565,18 @@ import { SCENE_GENRE_OPTIONS } from '@/components/SceneRatings'
 export default {
   name: 'CollectionFilters',
   components: { SavedSearch },
+  watch: {
+    sceneTitle (val) {
+      if ((this.sceneTitleInput || '').trim() !== val) {
+        this.sceneTitleInput = val
+      }
+    },
+    sceneId (val) {
+      if ((this.sceneIdInput || '').trim() !== val) {
+        this.sceneIdInput = val
+      }
+    }
+  },
   mounted () {
     this.$store.dispatch('actorList/filters')
     this.$store.dispatch('actorList/loadRatingWeights')
@@ -519,6 +584,10 @@ export default {
   },
   beforeDestroy () {
     this.cleanupRatingDragListeners()
+    if (this.sceneSearchTimer) {
+      clearTimeout(this.sceneSearchTimer)
+      this.sceneSearchTimer = null
+    }
   },
   data () {
     return {
@@ -527,10 +596,14 @@ export default {
       filteredAttributes: [],
       enrichingAll: false,
       ratingDrag: null,
+      sceneTitleInput: (this.$store.state.actorList.filters && this.$store.state.actorList.filters.scene_title) || '',
+      sceneIdInput: (this.$store.state.actorList.filters && this.$store.state.actorList.filters.scene_id) || '',
+      sceneSearchTimer: null,
       bustGenreOptions: ['爆乳', '美乳', 'やわ乳', '乳首', '美乳輪'],
       actorGenreOptions: ['美少女', 'お姉さん', '人妻', '癒し', 'エロ', 'グラマー', '肉感', 'ハーフ', '欧米'],
       sceneGenreOptions: SCENE_GENRE_OPTIONS,
       sections: {
+        sceneSearch: true,
         cupSizes: true,
         bustTags: true,
         actorTags: true,
@@ -747,6 +820,38 @@ export default {
         this.scenecounts = [0, 150]
       }
     },
+    scheduleSceneSearch () {
+      if (this.sceneSearchTimer) {
+        clearTimeout(this.sceneSearchTimer)
+      }
+      this.sceneSearchTimer = setTimeout(() => {
+        this.sceneSearchTimer = null
+        this.applySceneSearchNow()
+      }, 350)
+    },
+    applySceneSearchNow () {
+      if (this.sceneSearchTimer) {
+        clearTimeout(this.sceneSearchTimer)
+        this.sceneSearchTimer = null
+      }
+      const nextTitle = (this.sceneTitleInput || '').trim()
+      const nextId = (this.sceneIdInput || '').trim()
+      const f = this.$store.state.actorList.filters
+      if ((f.scene_title || '') === nextTitle && (f.scene_id || '') === nextId) {
+        return
+      }
+      this.$set(f, 'scene_title', nextTitle)
+      this.$set(f, 'scene_id', nextId)
+      this.reloadList()
+    },
+    clearSceneSearchField (field) {
+      if (field === 'sceneTitle') {
+        this.sceneTitleInput = ''
+      } else {
+        this.sceneIdInput = ''
+      }
+      this.applySceneSearchNow()
+    },
     toggleListFilter (item) {
       if (this.lists.includes(item)) {
         this.lists = this.lists.filter(v => v !== item)
@@ -780,6 +885,14 @@ export default {
       f.lists = []
       f.tags = []
       this.$set(f, 'scene_tags', [])
+      this.$set(f, 'scene_title', '')
+      this.$set(f, 'scene_id', '')
+      this.sceneTitleInput = ''
+      this.sceneIdInput = ''
+      if (this.sceneSearchTimer) {
+        clearTimeout(this.sceneSearchTimer)
+        this.sceneSearchTimer = null
+      }
       this.$set(f, 'cup_sizes', [])
       f.cast = []
       f.sites = []
@@ -968,6 +1081,12 @@ export default {
     filters () {
       return this.$store.state.actorList.filterOpts
     },
+    sceneTitle () {
+      return (this.$store.state.actorList.filters && this.$store.state.actorList.filters.scene_title) || ''
+    },
+    sceneId () {
+      return (this.$store.state.actorList.filters && this.$store.state.actorList.filters.scene_id) || ''
+    },
     activeChips () {
       const chips = []
       this.tags.forEach(tag => {
@@ -997,6 +1116,26 @@ export default {
           }
         })
       })
+      if (this.sceneTitle) {
+        chips.push({
+          key: 'scene-title',
+          label: `シーン名: ${this.sceneTitle}`,
+          clear: () => {
+            this.sceneTitleInput = ''
+            this.applySceneSearchNow()
+          }
+        })
+      }
+      if (this.sceneId) {
+        chips.push({
+          key: 'scene-id',
+          label: `シーンID: ${this.sceneId}`,
+          clear: () => {
+            this.sceneIdInput = ''
+            this.applySceneSearchNow()
+          }
+        })
+      }
       this.lists.forEach(item => {
         chips.push({
           key: `list-${item}`,
@@ -1552,6 +1691,55 @@ export default {
 
 .amz-section-body {
   padding: 0.25rem 0.7rem 0.55rem;
+}
+
+.amz-scene-search-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.amz-search-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.amz-search-input {
+  width: 100%;
+  height: 28px;
+  padding: 0 24px 0 8px;
+  font-size: 0.76rem;
+  color: #f1f5f9;
+  background: #0f171e;
+  border: 1px solid #2e4052;
+  border-radius: 6px;
+  outline: none;
+  transition: border-color 0.15s ease;
+}
+
+.amz-search-input:focus {
+  border-color: #00a8e1;
+}
+
+.amz-input-clear {
+  position: absolute;
+  right: 4px;
+  width: 18px;
+  height: 18px;
+  border: none;
+  background: transparent;
+  color: #94a3b8;
+  font-size: 0.95rem;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.amz-input-clear:hover {
+  color: #ffffff;
 }
 
 .amz-select select {
