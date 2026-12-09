@@ -38,6 +38,15 @@ export default {
       handler () {
         this.loadSamples()
       }
+    },
+    'file.thumbnail_parameters' () {
+      this.loadSamples()
+    },
+    'file.has_thumbnail' () {
+      this.loadSamples()
+    },
+    'file._thumbVersion' () {
+      this.loadSamples()
     }
   },
   methods: {

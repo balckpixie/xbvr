@@ -691,6 +691,9 @@
                                     <b-icon pack="mdi" icon="dots-horizontal" size="is-small"></b-icon>
                                   </button>
                                 </template>
+                                <b-dropdown-item v-if="f.type === 'video'" aria-role="listitem" @click="createThumbnail(f)">
+                                  Create Thumbnail
+                                </b-dropdown-item>
                                 <b-dropdown-item aria-role="listitem" @click="deleteThumbnail(f)">
                                   Delete thumbnail
                                 </b-dropdown-item>
@@ -921,6 +924,7 @@ export default {
       lastCollapseTimestamp: 0,
       actorHeaderObserver: null,
       enrichingActor: false,
+      creatingThumbnailFileId: null,
       editingBodySizes: false,
       savingBodySizes: false,
       bodyForm: {
@@ -1703,6 +1707,38 @@ export default {
           }
         }
       })
+    },
+    async createThumbnail (file) {
+      if (!file || !file.id || this.creatingThumbnailFileId === file.id) return
+      this.creatingThumbnailFileId = file.id
+      this.$buefy.toast.open({
+        message: `${file.filename} のサムネイルを作成しています...`,
+        type: 'is-info',
+        duration: 3000
+      })
+      try {
+        const data = await ky.post(`/api_custom/thumbnail/generate/${file.id}`, {
+          json: {},
+          timeout: 120000
+        }).json()
+        if (data && Array.isArray(data.files)) {
+          const ts = Date.now()
+          data.files = data.files.map(f => (f && f.id === file.id ? { ...f, _thumbVersion: ts } : f))
+          this.replaceSceneInList(data)
+        }
+        this.$buefy.toast.open({
+          message: 'サムネイルを作成しました',
+          type: 'is-success'
+        })
+      } catch (e) {
+        console.error('Failed to create thumbnail:', e)
+        this.$buefy.toast.open({
+          message: 'サムネイルの作成に失敗しました',
+          type: 'is-danger'
+        })
+      } finally {
+        this.creatingThumbnailFileId = null
+      }
     },
     deleteThumbnail (file) {
       this.$buefy.dialog.confirm({

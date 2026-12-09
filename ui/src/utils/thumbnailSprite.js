@@ -143,7 +143,8 @@ export async function extractSampleThumbnails (file, maxCount = 5) {
   if (!file || !file.has_thumbnail) return []
 
   const { start, interval, resolution } = parseThumbnailParams(file.thumbnail_parameters)
-  const imageUrl = `/api_custom/thumbnail/image/${file.id}`
+  const bust = file._thumbVersion ? `?v=${encodeURIComponent(file._thumbVersion)}` : ''
+  const imageUrl = `/api_custom/thumbnail/image/${file.id}${bust}`
   const img = await loadImage(imageUrl)
   const spriteCanvas = drawImageToCanvas(img)
   const { tileWidth, tileHeight, rows, cols } = calculateTileGrid(spriteCanvas, file, resolution)

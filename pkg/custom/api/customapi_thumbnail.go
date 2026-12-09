@@ -16,6 +16,7 @@ import (
 	"github.com/xbapps/xbvr/pkg/models"
 
 	customcommon "github.com/xbapps/xbvr/pkg/custom/common"
+	customtasks "github.com/xbapps/xbvr/pkg/custom/tasks"
 )
 
 type RequestThumbnailParameters struct {
@@ -54,8 +55,43 @@ func (i ThumbnailResource) WebService() *restful.WebService {
 		ContentEncodingEnabled(false).
 		Metadata(restfulspec.KeyOpenAPITags, tags))
 
+	ws.Route(ws.POST("/generate/{file-id}").To(i.generateThumbnail).
+		Param(ws.PathParameter("file-id", "File ID").DataType("int")).
+		Consumes("*/*").
+		Metadata(restfulspec.KeyOpenAPITags, tags))
+
 	return ws
 }
+func (i ThumbnailResource) generateThumbnail(req *restful.Request, resp *restful.Response) {
+	fileID := req.PathParameter("file-id")
+	idUint, err := strconv.ParseUint(fileID, 10, 64)
+	if err != nil {
+		resp.WriteErrorString(http.StatusBadRequest, "Invalid file ID")
+		return
+	}
+
+	var file models.File
+	db, _ := models.GetDB()
+	defer db.Close()
+
+	if err := db.Preload("Volume").Where(&models.File{ID: uint(idUint)}).First(&file).Error; err != nil || file.ID == 0 {
+		resp.WriteErrorString(http.StatusNotFound, "File not found")
+		return
+	}
+
+	if err := customtasks.GenerateThumbnailForFile(&file); err != nil {
+		log.Errorf("generateThumbnail error (file_id=%d): %v", file.ID, err)
+		resp.WriteErrorString(http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	var scene models.Scene
+	if file.SceneID != 0 {
+		scene.GetIfExistByPK(file.SceneID)
+	}
+	resp.WriteHeaderAndEntity(http.StatusOK, scene)
+}
+
 func (i ThumbnailResource) getThumbnail(req *restful.Request, resp *restful.Response) {
 	fileID := req.PathParameter("file-id")
 	http.ServeFile(resp.ResponseWriter, req.Request, filepath.Join(common.VideoThumbnailDir, fmt.Sprintf("%v.jpg", fileID)))

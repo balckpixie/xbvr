@@ -41,66 +41,73 @@ func GenerateThumnbnails(endTime *time.Time) {
 				return
 			}
 			log.Infof("Thumbnail Checking %v", file.ID)
-			if file.Exists() && file.Type == "video" {
-				// log.Infof("Thumbnail Rendering File_ID %v", strconv.FormatUint(uint64(file.ID), 10))
-				log.Infof("Thumbnail Rendering File_ID %v - Start", file.ID)
-				destFile := filepath.Join(common.VideoThumbnailDir, strconv.FormatUint(uint64(file.ID), 10)+".jpg")
-
-				// ファイル削除（存在しなければ無視）
-				rmerr := os.Remove(destFile)
-				if rmerr != nil {
-					if !os.IsNotExist(rmerr) {
-						log.Error("削除エラー:", rmerr)
-					}
-				}
-
-				projection := strings.TrimSpace(file.VideoProjection)
-				if projection == "" || strings.EqualFold(projection, "UNKNOWN") {
-					if vrType, err := shared.DetectVRType(file.GetPath(), time.Second*5); err == nil && vrType != "" && vrType != "UNKNOWN" {
-						projection = vrType
-						file.VideoProjection = vrType
-					}
-				}
-
-				err := RenderThumnbnails(
-					file.GetPath(),
-					destFile,
-					projection,
-					config.Config.Custom.ThumbnailParams.Start,
-					config.Config.Custom.ThumbnailParams.Interval,
-					config.Config.Custom.ThumbnailParams.Resolution,
-					config.Config.Custom.ThumbnailParams.UseCUDAEncode,
-				)
-				if err == nil {
-					log.Infof("Thumbnail Rendering File_ID %v - Finish", file.ID)
-					paramPayload := map[string]interface{}{
-						"start":         config.Config.Custom.ThumbnailParams.Start,
-						"interval":      config.Config.Custom.ThumbnailParams.Interval,
-						"resolution":    config.Config.Custom.ThumbnailParams.Resolution,
-						"useCUDAEncode": config.Config.Custom.ThumbnailParams.UseCUDAEncode,
-						"projection":    projection,
-					}
-					jsonBytes, err := json.Marshal(paramPayload)
-					if err != nil {
-						log.Warn(err)
-					} else {
-						jsonString := string(jsonBytes)
-						file.ThumbnailParameters = jsonString
-						file.HasThumbnail = true
-
-						if err := file.Save(); err != nil {
-							log.Warnf("failed to save file %v: %v", file.ID, err)
-						} else {
-							log.Infof("Thumbnails generated File_ID %v - Saved", file.ID)
-						}
-					}
-				} else {
-					log.Warn(err)
-				}
+			if err := GenerateThumbnailForFile(&file); err != nil {
+				log.Warn(err)
 			}
 		}
 	}
 	log.Infof("Thumnbnails generate task finishd")
+}
+
+// GenerateThumbnailForFile は指定された単一動画ファイルのサムネイルを生成して DB を更新します。
+func GenerateThumbnailForFile(file *models.File) error {
+	if file == nil {
+		return fmt.Errorf("file is nil")
+	}
+	if !file.Exists() || file.Type != "video" {
+		return fmt.Errorf("file %d does not exist or is not a video", file.ID)
+	}
+
+	log.Infof("Thumbnail Rendering File_ID %v - Start", file.ID)
+	destFile := filepath.Join(common.VideoThumbnailDir, strconv.FormatUint(uint64(file.ID), 10)+".jpg")
+
+	// ファイル削除（存在しなければ無視）
+	if rmerr := os.Remove(destFile); rmerr != nil && !os.IsNotExist(rmerr) {
+		log.Error("削除エラー:", rmerr)
+	}
+
+	projection := strings.TrimSpace(file.VideoProjection)
+	if projection == "" || strings.EqualFold(projection, "UNKNOWN") {
+		if vrType, err := shared.DetectVRType(file.GetPath(), time.Second*5); err == nil && vrType != "" && vrType != "UNKNOWN" {
+			projection = vrType
+			file.VideoProjection = vrType
+		}
+	}
+
+	err := RenderThumnbnails(
+		file.GetPath(),
+		destFile,
+		projection,
+		config.Config.Custom.ThumbnailParams.Start,
+		config.Config.Custom.ThumbnailParams.Interval,
+		config.Config.Custom.ThumbnailParams.Resolution,
+		config.Config.Custom.ThumbnailParams.UseCUDAEncode,
+	)
+	if err != nil {
+		return err
+	}
+
+	log.Infof("Thumbnail Rendering File_ID %v - Finish", file.ID)
+	paramPayload := map[string]interface{}{
+		"start":         config.Config.Custom.ThumbnailParams.Start,
+		"interval":      config.Config.Custom.ThumbnailParams.Interval,
+		"resolution":    config.Config.Custom.ThumbnailParams.Resolution,
+		"useCUDAEncode": config.Config.Custom.ThumbnailParams.UseCUDAEncode,
+		"projection":    projection,
+	}
+	jsonBytes, err := json.Marshal(paramPayload)
+	if err != nil {
+		return err
+	}
+	file.ThumbnailParameters = string(jsonBytes)
+	file.HasThumbnail = true
+
+	if err := file.Save(); err != nil {
+		log.Warnf("failed to save file %v: %v", file.ID, err)
+		return err
+	}
+	log.Infof("Thumbnails generated File_ID %v - Saved", file.ID)
+	return nil
 }
 
 func buildThumbnailFFmpegArgs(inputFile, destFile, vfArgs string, ss int, useCUDA bool, skipNonKey bool) []string {
