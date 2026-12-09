@@ -330,18 +330,66 @@ func javdbMovieSlugs(sceneID string) []string {
 	return slugs
 }
 
+func normalizeRomajiLongVowels(s string) string {
+	return strings.NewReplacer("ou", "o", "oo", "o", "uu", "u").Replace(s)
+}
+
+func expandRomajiLongVowelVariants(r string) []string {
+	norm := normalizeRomajiLongVowels(r)
+	if norm == r {
+		return []string{r}
+	}
+	return []string{r, norm}
+}
+
+var kanjiVariantReplacer = strings.NewReplacer(
+	"條", "条",
+	"澤", "沢",
+	"濱", "浜",
+	"齊", "斉",
+	"齋", "斎",
+	"櫻", "桜",
+	"眞", "真",
+	"廣", "広",
+	"髙", "高",
+	"﨑", "崎",
+	"邊", "辺",
+	"邉", "辺",
+	"惠", "恵",
+	"亞", "亜",
+	"穗", "穂",
+	"凉", "涼",
+	"實", "実",
+	"榮", "栄",
+	"彌", "弥",
+	"遙", "遥",
+	"國", "国",
+	"學", "学",
+	"體", "体",
+	"萬", "万",
+)
+
+func normalizeKanjiVariants(s string) string {
+	return kanjiVariantReplacer.Replace(s)
+}
+
 func matchSlugWithRomaji(slug string, romaji string) bool {
 	if romaji == "" {
 		return false
 	}
+	normRomaji := normalizeRomajiLongVowels(romaji)
 	parts := strings.Split(strings.Trim(slug, "/"), "-")
 	if len(parts) < 2 {
-		return strings.Contains(romaji, strings.ReplaceAll(slug, "-", ""))
+		flat := strings.ReplaceAll(slug, "-", "")
+		return strings.Contains(romaji, flat) || strings.Contains(normRomaji, normalizeRomajiLongVowels(flat))
 	}
 	// 2語（例: miyu-aizawa）が両方 romaji（aizawamiyu）に含まれるか確認
 	joined1 := parts[0] + parts[1]
 	joined2 := parts[1] + parts[0]
-	return romaji == joined1 || romaji == joined2
+	if romaji == joined1 || romaji == joined2 {
+		return true
+	}
+	return normRomaji == normalizeRomajiLongVowels(joined1) || normRomaji == normalizeRomajiLongVowels(joined2)
 }
 
 func findJavDatabaseIdolURL(client *http.Client, actor *models.Actor) string {
@@ -446,9 +494,10 @@ func findJavDatabaseIdolURL(client *http.Client, actor *models.Actor) string {
 			if err != nil || res.StatusCode != http.StatusOK {
 				continue
 			}
-			bodyStr := string(bodyBytes)
+			bodyStr := normalizeKanjiVariants(string(bodyBytes))
 			for _, nv := range nameVariants {
-				if nv != "" && strings.Contains(bodyStr, nv) {
+				normName := normalizeKanjiVariants(nv)
+				if normName != "" && strings.Contains(bodyStr, normName) {
 					log.Infof("findJavDatabaseIdolURL matched by furigana: id=%d name=%q url=%s", actor.ID, actor.Name, candidateURL)
 					return candidateURL
 				}
@@ -492,10 +541,16 @@ func buildRomajiSlugCandidates(hira string) []string {
 		if r1 == "" || r2 == "" {
 			return
 		}
-		for _, s := range []string{r2 + "-" + r1, r1 + "-" + r2} {
-			if !seen[s] {
-				seen[s] = true
-				slugs = append(slugs, s)
+		v1s := expandRomajiLongVowelVariants(r1)
+		v2s := expandRomajiLongVowelVariants(r2)
+		for _, v2 := range v2s {
+			for _, v1 := range v1s {
+				for _, s := range []string{v2 + "-" + v1, v1 + "-" + v2} {
+					if !seen[s] {
+						seen[s] = true
+						slugs = append(slugs, s)
+					}
+				}
 			}
 		}
 	}
