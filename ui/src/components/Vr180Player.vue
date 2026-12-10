@@ -9,7 +9,7 @@
       @mouseleave="handleMouseLeave"
       @contextmenu.prevent
       >
-      <canvas v-show="viewMode === 'vr'" ref="vrCanvas" class="vr-canvas"></canvas>
+      <canvas v-show="viewMode === 'vr'" ref="vrCanvas" class="vr-canvas" :style="videoEnhanceStyle"></canvas>
       <canvas v-show="viewMode === 'vr' && isPoseDebug" ref="debugOverlayCanvas" class="vr-debug-overlay"></canvas>
 
       <!-- シングル/ダブルアングル用の独立操作オーバーレイ + スプリットバー -->
@@ -50,6 +50,7 @@
         v-show="viewMode === 'flat'"
         ref="vrVideo"
         class="flat-video"
+        :style="videoEnhanceStyle"
         crossorigin="anonymous"
         playsinline
         muted
@@ -970,6 +971,16 @@
               <span class="mode-badge zoom-ratio-badge">{{ totalZoomLabel }}</span>
             </button>
 
+            <button
+              class="ctrl-btn mode-toggle-btn"
+              :class="{ 'is-active': isAutoEnhance }"
+              @click.stop="toggleAutoEnhance"
+              :title="isAutoEnhance ? '自動明るさ・コントラスト調整: ON (クリックでOFF)' : '自動明るさ・コントラスト調整: OFF (クリックでON)'"
+            >
+              <span class="material-icons">auto_fix_high</span>
+              <span class="mode-badge">AUTO</span>
+            </button>
+
             <button v-if="viewMode === 'vr'" class="ctrl-btn" @click.stop="onRecenter" title="正面に戻す">
               <span class="material-icons">home</span>
             </button>
@@ -1308,6 +1319,10 @@ export default {
       rearVisibleBeforeFaceTrack: null,
       viewMode: 'vr', // 'vr' | 'flat'
       vrProjectionMode: '180_sbs', // '180_sbs' | 'fisheye190'
+      isAutoEnhance: localStorage.getItem('xbvr_vrplayer_auto_enhance') === 'true',
+      enhanceBrightness: 1.0,
+      enhanceContrast: 1.0,
+      autoEnhanceTimer: null,
       mouseMoved: false,
       uiVisible: true,  // UIの表示状態
       uiTimer: null,    // 非表示用タイマー
@@ -1462,6 +1477,13 @@ export default {
     totalZoomLabel() {
       return `${this.totalZoomRatio.toFixed(2)}x`;
     },
+    videoEnhanceStyle() {
+      if (!this.isAutoEnhance) return {};
+      return {
+        filter: `brightness(${this.enhanceBrightness.toFixed(3)}) contrast(${this.enhanceContrast.toFixed(3)})`,
+        transition: 'filter 0.35s ease'
+      };
+    },
     selectedTrackPane() {
       return this.doubleAngle && this.faceTrackPane === 'right' ? 'right' : 'left';
     },
@@ -1576,9 +1598,13 @@ export default {
     if (container) {
       container.addEventListener('wheel', this.onDocumentMouseWheel, { passive: false, capture: true });
     }
+    if (this.isAutoEnhance) {
+      this.startAutoEnhanceLoop();
+    }
   },
 
   beforeDestroy() {
+    this.stopAutoEnhanceLoop();
     window.removeEventListener('resize', this.handleResize);
     if (this.resizeObserver) this.resizeObserver.disconnect();
 
@@ -4285,6 +4311,121 @@ export default {
       this.vrProjectionMode = this.vrProjectionMode === 'fisheye190' ? '180_sbs' : 'fisheye190';
       this.applyVrProjectionUVs(this.vrProjectionMode);
       this.handleMouseMove();
+    },
+
+    toggleAutoEnhance() {
+      this.isAutoEnhance = !this.isAutoEnhance;
+      try {
+        localStorage.setItem('xbvr_vrplayer_auto_enhance', String(this.isAutoEnhance));
+      } catch (e) {
+        // ignore storage errors
+      }
+      if (this.isAutoEnhance) {
+        this.startAutoEnhanceLoop();
+        this.sampleAndUpdateAutoEnhance();
+      } else {
+        this.stopAutoEnhanceLoop();
+        this.enhanceBrightness = 1.0;
+        this.enhanceContrast = 1.0;
+      }
+      this.handleMouseMove();
+    },
+
+    startAutoEnhanceLoop() {
+      if (this.autoEnhanceTimer) return;
+      this.autoEnhanceTimer = setInterval(() => {
+        this.sampleAndUpdateAutoEnhance();
+      }, 500);
+    },
+
+    stopAutoEnhanceLoop() {
+      if (this.autoEnhanceTimer) {
+        clearInterval(this.autoEnhanceTimer);
+        this.autoEnhanceTimer = null;
+      }
+      this._autoEnhanceCanvas = null;
+      this._autoEnhanceCtx = null;
+    },
+
+    sampleAndUpdateAutoEnhance() {
+      if (!this.isAutoEnhance) return;
+      const video = this.$refs.vrVideo;
+      if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
+
+      const sampleW = 64;
+      const sampleH = 36;
+      if (!this._autoEnhanceCanvas) {
+        const c = document.createElement('canvas');
+        c.width = sampleW;
+        c.height = sampleH;
+        this._autoEnhanceCanvas = c;
+        this._autoEnhanceCtx = c.getContext('2d', { willReadFrequently: true });
+      }
+      const ctx = this._autoEnhanceCtx;
+      if (!ctx) return;
+
+      const sx = 0;
+      const sw = this.viewMode === 'vr' ? Math.floor(video.videoWidth / 2) : video.videoWidth;
+      if (sw <= 0) return;
+
+      try {
+        ctx.drawImage(video, sx, 0, sw, video.videoHeight, 0, 0, sampleW, sampleH);
+        const data = ctx.getImageData(0, 0, sampleW, sampleH).data;
+        const hist = new Uint32Array(256);
+        let sum = 0;
+        const total = sampleW * sampleH;
+
+        for (let i = 0; i < data.length; i += 4) {
+          const lum = Math.min(255, Math.max(0, Math.round(0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2])));
+          hist[lum]++;
+          sum += lum;
+        }
+
+        const mean = sum / total;
+        const p5Target = total * 0.05;
+        const p95Target = total * 0.95;
+        let acc = 0;
+        let p5 = 0;
+        let p95 = 255;
+        let gotP5 = false;
+        for (let v = 0; v < 256; v++) {
+          acc += hist[v];
+          if (!gotP5 && acc >= p5Target) {
+            p5 = v;
+            gotP5 = true;
+          }
+          if (acc >= p95Target) {
+            p95 = v;
+            break;
+          }
+        }
+
+        // 真っ暗(トランジション等)なフレームでは過剰補正しない
+        if (mean < 8) return;
+
+        // 目標平均輝度 128 付近に緩やかに寄せる
+        let targetBrightness = 1.0;
+        if (mean < 118) {
+          targetBrightness = 1.0 + ((118 - mean) / 118) * 0.32;
+        } else if (mean > 175) {
+          targetBrightness = 1.0 - ((mean - 175) / 80) * 0.12;
+        }
+        targetBrightness = Math.max(0.90, Math.min(1.32, targetBrightness));
+
+        // ダイナミックレンジ(p95 - p5)が狭い低コントラスト映像を持ち上げる
+        const span = Math.max(40, p95 - p5);
+        let targetContrast = 1.0;
+        if (span < 185) {
+          targetContrast = 1.0 + ((185 - span) / 185) * 0.30;
+        }
+        targetContrast = Math.max(0.95, Math.min(1.30, targetContrast));
+
+        // 急激な明滅を抑える指数平滑化
+        this.enhanceBrightness = this.enhanceBrightness * 0.75 + targetBrightness * 0.25;
+        this.enhanceContrast = this.enhanceContrast * 0.75 + targetContrast * 0.25;
+      } catch (e) {
+        // ignore tainted canvas or transient draw errors
+      }
     },
 
     toggleFovZoomMode() {
