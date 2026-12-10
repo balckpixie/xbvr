@@ -9,7 +9,7 @@
     />
     <b-loading :is-full-page="true" :active.sync="isLoading"></b-loading>
 
-    <!-- Collectionタブ: 2レイアウト切替バー -->
+    <!-- Collectionタブ: 3レイアウト切替バー -->
     <div v-if="isPrimeCollection" class="prime-view-tabs-bar">
       <div class="prime-view-tabs">
         <button
@@ -29,6 +29,15 @@
         >
           <b-icon pack="mdi" icon="magnify" size="is-small" />
           <span>検索結果（{{ total }} 件）</span>
+        </button>
+        <button
+          type="button"
+          class="prime-view-tab-btn"
+          :class="{ 'is-active': collectionView === 'distribution' }"
+          @click="collectionView = 'distribution'"
+        >
+          <b-icon pack="mdi" icon="chart-bar" size="is-small" />
+          <span>データ分布</span>
         </button>
       </div>
     </div>
@@ -148,6 +157,9 @@
 
     <!-- 1つ目: 初期表示 (ピックアップ / 6ランキング / 最近チェック) -->
     <PrimeShowcaseRows v-if="isPrimeCollection && collectionView === 'home'" :showFace="showFace" />
+
+    <!-- 3つ目: データ分布 (評価項目別★分布 / バストカップ分布 / 該当女優ドリルダウン) -->
+    <PrimeDistributionView v-else-if="isPrimeCollection && collectionView === 'distribution'" :showFace="showFace" />
 
     <!-- 2つ目: 検索結果表示 (すべての検索結果 + 頭文字検索 + 無限スクロール) -->
     <template v-else-if="isPrimeCollection && collectionView === 'results'">
@@ -308,10 +320,11 @@ import GlobalEvents from 'vue-global-events'
 // Custom Black（ひらがな選択用のデータ追加）
 import CustomPagination from '../../components/CustomPagination.vue';
 import PrimeShowcaseRows from './PrimeShowcaseRows.vue';
+import PrimeDistributionView from './PrimeDistributionView.vue';
 
 export default {
   name: 'List',
-  components: { ActorCard, GlobalEvents, CustomPagination, PrimeShowcaseRows },
+  components: { ActorCard, GlobalEvents, CustomPagination, PrimeShowcaseRows, PrimeDistributionView },
   data () {
     return {      
       current: 0,      

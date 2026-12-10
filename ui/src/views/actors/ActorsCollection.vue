@@ -353,7 +353,7 @@ export default {
       window.scrollTo({ top: 0, behavior: 'smooth' })
     },
     reloadFilters (keepView = false) {
-      if (!keepView) {
+      if (!keepView && this.$store.state.actorList.collectionView !== 'distribution') {
         this.$store.commit('actorList/setCollectionView', 'results')
       }
       const st = Object.assign({}, this.$store.state.actorList.filters)

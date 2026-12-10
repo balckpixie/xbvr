@@ -160,7 +160,11 @@ const mutations = {
     state.showFace = !!payload
   },
   setCollectionView (state, payload) {
-    state.collectionView = payload === 'results' ? 'results' : 'home'
+    if (payload === 'results' || payload === 'distribution') {
+      state.collectionView = payload
+    } else {
+      state.collectionView = 'home'
+    }
   },
   setRatingWeights (state, payload) {
     if (!payload || typeof payload !== 'object') return

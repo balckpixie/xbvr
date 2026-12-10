@@ -2,7 +2,9 @@ package models
 
 import (
 	"encoding/json"
+	"math"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -113,6 +115,26 @@ type ResponseActorList struct {
 	CountNotDownloaded int     `json:"count_not_downloaded"`
 	CountHidden        int     `json:"count_hidden"`
 	Offset             int     `json:"offset"`
+}
+
+type RatingDistributionItem struct {
+	Key        string  `json:"key"`
+	Buckets    [6]int  `json:"buckets"`
+	RatedCount int     `json:"rated_count"`
+	Avg        float64 `json:"avg"`
+}
+
+type CupDistributionItem struct {
+	Cup   string `json:"cup"`
+	Count int    `json:"count"`
+}
+
+type ResponseActorDistribution struct {
+	Total         int                      `json:"total"`
+	Ratings       []RatingDistributionItem `json:"ratings"`
+	Cups          []CupDistributionItem    `json:"cups"`
+	CupSetCount   int                      `json:"cup_set_count"`
+	CupUnsetCount int                      `json:"cup_unset_count"`
 }
 
 type ActorLink struct {
@@ -259,17 +281,7 @@ func QueryActorFull(r RequestActorList) ResponseActorList {
 	return q
 }
 
-func QueryActors(r RequestActorList, enablePreload bool) ResponseActorList {
-	limit := r.Limit.OrElse(100)
-	offset := r.Offset.OrElse(0)
-
-	commonDb, _ := GetCommonDB()
-
-	var actors []Actor
-	tx := commonDb.Model(&actors)
-
-	var out ResponseActorList
-
+func applyActorListFilters(tx *gorm.DB, r RequestActorList) *gorm.DB {
 	for _, i := range r.Lists {
 		if i.OrElse("") == "watchlist" {
 			tx = tx.Where("actors.watchlist = ?", true)
@@ -625,6 +637,154 @@ func QueryActors(r RequestActorList, enablePreload bool) ResponseActorList {
 		tx = tx.Where("UPPER(TRIM(actors.cup_size)) IN (?)", cupSizes)
 	}
 	// Custom END
+
+	return tx
+}
+
+func ratingBucketIndex(val float64) int {
+	if val <= 0 {
+		return 0
+	}
+	if val < 2 {
+		return 1
+	}
+	if val < 3 {
+		return 2
+	}
+	if val < 4 {
+		return 3
+	}
+	if val < 5 {
+		return 4
+	}
+	return 5
+}
+
+func QueryActorDistribution(r RequestActorList) ResponseActorDistribution {
+	commonDb, _ := GetCommonDB()
+
+	type distRow struct {
+		CupSize          string  `gorm:"column:cup_size"`
+		StarRating       float64 `gorm:"column:star_rating"`
+		SceneRating      float64 `gorm:"column:scene_rating"`
+		RatingFace       float64 `gorm:"column:rating_face"`
+		RatingBust       float64 `gorm:"column:rating_bust"`
+		RatingStyle      float64 `gorm:"column:rating_style"`
+		RatingVibe       float64 `gorm:"column:rating_vibe"`
+		RatingErotic     float64 `gorm:"column:rating_erotic"`
+		RatingPreference float64 `gorm:"column:rating_preference"`
+	}
+
+	tx := commonDb.Table("actors")
+	tx = applyActorListFilters(tx, r)
+
+	var rows []distRow
+	tx.Select(`
+		IFNULL(actors.cup_size, '') AS cup_size,
+		IFNULL(actors.star_rating, 0) AS star_rating,
+		IFNULL((SELECT AVG(s.star_rating) FROM scene_cast sc JOIN scenes s ON s.id = sc.scene_id WHERE sc.actor_id = actors.id AND s.star_rating > 0 AND s.is_hidden = 0 AND s.deleted_at IS NULL), 0) AS scene_rating,
+		IFNULL(actors.rating_face, 0) AS rating_face,
+		IFNULL(actors.rating_bust, 0) AS rating_bust,
+		IFNULL(actors.rating_style, 0) AS rating_style,
+		IFNULL(actors.rating_vibe, 0) AS rating_vibe,
+		IFNULL(actors.rating_erotic, 0) AS rating_erotic,
+		IFNULL(actors.rating_preference, 0) AS rating_preference
+	`).Scan(&rows)
+
+	ratingKeys := []string{
+		"star_rating",
+		"scene_rating",
+		"rating_face",
+		"rating_bust",
+		"rating_style",
+		"rating_vibe",
+		"rating_erotic",
+		"rating_preference",
+	}
+	items := make([]RatingDistributionItem, len(ratingKeys))
+	sums := make([]float64, len(ratingKeys))
+	for i, k := range ratingKeys {
+		items[i] = RatingDistributionItem{Key: k}
+	}
+
+	cupCounts := make(map[string]int)
+	cupSetCount := 0
+	cupUnsetCount := 0
+
+	for _, row := range rows {
+		vals := [8]float64{
+			row.StarRating,
+			row.SceneRating,
+			row.RatingFace,
+			row.RatingBust,
+			row.RatingStyle,
+			row.RatingVibe,
+			row.RatingErotic,
+			row.RatingPreference,
+		}
+		for i, v := range vals {
+			b := ratingBucketIndex(v)
+			items[i].Buckets[b]++
+			if b > 0 {
+				items[i].RatedCount++
+				sums[i] += v
+			}
+		}
+
+		cup := strings.ToUpper(strings.TrimSpace(row.CupSize))
+		if cup == "" {
+			cupUnsetCount++
+		} else {
+			cupSetCount++
+			cupCounts[cup]++
+		}
+	}
+
+	for i := range items {
+		if items[i].RatedCount > 0 {
+			items[i].Avg = math.Round((sums[i]/float64(items[i].RatedCount))*100) / 100
+		}
+	}
+
+	cupNames := make([]string, 0, len(cupCounts))
+	for k := range cupCounts {
+		cupNames = append(cupNames, k)
+	}
+	sort.Slice(cupNames, func(i, j int) bool {
+		if len(cupNames[i]) != len(cupNames[j]) {
+			return len(cupNames[i]) < len(cupNames[j])
+		}
+		return cupNames[i] < cupNames[j]
+	})
+
+	cups := make([]CupDistributionItem, 0, len(cupNames)+1)
+	for _, c := range cupNames {
+		cups = append(cups, CupDistributionItem{Cup: c, Count: cupCounts[c]})
+	}
+	if cupUnsetCount > 0 {
+		cups = append(cups, CupDistributionItem{Cup: "__UNSET__", Count: cupUnsetCount})
+	}
+
+	return ResponseActorDistribution{
+		Total:         len(rows),
+		Ratings:       items,
+		Cups:          cups,
+		CupSetCount:   cupSetCount,
+		CupUnsetCount: cupUnsetCount,
+	}
+}
+
+func QueryActors(r RequestActorList, enablePreload bool) ResponseActorList {
+	limit := r.Limit.OrElse(100)
+	offset := r.Offset.OrElse(0)
+
+	commonDb, _ := GetCommonDB()
+
+	var actors []Actor
+	tx := commonDb.Model(&actors)
+	tx = applyActorListFilters(tx, r)
+
+	var out ResponseActorList
 
 	castType := "REAL"
 	if dbConn.Driver == "mysql" {

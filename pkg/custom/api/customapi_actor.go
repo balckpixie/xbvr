@@ -82,6 +82,10 @@ func (i ActorResource) WebService() *restful.WebService {
 		Consumes("*/*").
 		Metadata(restfulspec.KeyOpenAPITags, tags))
 
+	ws.Route(ws.POST("/distribution").To(i.getActorDistribution).
+		Metadata(restfulspec.KeyOpenAPITags, tags).
+		Writes(models.ResponseActorDistribution{}))
+
 	return ws
 }
 
@@ -605,6 +609,17 @@ func (i ActorResource) recordRecentActor(req *restful.Request, resp *restful.Res
 	}
 	RecordRecentCollectionActorID(uint(actorID))
 	resp.WriteHeaderAndEntity(http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (i ActorResource) getActorDistribution(req *restful.Request, resp *restful.Response) {
+	var r models.RequestActorList
+	if err := req.ReadEntity(&r); err != nil {
+		log.Error(err)
+		resp.WriteErrorString(http.StatusBadRequest, "invalid request body")
+		return
+	}
+	out := models.QueryActorDistribution(r)
+	resp.WriteHeaderAndEntity(http.StatusOK, out)
 }
 // func (i ActorResource) searchActorImage(req *restful.Request, resp *restful.Response) {
 // 	var r RequestSearchActorImage
