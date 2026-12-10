@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/xbapps/xbvr/pkg/common"
@@ -24,6 +25,96 @@ import (
 
 	shared "github.com/xbapps/xbvr/pkg/custom/shared"
 )
+
+// ThumbnailJobResult はキュー経由で実行された単一ファイルサムネイル生成の結果を表します。
+type ThumbnailJobResult struct {
+	Scene models.Scene
+	Err   error
+}
+
+type thumbnailJob struct {
+	fileID  uint
+	waiters []chan ThumbnailJobResult
+}
+
+var (
+	ffmpegExecMu          sync.Mutex
+	thumbnailQueueMu      sync.Mutex
+	thumbnailQueueCond    = sync.NewCond(&thumbnailQueueMu)
+	thumbnailQueue        []*thumbnailJob
+	thumbnailInFlight     = make(map[uint]*thumbnailJob)
+	thumbnailWorkerOnce   sync.Once
+)
+
+func startThumbnailWorker() {
+	thumbnailWorkerOnce.Do(func() {
+		go func() {
+			for {
+				thumbnailQueueMu.Lock()
+				for len(thumbnailQueue) == 0 {
+					thumbnailQueueCond.Wait()
+				}
+				job := thumbnailQueue[0]
+				thumbnailQueue = thumbnailQueue[1:]
+				thumbnailQueueMu.Unlock()
+
+				res := executeThumbnailJob(job.fileID)
+
+				thumbnailQueueMu.Lock()
+				delete(thumbnailInFlight, job.fileID)
+				waiters := job.waiters
+				thumbnailQueueMu.Unlock()
+
+				for _, ch := range waiters {
+					ch <- res
+					close(ch)
+				}
+			}
+		}()
+	})
+}
+
+func executeThumbnailJob(fileID uint) ThumbnailJobResult {
+	var file models.File
+	db, _ := models.GetDB()
+	defer db.Close()
+
+	if err := db.Preload("Volume").Where(&models.File{ID: fileID}).First(&file).Error; err != nil || file.ID == 0 {
+		return ThumbnailJobResult{Err: fmt.Errorf("file %d not found", fileID)}
+	}
+	if err := GenerateThumbnailForFile(&file); err != nil {
+		return ThumbnailJobResult{Err: err}
+	}
+
+	var scene models.Scene
+	if file.SceneID != 0 {
+		scene.GetIfExistByPK(file.SceneID)
+	}
+	return ThumbnailJobResult{Scene: scene}
+}
+
+// EnqueueThumbnailFile は指定ファイルのサムネイル生成を単一ワーカーキューに登録し、完了通知チャネルを返します。
+func EnqueueThumbnailFile(fileID uint) <-chan ThumbnailJobResult {
+	startThumbnailWorker()
+	ch := make(chan ThumbnailJobResult, 1)
+
+	thumbnailQueueMu.Lock()
+	if existing, ok := thumbnailInFlight[fileID]; ok {
+		existing.waiters = append(existing.waiters, ch)
+		thumbnailQueueMu.Unlock()
+		return ch
+	}
+	job := &thumbnailJob{
+		fileID:  fileID,
+		waiters: []chan ThumbnailJobResult{ch},
+	}
+	thumbnailInFlight[fileID] = job
+	thumbnailQueue = append(thumbnailQueue, job)
+	thumbnailQueueCond.Signal()
+	thumbnailQueueMu.Unlock()
+
+	return ch
+}
 
 func GenerateThumnbnails(endTime *time.Time) {
 	if !models.CheckLock("thumnbnails") {
@@ -180,6 +271,9 @@ func buildThumbnailFFmpegArgs(inputFile, destFile, vfArgs string, ss int, useCUD
 }
 
 func runThumbnailFFmpeg(args []string) (string, error) {
+	ffmpegExecMu.Lock()
+	defer ffmpegExecMu.Unlock()
+
 	log.Infof("Args: %s\n", args)
 	cmd := tasks.BuildCmdEx(tasks.GetBinPath("ffmpeg"), args...)
 	var stderr bytes.Buffer
@@ -388,7 +482,10 @@ func getThumbnailImageWithCrop(videoPath string, ss float64, crop string, resolu
 	cmd.Stdout = &stdout
 
 	// コマンド実行
-	if err := cmd.Run(); err != nil {
+	ffmpegExecMu.Lock()
+	err := cmd.Run()
+	ffmpegExecMu.Unlock()
+	if err != nil {
 		fmt.Printf("FFmpeg Error: %s\n", stderr.String())
 		return nil, err
 	}

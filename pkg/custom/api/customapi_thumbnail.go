@@ -70,26 +70,14 @@ func (i ThumbnailResource) generateThumbnail(req *restful.Request, resp *restful
 		return
 	}
 
-	var file models.File
-	db, _ := models.GetDB()
-	defer db.Close()
-
-	if err := db.Preload("Volume").Where(&models.File{ID: uint(idUint)}).First(&file).Error; err != nil || file.ID == 0 {
-		resp.WriteErrorString(http.StatusNotFound, "File not found")
+	result := <-customtasks.EnqueueThumbnailFile(uint(idUint))
+	if result.Err != nil {
+		log.Errorf("generateThumbnail error (file_id=%d): %v", idUint, result.Err)
+		resp.WriteErrorString(http.StatusInternalServerError, result.Err.Error())
 		return
 	}
 
-	if err := customtasks.GenerateThumbnailForFile(&file); err != nil {
-		log.Errorf("generateThumbnail error (file_id=%d): %v", file.ID, err)
-		resp.WriteErrorString(http.StatusInternalServerError, err.Error())
-		return
-	}
-
-	var scene models.Scene
-	if file.SceneID != 0 {
-		scene.GetIfExistByPK(file.SceneID)
-	}
-	resp.WriteHeaderAndEntity(http.StatusOK, scene)
+	resp.WriteHeaderAndEntity(http.StatusOK, result.Scene)
 }
 
 func (i ThumbnailResource) getThumbnail(req *restful.Request, resp *restful.Response) {
