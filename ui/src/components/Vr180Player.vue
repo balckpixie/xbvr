@@ -1326,6 +1326,7 @@ export default {
       targetEnhanceContrast: 1.0,
       targetEnhanceHighlightCompress: 0.0,
       autoEnhanceTimer: null,
+      autoEnhanceTimeline: null,
       mouseMoved: false,
       uiVisible: true,  // UIの表示状態
       uiTimer: null,    // 非表示用タイマー
@@ -4308,6 +4309,8 @@ export default {
       if (!video || !file) return;
 
       this.isBuffering = false;
+      this.autoEnhanceTimeline = null;
+      this._spriteImage = null;
       // projection に応じて初期モードを自動判定
       this.viewMode = file.projection === 'flat' ? 'flat' : 'vr';
       this.vrProjectionMode = (file.projection === 'fisheye190' || file.projection === 'fisheye')
@@ -4359,6 +4362,9 @@ export default {
         this.vr.enhanceUniforms.uEnhanceEnabled.value = this.isAutoEnhance ? 1.0 : 0.0;
       }
       if (this.isAutoEnhance) {
+        if (!this.autoEnhanceTimeline && this._spriteImage && this.spriteConfig) {
+          this.buildAutoEnhanceTimelineFromSprite(this._spriteImage, this.spriteConfig);
+        }
         this.startAutoEnhanceLoop();
         this.sampleAndUpdateAutoEnhance(true);
       } else {
@@ -4400,8 +4406,13 @@ export default {
 
     startAutoEnhanceLoop() {
       if (this.autoEnhanceTimer) return;
+      // スプライトタイムラインがある場合は時刻参照のみ(負荷ゼロ)、無い場合のみ2500ms間隔で非同期サンプリング
       this.autoEnhanceTimer = setInterval(() => {
-        this.sampleAndUpdateAutoEnhance(false);
+        if (this.autoEnhanceTimeline) {
+          this.applyAutoEnhanceFromTimeline(false);
+        } else {
+          this.sampleAndUpdateAutoEnhance(false);
+        }
       }, 1500);
     },
 
@@ -4412,16 +4423,173 @@ export default {
       }
       this._autoEnhanceCanvas = null;
       this._autoEnhanceCtx = null;
+      this._samplingInFlight = false;
+      this._lastVideoSampleAt = 0;
     },
 
-    sampleAndUpdateAutoEnhance(force = false) {
+    computeAutoEnhanceFromImageData(data, startX, endX, startY, endY, strideWidth) {
+      const hist = new Uint32Array(256);
+      let sum = 0;
+      let overexposedCount = 0;
+      let total = 0;
+
+      for (let y = startY; y < endY; y++) {
+        const rowOffset = y * strideWidth;
+        for (let x = startX; x < endX; x++) {
+          const i = (rowOffset + x) * 4;
+          const lum = Math.min(255, Math.max(0, Math.round(0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2])));
+          hist[lum]++;
+          sum += lum;
+          if (lum >= 238) overexposedCount++;
+          total++;
+        }
+      }
+
+      if (total === 0) return null;
+      const mean = sum / total;
+      // 真っ暗(トランジション等)なフレームでは過剰補正しない
+      if (mean < 8) return null;
+
+      const overexposedRatio = overexposedCount / total;
+      const p5Target = total * 0.05;
+      const p95Target = total * 0.95;
+      let acc = 0;
+      let p5 = 0;
+      let p95 = 255;
+      let gotP5 = false;
+      for (let v = 0; v < 256; v++) {
+        acc += hist[v];
+        if (!gotP5 && acc >= p5Target) {
+          p5 = v;
+          gotP5 = true;
+        }
+        if (acc >= p95Target) {
+          p95 = v;
+          break;
+        }
+      }
+
+      let targetBrightness = 1.0;
+      let targetContrast = 1.0;
+      let targetHighlightCompress = 0.0;
+
+      if (overexposedRatio >= 0.04 || p95 >= 225) {
+        const severity = Math.min(1.0, Math.max(overexposedRatio / 0.25, (p95 - 220) / 35));
+        targetBrightness = Math.max(0.78, 0.96 - severity * 0.16);
+        targetContrast = Math.max(0.92, 0.98 - severity * 0.06);
+        targetHighlightCompress = 0.18 + severity * 0.37;
+      } else {
+        if (mean < 115) {
+          targetBrightness = 1.0 + ((115 - mean) / 115) * 0.28;
+        } else if (mean > 165) {
+          targetBrightness = 1.0 - ((mean - 165) / 90) * 0.15;
+        }
+        targetBrightness = Math.max(0.85, Math.min(1.28, targetBrightness));
+
+        const span = Math.max(40, p95 - p5);
+        if (span < 175) {
+          targetContrast = 1.0 + ((175 - span) / 175) * 0.22;
+        }
+        targetContrast = Math.max(0.95, Math.min(1.22, targetContrast));
+      }
+
+      return {
+        brightness: targetBrightness,
+        contrast: targetContrast,
+        highlightCompress: targetHighlightCompress
+      };
+    },
+
+    setAutoEnhanceTargets(params, immediate = false) {
+      if (!params) return;
+      this.targetEnhanceBrightness = params.brightness;
+      this.targetEnhanceContrast = params.contrast;
+      this.targetEnhanceHighlightCompress = params.highlightCompress;
+      if (immediate) {
+        this.enhanceBrightness = params.brightness;
+        this.enhanceContrast = params.contrast;
+        this.enhanceHighlightCompress = params.highlightCompress;
+        this.syncEnhanceUniforms();
+        this.needsUpdate = true;
+      }
+    },
+
+    buildAutoEnhanceTimelineFromSprite(img, config) {
+      if (!img || !config || !config.columns || !config.rows) return;
+      try {
+        const cellW = 16;
+        const cellH = Math.max(9, Math.round((config.height / Math.max(1, config.width)) * cellW));
+        const scaledW = config.columns * cellW;
+        const scaledH = config.rows * cellH;
+        const canvas = document.createElement('canvas');
+        canvas.width = scaledW;
+        canvas.height = scaledH;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (!ctx) return;
+
+        ctx.drawImage(img, 0, 0, scaledW, scaledH);
+        const imageData = ctx.getImageData(0, 0, scaledW, scaledH).data;
+        const marginX = Math.floor(cellW * 0.2);
+        const marginY = Math.floor(cellH * 0.2);
+
+        const timeline = [];
+        let lastValid = { brightness: 1.0, contrast: 1.0, highlightCompress: 0.0 };
+        for (let r = 0; r < config.rows; r++) {
+          for (let c = 0; c < config.columns; c++) {
+            const sx = c * cellW + marginX;
+            const ex = (c + 1) * cellW - marginX;
+            const sy = r * cellH + marginY;
+            const ey = (r + 1) * cellH - marginY;
+            const res = this.computeAutoEnhanceFromImageData(imageData, sx, ex, sy, ey, scaledW);
+            if (res) {
+              lastValid = res;
+              timeline.push(res);
+            } else {
+              timeline.push(lastValid);
+            }
+          }
+        }
+        this.autoEnhanceTimeline = {
+          start: config.start ?? 0,
+          interval: Math.max(1, config.interval || 15),
+          items: timeline
+        };
+        if (this.isAutoEnhance) {
+          this.applyAutoEnhanceFromTimeline(true);
+        }
+      } catch (e) {
+        this.autoEnhanceTimeline = null;
+      }
+    },
+
+    applyAutoEnhanceFromTimeline(immediate = false) {
+      const tl = this.autoEnhanceTimeline;
+      if (!this.isAutoEnhance || !tl || !tl.items || tl.items.length === 0) return false;
+      const adjusted = Math.max(0, (this.currentTime || 0) - tl.start);
+      const idx = Math.min(tl.items.length - 1, Math.floor(adjusted / tl.interval));
+      this.setAutoEnhanceTargets(tl.items[idx], immediate);
+      return true;
+    },
+
+    async sampleAndUpdateAutoEnhance(force = false) {
       if (!this.isAutoEnhance) return;
+      if (this.autoEnhanceTimeline) {
+        this.applyAutoEnhanceFromTimeline(force);
+        return;
+      }
+
       const video = this.$refs.vrVideo;
       if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
       if (!force && (video.paused || video.ended)) return;
 
-      const sampleW = 32;
-      const sampleH = 18;
+      const now = Date.now();
+      if (!force && this._lastVideoSampleAt && now - this._lastVideoSampleAt < 2500) {
+        return;
+      }
+      if (this._samplingInFlight) return;
+
+      const sampleW = 16;
+      const sampleH = 9;
       if (!this._autoEnhanceCanvas) {
         const c = document.createElement('canvas');
         c.width = sampleW;
@@ -4432,7 +4600,6 @@ export default {
       const ctx = this._autoEnhanceCtx;
       if (!ctx) return;
 
-      // VR時は左目の中央60%のみサンプリングし、Fisheye等の四隅黒枠による誤判定を防ぐ
       const eyeW = this.viewMode === 'vr' ? Math.floor(video.videoWidth / 2) : video.videoWidth;
       const marginX = this.viewMode === 'vr' ? 0.20 : 0.10;
       const marginY = this.viewMode === 'vr' ? 0.20 : 0.10;
@@ -4442,81 +4609,27 @@ export default {
       const sh = Math.floor(video.videoHeight * (1 - marginY * 2));
       if (sw <= 0 || sh <= 0) return;
 
+      this._samplingInFlight = true;
+      this._lastVideoSampleAt = now;
       try {
-        ctx.drawImage(video, sx, sy, sw, sh, 0, 0, sampleW, sampleH);
-        const data = ctx.getImageData(0, 0, sampleW, sampleH).data;
-        const hist = new Uint32Array(256);
-        let sum = 0;
-        let overexposedCount = 0;
-        const total = sampleW * sampleH;
-
-        for (let i = 0; i < data.length; i += 4) {
-          const lum = Math.min(255, Math.max(0, Math.round(0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2])));
-          hist[lum]++;
-          sum += lum;
-          if (lum >= 238) overexposedCount++;
-        }
-
-        const mean = sum / total;
-        const overexposedRatio = overexposedCount / total;
-        const p5Target = total * 0.05;
-        const p95Target = total * 0.95;
-        let acc = 0;
-        let p5 = 0;
-        let p95 = 255;
-        let gotP5 = false;
-        for (let v = 0; v < 256; v++) {
-          acc += hist[v];
-          if (!gotP5 && acc >= p5Target) {
-            p5 = v;
-            gotP5 = true;
-          }
-          if (acc >= p95Target) {
-            p95 = v;
-            break;
-          }
-        }
-
-        // 真っ暗(トランジション等)なフレームでは過剰補正しない
-        if (mean < 8) return;
-
-        let targetBrightness = 1.0;
-        let targetContrast = 1.0;
-        let targetHighlightCompress = 0.0;
-
-        // 白飛び(高輝度飽和)の検出時は明るさ・コントラストを上げず、ハイライトを圧縮して抑える
-        if (overexposedRatio >= 0.04 || p95 >= 225) {
-          const severity = Math.min(1.0, Math.max(overexposedRatio / 0.25, (p95 - 220) / 35));
-          targetBrightness = Math.max(0.78, 0.96 - severity * 0.16);
-          targetContrast = Math.max(0.92, 0.98 - severity * 0.06);
-          targetHighlightCompress = 0.18 + severity * 0.37;
+        if (typeof createImageBitmap === 'function') {
+          const bitmap = await createImageBitmap(video, sx, sy, sw, sh, {
+            resizeWidth: sampleW,
+            resizeHeight: sampleH,
+            resizeQuality: 'low'
+          });
+          ctx.drawImage(bitmap, 0, 0, sampleW, sampleH);
+          bitmap.close();
         } else {
-          if (mean < 115) {
-            targetBrightness = 1.0 + ((115 - mean) / 115) * 0.28;
-          } else if (mean > 165) {
-            targetBrightness = 1.0 - ((mean - 165) / 90) * 0.15;
-          }
-          targetBrightness = Math.max(0.85, Math.min(1.28, targetBrightness));
-
-          const span = Math.max(40, p95 - p5);
-          if (span < 175) {
-            targetContrast = 1.0 + ((175 - span) / 175) * 0.22;
-          }
-          targetContrast = Math.max(0.95, Math.min(1.22, targetContrast));
+          ctx.drawImage(video, sx, sy, sw, sh, 0, 0, sampleW, sampleH);
         }
-
-        this.targetEnhanceBrightness = targetBrightness;
-        this.targetEnhanceContrast = targetContrast;
-        this.targetEnhanceHighlightCompress = targetHighlightCompress;
-        if (force) {
-          this.enhanceBrightness = targetBrightness;
-          this.enhanceContrast = targetContrast;
-          this.enhanceHighlightCompress = targetHighlightCompress;
-          this.syncEnhanceUniforms();
-          this.needsUpdate = true;
-        }
+        const data = ctx.getImageData(0, 0, sampleW, sampleH).data;
+        const params = this.computeAutoEnhanceFromImageData(data, 0, sampleW, 0, sampleH, sampleW);
+        this.setAutoEnhanceTargets(params, force);
       } catch (e) {
         // ignore tainted canvas or transient draw errors
+      } finally {
+        this._samplingInFlight = false;
       }
     },
 
@@ -5190,6 +5303,7 @@ export default {
 
       // --- 画像サイズを取得する処理 ---
       const img = new Image();
+      img.crossOrigin = 'Anonymous';
       img.src = thumbnailUrl;
       
       img.onload = () => {
@@ -5214,6 +5328,10 @@ export default {
           totalWidth: fullWidth,    // 画像全体の幅
           totalHeight: fullHeight   // 画像全体の高さ
         };
+        this._spriteImage = img;
+        if (this.isAutoEnhance) {
+          this.buildAutoEnhanceTimelineFromSprite(img, this.spriteConfig);
+        }
       };
 
       img.onerror = () => {
