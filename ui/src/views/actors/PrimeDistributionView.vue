@@ -62,67 +62,179 @@
     </div>
 
     <template v-else>
-      <!-- セクション1: 評価項目別 ★5〜★1 分布 -->
+      <!-- 上段2カラム: 左=項目別構成比サマリー / 右=バストカップ円グラフ -->
       <section class="dist-section">
-        <div class="dist-section-header">
-          <div class="dist-section-title-wrap">
-            <span class="dist-badge is-rating">RATINGS</span>
-            <h3 class="dist-section-title">評価項目別 ★5〜★1 分布</h3>
-            <span class="dist-section-hint">バーをクリックすると該当する女優一覧を下部に表示します</span>
-          </div>
-          <div class="dist-legend">
-            <span v-for="star in [5, 4, 3, 2, 1]" :key="`leg-${star}`" class="dist-legend-item">
-              <span class="dist-legend-dot" :class="`is-star-${star}`"></span>
-              <span>★{{ star }}</span>
-            </span>
-            <span v-if="showUnrated" class="dist-legend-item">
-              <span class="dist-legend-dot is-star-0"></span>
-              <span>未評価</span>
-            </span>
-          </div>
-        </div>
+        <div class="dist-overview-grid">
+          <!-- 左: 評価項目別 構成比サマリー (100% 積み上げ横棒グラフ) -->
+          <div class="dist-compare-card">
+            <div class="dist-card-header-row">
+              <div class="dist-section-title-wrap">
+                <span class="dist-badge is-rating">RATINGS</span>
+                <h3 class="dist-card-title">項目別 構成比サマリー</h3>
+              </div>
+              <div class="dist-legend">
+                <span v-for="star in [5, 4, 3, 2, 1]" :key="`leg-${star}`" class="dist-legend-item">
+                  <span class="dist-legend-dot" :class="`is-star-${star}`"></span>
+                  <span>★{{ star }}</span>
+                </span>
+                <span v-if="showUnrated" class="dist-legend-item">
+                  <span class="dist-legend-dot is-star-0"></span>
+                  <span>未</span>
+                </span>
+              </div>
+            </div>
 
-        <!-- 項目間比較: 100% 積み上げ横棒グラフ -->
-        <div class="dist-compare-card">
-          <div class="dist-compare-title">項目別 構成比サマリー（クリックで絞り込み表示）</div>
-          <div class="dist-stacked-list">
-            <div
-              v-for="item in visibleRatingItems"
-              :key="`stack-${item.key}`"
-              class="dist-stacked-row"
-            >
-              <div class="dist-stacked-label">
-                <span class="dist-stacked-name">{{ item.label }}</span>
-                <span class="dist-stacked-avg" v-if="item.rated_count > 0">★{{ item.avg.toFixed(2) }}</span>
-                <span class="dist-stacked-avg is-empty" v-else>-</span>
+            <div class="dist-stacked-list">
+              <div
+                v-for="item in visibleRatingItems"
+                :key="`stack-${item.key}`"
+                class="dist-stacked-row"
+              >
+                <div class="dist-stacked-label">
+                  <span class="dist-stacked-name">{{ item.label }}</span>
+                  <span class="dist-stacked-avg" v-if="item.rated_count > 0">★{{ item.avg.toFixed(2) }}</span>
+                  <span class="dist-stacked-avg is-empty" v-else>-</span>
+                </div>
+                <div class="dist-stacked-bar">
+                  <button
+                    v-for="star in getNonZeroDisplayStars(item)"
+                    :key="`seg-${item.key}-${star}`"
+                    type="button"
+                    class="dist-stacked-seg"
+                    :class="[
+                      `is-star-${star}`,
+                      { 'is-selected': isRatingSelected(item.key, star) }
+                    ]"
+                    :style="{ width: getStackedSegmentPct(item, star) + '%' }"
+                    :title="`${item.label} ${star === 0 ? '未評価' : '★' + star}: ${item.buckets[star]}名 (${getStackedSegmentPct(item, star).toFixed(1)}%)`"
+                    @click="selectRatingBucket(item, star)"
+                  >
+                    <span v-if="getStackedSegmentPct(item, star) >= 9" class="dist-stacked-seg-text">
+                      {{ item.buckets[star] }}
+                    </span>
+                  </button>
+                  <div v-if="getRatingTotalForDisplay(item) === 0" class="dist-stacked-empty">データなし</div>
+                </div>
+                <div class="dist-stacked-count">{{ item.rated_count }}名</div>
               </div>
-              <div class="dist-stacked-bar">
+            </div>
+          </div>
+
+          <!-- 右: バストカップ分布 (円グラフ + 凡例) -->
+          <div class="dist-cup-card">
+            <div class="dist-card-header-row">
+              <div class="dist-section-title-wrap">
+                <span class="dist-badge is-cup">CUP SIZE</span>
+                <h3 class="dist-card-title">バストカップ分布</h3>
+              </div>
+              <div class="dist-cup-summary-text">
+                設定済み {{ distribution.cup_set_count }}名 / 未設定 {{ distribution.cup_unset_count }}名
+              </div>
+            </div>
+
+            <div v-if="cupPieSlices.length === 0" class="dist-empty-msg">
+              表示対象のカップデータがありません
+            </div>
+            <div v-else class="dist-pie-layout">
+              <div class="dist-pie-svg-wrap">
+                <svg viewBox="0 0 200 200" class="dist-pie-svg" role="img" aria-label="バストカップ分布円グラフ">
+                  <g v-for="slice in cupPieSlices" :key="`pie-${slice.cup}`">
+                    <circle
+                      v-if="slice.isFullCircle"
+                      cx="100"
+                      cy="100"
+                      r="70"
+                      fill="none"
+                      :stroke="slice.color"
+                      stroke-width="34"
+                      class="dist-pie-slice"
+                      :class="{
+                        'is-selected': isCupSelected(slice.cup),
+                        'is-hovered': hoveredCup === slice.cup
+                      }"
+                      @mouseenter="hoveredCup = slice.cup"
+                      @mouseleave="hoveredCup = null"
+                      @click="selectCupBucket(slice)"
+                    >
+                      <title>{{ slice.label }}: {{ slice.count }}名 ({{ slice.pct }}%)</title>
+                    </circle>
+                    <path
+                      v-else
+                      :d="slice.path"
+                      :fill="slice.color"
+                      class="dist-pie-slice"
+                      :class="{
+                        'is-selected': isCupSelected(slice.cup),
+                        'is-hovered': hoveredCup === slice.cup
+                      }"
+                      :transform="getCupSliceTransform(slice)"
+                      @mouseenter="hoveredCup = slice.cup"
+                      @mouseleave="hoveredCup = null"
+                      @click="selectCupBucket(slice)"
+                    >
+                      <title>{{ slice.label }}: {{ slice.count }}名 ({{ slice.pct }}%)</title>
+                    </path>
+                  </g>
+                </svg>
+                <div class="dist-pie-center">
+                  <template v-if="activeCupPieInfo">
+                    <div class="dist-pie-center-label">{{ activeCupPieInfo.shortLabel }}</div>
+                    <div class="dist-pie-center-count">{{ activeCupPieInfo.count }}<span>名</span></div>
+                    <div class="dist-pie-center-pct">{{ activeCupPieInfo.pct }}%</div>
+                  </template>
+                  <template v-else>
+                    <div class="dist-pie-center-sub">{{ showUnrated ? '合計' : '設定済' }}</div>
+                    <div class="dist-pie-center-count">{{ cupPieTotal }}<span>名</span></div>
+                    <div class="dist-pie-center-pct">{{ visibleCupItems.length }}区分</div>
+                  </template>
+                </div>
+              </div>
+
+              <div class="dist-pie-legend">
                 <button
-                  v-for="star in getNonZeroDisplayStars(item)"
-                  :key="`seg-${item.key}-${star}`"
+                  v-for="slice in cupPieSlices"
+                  :key="`pie-leg-${slice.cup}`"
                   type="button"
-                  class="dist-stacked-seg"
-                  :class="[
-                    `is-star-${star}`,
-                    { 'is-selected': isRatingSelected(item.key, star) }
-                  ]"
-                  :style="{ width: getStackedSegmentPct(item, star) + '%' }"
-                  :title="`${item.label} ${star === 0 ? '未評価' : '★' + star}: ${item.buckets[star]}名 (${getStackedSegmentPct(item, star).toFixed(1)}%)`"
-                  @click="selectRatingBucket(item, star)"
+                  class="dist-pie-legend-item"
+                  :class="{
+                    'is-selected': isCupSelected(slice.cup),
+                    'is-hovered': hoveredCup === slice.cup
+                  }"
+                  @mouseenter="hoveredCup = slice.cup"
+                  @mouseleave="hoveredCup = null"
+                  @click="selectCupBucket(slice)"
                 >
-                  <span v-if="getStackedSegmentPct(item, star) >= 8" class="dist-stacked-seg-text">
-                    {{ item.buckets[star] }}
-                  </span>
+                  <span class="dist-pie-legend-dot" :style="{ backgroundColor: slice.color }"></span>
+                  <span class="dist-pie-legend-cup">{{ slice.shortLabel }}</span>
+                  <span class="dist-pie-legend-count">{{ slice.count }}名</span>
+                  <span class="dist-pie-legend-pct">{{ slice.pct }}%</span>
                 </button>
-                <div v-if="getRatingTotalForDisplay(item) === 0" class="dist-stacked-empty">データなし</div>
               </div>
-              <div class="dist-stacked-count">{{ item.rated_count }}名</div>
             </div>
           </div>
         </div>
+      </section>
 
-        <!-- 各評価項目の詳細分布カードグリッド -->
-        <div class="dist-rating-grid">
+      <!-- 中段: 個別評価分布（女優総合〜推し度）展開/折りたたみ -->
+      <section class="dist-section">
+        <button
+          type="button"
+          class="dist-accordion-bar"
+          :class="{ 'is-open': showDetailRatings }"
+          @click="showDetailRatings = !showDetailRatings"
+        >
+          <div class="dist-accordion-left">
+            <b-icon pack="mdi" :icon="showDetailRatings ? 'chevron-down' : 'chevron-right'" size="is-small" />
+            <span class="dist-badge is-rating">DETAILS</span>
+            <span class="dist-accordion-title">個別評価の詳細分布（女優総合〜推し度）</span>
+            <span class="dist-accordion-count">{{ visibleRatingItems.length }}項目</span>
+          </div>
+          <span class="dist-accordion-state">
+            {{ showDetailRatings ? '折りたたむ' : '展開して表示' }}
+          </span>
+        </button>
+
+        <div v-if="showDetailRatings" class="dist-rating-grid">
           <div
             v-for="item in visibleRatingItems"
             :key="`card-${item.key}`"
@@ -168,56 +280,12 @@
         </div>
       </section>
 
-      <!-- セクション2: バストカップ分布 -->
-      <section class="dist-section">
-        <div class="dist-section-header">
-          <div class="dist-section-title-wrap">
-            <span class="dist-badge is-cup">CUP SIZE</span>
-            <h3 class="dist-section-title">バストカップ分布</h3>
-            <span class="dist-section-hint">カップのバーをクリックすると該当する女優一覧を下部に表示します</span>
-          </div>
-          <div class="dist-cup-summary-text">
-            設定済み {{ distribution.cup_set_count }}名 / 未設定 {{ distribution.cup_unset_count }}名
-          </div>
-        </div>
-
-        <div class="dist-cup-card">
-          <div v-if="visibleCupItems.length === 0" class="dist-empty-msg">
-            表示対象のカップデータがありません
-          </div>
-          <div v-else class="dist-cup-chart">
-            <button
-              v-for="(c, idx) in visibleCupItems"
-              :key="`cup-${c.cup}`"
-              type="button"
-              class="dist-cup-col"
-              :class="{
-                'is-selected': isCupSelected(c.cup),
-                'is-unset': c.cup === '__UNSET__'
-              }"
-              :title="`${c.cup === '__UNSET__' ? '未設定' : c.cup + 'カップ'}: ${c.count}名 (${getCupSharePct(c.count)}%)`"
-              @click="selectCupBucket(c)"
-            >
-              <span class="dist-cup-count">{{ c.count }}</span>
-              <span class="dist-cup-bar-wrap">
-                <span
-                  class="dist-cup-bar"
-                  :style="getCupBarStyle(c, idx)"
-                ></span>
-              </span>
-              <span class="dist-cup-label">{{ c.cup === '__UNSET__' ? '未設定' : c.cup }}</span>
-              <span class="dist-cup-pct">{{ getCupSharePct(c.count) }}%</span>
-            </button>
-          </div>
-        </div>
-      </section>
-
-      <!-- セクション3: 選択バケットの該当女優ドリルダウン -->
+      <!-- 下段: 選択バケットの該当女優ドリルダウン -->
       <section ref="drilldownSection" class="dist-section dist-drilldown-section">
         <div v-if="!selection" class="dist-drilldown-placeholder">
           <b-icon pack="mdi" icon="cursor-default-click-outline" size="is-medium" />
           <div class="dist-placeholder-text">
-            上のグラフから<strong>評価★のバー</strong>または<strong>バストカップのバー</strong>をクリックすると、該当する女優一覧をここに表示します。
+            上のグラフから<strong>評価★のバー</strong>または<strong>バストカップ円グラフのスライス／凡例</strong>をクリックすると、該当する女優一覧をここに表示します。
           </div>
         </div>
 
@@ -332,6 +400,8 @@ export default {
       loading: false,
       hasLoadedOnce: false,
       showUnrated: false,
+      showDetailRatings: false,
+      hoveredCup: null,
       distribution: {
         total: 0,
         ratings: [],
@@ -427,6 +497,79 @@ export default {
     cupDenominator () {
       return this.showUnrated ? Math.max(1, this.distribution.total) : Math.max(1, this.distribution.cup_set_count)
     },
+    cupPieTotal () {
+      return this.visibleCupItems.reduce((sum, c) => sum + (c.count || 0), 0)
+    },
+    cupPieSlices () {
+      const items = this.visibleCupItems.filter(c => (c.count || 0) > 0)
+      const total = items.reduce((sum, c) => sum + c.count, 0)
+      if (total <= 0) return []
+
+      const cx = 100
+      const cy = 100
+      const outerR = 88
+      const innerR = 52
+      const setCount = Math.max(1, items.filter(c => c.cup !== '__UNSET__').length)
+      let setIdx = 0
+      let angle = -Math.PI / 2
+
+      return items.map(c => {
+        const frac = c.count / total
+        const sweep = frac * Math.PI * 2
+        const startAngle = angle
+        const endAngle = angle + sweep
+        const midAngle = startAngle + sweep / 2
+        angle = endAngle
+
+        let color = '#64748b'
+        if (c.cup !== '__UNSET__') {
+          const ratio = setCount > 1 ? setIdx / (setCount - 1) : 0.5
+          const hue = Math.round((190 + ratio * 235) % 360)
+          const light = setIdx % 2 === 0 ? 58 : 48
+          color = `hsl(${hue}, 78%, ${light}%)`
+          setIdx++
+        }
+
+        const isFullCircle = items.length === 1 || frac >= 0.9999
+        let path = ''
+        if (!isFullCircle) {
+          const x1 = cx + outerR * Math.cos(startAngle)
+          const y1 = cy + outerR * Math.sin(startAngle)
+          const x2 = cx + outerR * Math.cos(endAngle)
+          const y2 = cy + outerR * Math.sin(endAngle)
+          const x3 = cx + innerR * Math.cos(endAngle)
+          const y3 = cy + innerR * Math.sin(endAngle)
+          const x4 = cx + innerR * Math.cos(startAngle)
+          const y4 = cy + innerR * Math.sin(startAngle)
+          const largeArc = sweep > Math.PI ? 1 : 0
+          path = [
+            `M ${x1.toFixed(2)} ${y1.toFixed(2)}`,
+            `A ${outerR} ${outerR} 0 ${largeArc} 1 ${x2.toFixed(2)} ${y2.toFixed(2)}`,
+            `L ${x3.toFixed(2)} ${y3.toFixed(2)}`,
+            `A ${innerR} ${innerR} 0 ${largeArc} 0 ${x4.toFixed(2)} ${y4.toFixed(2)}`,
+            'Z'
+          ].join(' ')
+        }
+
+        const shortLabel = c.cup === '__UNSET__' ? '未設定' : `${c.cup}カップ`
+        return {
+          cup: c.cup,
+          count: c.count,
+          pct: (frac * 100).toFixed(1),
+          shortLabel,
+          label: shortLabel,
+          color,
+          midAngle,
+          isFullCircle,
+          path
+        }
+      })
+    },
+    activeCupPieInfo () {
+      const activeKey = this.hoveredCup || (this.selection && this.selection.type === 'cup' ? this.selection.cup : null)
+      if (!activeKey) return null
+      return this.cupPieSlices.find(s => s.cup === activeKey) || null
+    },
     topCupLabel () {
       const setCups = (this.distribution.cups || []).filter(c => c.cup !== '__UNSET__')
       if (!setCups.length) return '-'
@@ -520,6 +663,14 @@ export default {
     getCupSharePct (count) {
       if (!this.cupDenominator) return '0.0'
       return ((count / this.cupDenominator) * 100).toFixed(1)
+    },
+    getCupSliceTransform (slice) {
+      const isHighlighted = this.hoveredCup === slice.cup || this.isCupSelected(slice.cup)
+      if (!isHighlighted || slice.isFullCircle) return ''
+      const offset = 6
+      const dx = (Math.cos(slice.midAngle) * offset).toFixed(2)
+      const dy = (Math.sin(slice.midAngle) * offset).toFixed(2)
+      return `translate(${dx}, ${dy})`
     },
     getCupBarStyle (c, idx) {
       const h = c.count > 0 ? Math.max(6, (c.count / this.maxCupCount) * 100) : 0
@@ -1128,9 +1279,83 @@ export default {
   font-variant-numeric: tabular-nums;
 }
 
-/* カップ分布 縦棒グラフ */
-.dist-cup-summary-text {
+/* 上段2カラム概要レイアウト (左: 構成比サマリー / 右: カップ円グラフ) */
+.dist-overview-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 0.9rem;
+  align-items: stretch;
+}
+
+.dist-card-header-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.dist-card-title {
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: #f1f6fb;
+  margin: 0;
+}
+
+/* 個別評価 展開/折りたたみバー */
+.dist-accordion-bar {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  background: #141e28;
+  border: 1px solid #243343;
+  border-radius: 10px;
+  padding: 0.7rem 1rem;
+  color: #e6eef7;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.dist-accordion-bar:hover {
+  background: #192634;
+  border-color: #354d66;
+}
+
+.dist-accordion-bar.is-open {
+  border-color: rgba(0, 168, 225, 0.45);
+}
+
+.dist-accordion-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.dist-accordion-title {
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: #f1f6fb;
+}
+
+.dist-accordion-count {
+  font-size: 0.75rem;
+  color: #8ba3bc;
+}
+
+.dist-accordion-state {
   font-size: 0.78rem;
+  font-weight: 600;
+  color: #54c6f5;
+  white-space: nowrap;
+}
+
+/* カップ分布 円グラフ */
+.dist-cup-summary-text {
+  font-size: 0.75rem;
   color: #8ba3bc;
 }
 
@@ -1138,91 +1363,164 @@ export default {
   background: #141e28;
   border: 1px solid #243343;
   border-radius: 10px;
-  padding: 1rem 1rem 0.85rem;
-  overflow-x: auto;
-}
-
-.dist-cup-chart {
+  padding: 0.85rem 1rem;
   display: flex;
-  align-items: flex-end;
-  gap: 0.45rem;
-  min-height: 220px;
-  padding-top: 0.5rem;
+  flex-direction: column;
 }
 
-.dist-cup-col {
-  flex: 1 0 46px;
-  max-width: 72px;
+.dist-pie-layout {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  flex: 1;
+  min-height: 210px;
+}
+
+.dist-pie-svg-wrap {
+  position: relative;
+  width: 196px;
+  height: 196px;
+  flex-shrink: 0;
+}
+
+.dist-pie-svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.dist-pie-slice {
+  cursor: pointer;
+  stroke: #141e28;
+  stroke-width: 1.5;
+  transition: transform 0.18s ease, filter 0.15s ease, opacity 0.15s ease;
+}
+
+.dist-pie-slice.is-hovered,
+.dist-pie-slice.is-selected {
+  filter: brightness(1.16) drop-shadow(0 0 6px rgba(0, 168, 225, 0.45));
+  stroke: #ffffff;
+  stroke-width: 1.8;
+}
+
+.dist-pie-center {
+  position: absolute;
+  inset: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 0.3rem;
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  padding: 0.4rem 0.25rem;
-  cursor: pointer;
+  justify-content: center;
+  pointer-events: none;
+  text-align: center;
+}
+
+.dist-pie-center-sub {
+  font-size: 0.7rem;
+  color: #8ba3bc;
+  font-weight: 600;
+}
+
+.dist-pie-center-label {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: #f1f6fb;
+}
+
+.dist-pie-center-count {
+  font-size: 1.25rem;
+  font-weight: 800;
+  color: #ffffff;
+  line-height: 1.15;
+}
+
+.dist-pie-center-count span {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: #9cb3c9;
+  margin-left: 2px;
+}
+
+.dist-pie-center-pct {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #54c6f5;
+}
+
+.dist-pie-legend {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(122px, 1fr));
+  gap: 0.32rem;
+  max-height: 215px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.dist-pie-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  background: #0e161f;
+  border: 1px solid #223244;
+  border-radius: 6px;
+  padding: 0.28rem 0.45rem;
   color: inherit;
-  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+  font-size: 0.74rem;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
 }
 
-.dist-cup-col:hover {
-  background: rgba(255, 255, 255, 0.05);
-  border-color: #344a60;
-  transform: translateY(-2px);
+.dist-pie-legend-item:hover,
+.dist-pie-legend-item.is-hovered {
+  background: #1a2837;
+  border-color: #3a546f;
 }
 
-.dist-cup-col.is-selected {
+.dist-pie-legend-item.is-selected {
   background: rgba(0, 168, 225, 0.16);
   border-color: #00a8e1;
-  box-shadow: 0 0 12px rgba(0, 168, 225, 0.22);
 }
 
-.dist-cup-count {
-  font-size: 0.74rem;
+.dist-pie-legend-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.dist-pie-legend-cup {
   font-weight: 700;
-  color: #e6eef7;
-  font-variant-numeric: tabular-nums;
-}
-
-.dist-cup-bar-wrap {
-  width: 28px;
-  height: 145px;
-  background: #0d141c;
-  border-radius: 6px;
-  display: flex;
-  align-items: flex-end;
-  overflow: hidden;
-  border: 1px solid #1e2d3c;
-}
-
-.dist-cup-bar {
-  width: 100%;
-  border-radius: 5px 5px 0 0;
-  transition: height 0.3s ease, filter 0.15s ease;
-}
-
-.dist-cup-col:hover .dist-cup-bar,
-.dist-cup-col.is-selected .dist-cup-bar {
-  filter: brightness(1.18);
-}
-
-.dist-cup-label {
-  font-size: 0.82rem;
-  font-weight: 800;
   color: #f1f6fb;
   white-space: nowrap;
 }
 
-.dist-cup-col.is-unset .dist-cup-label {
-  font-size: 0.7rem;
-  color: #94a3b8;
+.dist-pie-legend-count {
+  margin-left: auto;
+  font-weight: 700;
+  color: #d6e3f0;
+  font-variant-numeric: tabular-nums;
 }
 
-.dist-cup-pct {
+.dist-pie-legend-pct {
   font-size: 0.68rem;
   color: #829ab3;
   font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 1080px) {
+  .dist-overview-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 600px) {
+  .dist-pie-layout {
+    flex-direction: column;
+  }
+  .dist-pie-legend {
+    width: 100%;
+  }
 }
 
 /* ドリルダウン（該当女優一覧） */
