@@ -835,6 +835,7 @@
             </div>
           </div>
 
+          <span class="time-display seek-time is-current">{{ formatTime(currentTime) }}</span>
           <input 
             type="range" 
             class="seek-bar" 
@@ -848,6 +849,7 @@
             @mousemove="updateThumbnail"
             @mouseleave="thumbnailStyle.display = 'none'"
           >
+          <span class="time-display seek-time is-total">{{ formatTime(duration) }}</span>
         </div>
 
         <div class="control-row button-row" @mousedown.stop>
@@ -864,9 +866,6 @@
             <button class="ctrl-btn" @click="onFastForward">
               <span class="material-icons">forward_10</span>
             </button>
-            <span class="time-display">
-              {{ formatTime(currentTime) }} / {{ formatTime(duration) }}
-            </span>
           </div>
 
           <div class="right-controls">
@@ -5230,22 +5229,18 @@ export default {
       if (!seekBar || !config || !this.duration) return;
 
       const rect = seekBar.getBoundingClientRect();
+      const parentEl = seekBar.closest('.vr-controls');
+      const parentRect = parentEl ? parentEl.getBoundingClientRect() : rect;
       let seekBarPosX = e.clientX - rect.left;
       seekBarPosX = Math.max(0, Math.min(seekBarPosX, rect.width));
-      
-      // --- はみ出し防止ロジックの追加 ---
-      const controlsPadding = 20;
-      const halfThumbWidth = config.width / 2;
-      let displayLeft = seekBarPosX;
 
-      // 左端の制限: 半分より左に行こうとしたら、左端（halfWidth）で止める
-      if (seekBarPosX < halfThumbWidth) {
-        displayLeft = halfThumbWidth + controlsPadding;
-      } 
-      // 右端の制限: 右端から半分より右に行こうとしたら、右端（width - halfWidth）で止める
-      else if (seekBarPosX > rect.width + controlsPadding - halfThumbWidth) {
-        displayLeft = rect.width + controlsPadding - halfThumbWidth;
-      }
+      // --- はみ出し防止ロジック ---
+      const halfThumbWidth = config.width / 2;
+      const barOffsetLeft = rect.left - parentRect.left;
+      let displayLeft = barOffsetLeft + seekBarPosX;
+      const minLeft = halfThumbWidth + 8;
+      const maxLeft = Math.max(minLeft, parentRect.width - halfThumbWidth - 8);
+      displayLeft = Math.max(minLeft, Math.min(displayLeft, maxLeft));
 
       this.hoverTime = parseFloat(seekBarPosX * this.duration / rect.width);
       console.log(`Mouse X: ${seekBarPosX}px, Hover Time: ${this.formatTime(this.hoverTime)}`);
@@ -5389,14 +5384,18 @@ export default {
 }
 
 /* シークバーの行 */
-.seek-bar-row { margin-bottom: 10px; }
+.seek-bar-row {
+  margin-bottom: 10px;
+  gap: 10px;
+}
 .seek-bar::-webkit-slider-thumb {
   -webkit-appearance: none;
   width: 16px;
   height: 16px;
 }
 .seek-bar {
-  width: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
   cursor: pointer;
   height: 4px;            /* 見た目の高さ */
   padding: 15px 0;        /* 上下に透明な余白を作り、クリック・ホバー判定を広げる */
@@ -5404,8 +5403,17 @@ export default {
 }
 
 /* ボタンの行 */
-.button-row { justify-content: space-between; }
-.left-controls, .right-controls { display: flex; align-items: center; gap: 10px; }
+.button-row {
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.left-controls, .right-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
 
 .ctrl-btn {
   background: transparent; /* 背景をスッキリさせる */
@@ -5434,11 +5442,16 @@ export default {
 }
 
 
-.time-display { font-size: 13px; font-family: monospace; }
+.time-display {
+  font-size: 13px;
+  font-family: monospace;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
 
 /* ボリュームバーを少しスリムに */
 .volume-bar {
-  width: 80px;
+  width: 68px;
   height: 4px;
   cursor: pointer;
   accent-color: #00e5ff; /* スライダーの色も合わせる */
