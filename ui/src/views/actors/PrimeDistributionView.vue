@@ -346,7 +346,7 @@
           <template v-else>
             <div
               class="dist-actor-grid"
-              :style="{ gridTemplateColumns: `repeat(${drilldownCols}, minmax(0, 1fr))` }"
+              :style="drilldownGridStyle"
             >
               <div v-for="actor in drilldownActors" :key="`dist-actor-${actor.id}`" class="dist-actor-cell">
                 <ActorCard :actor="actor" :showFace="showFace" :actorList="drilldownActors" />
@@ -433,18 +433,14 @@ export default {
       return JSON.stringify(f)
     },
     cardSize () {
-      return (this.$store.state.actorList && this.$store.state.actorList.filters && this.$store.state.actorList.filters.cardSize) || '2'
+      return (this.$store.state.actorList && this.$store.state.actorList.filters && this.$store.state.actorList.filters.cardSize) || '3'
     },
-    drilldownCols () {
-      const w = this.viewportWidth
-      const sz = String(this.cardSize)
-      if (w < 640) return sz === '1' ? 3 : 2
-      if (w < 960) return sz === '1' ? 4 : (sz === '2' ? 3 : 2)
-      if (w < 1280) return sz === '1' ? 6 : (sz === '2' ? 5 : (sz === '3' ? 4 : 3))
-      if (sz === '1') return 8
-      if (sz === '2') return 6
-      if (sz === '3') return 5
-      return 4
+    drilldownGridStyle () {
+      const widthMap = { '1': '135px', '2': '170px', '3': '210px', '4': '260px' }
+      const w = widthMap[String(this.cardSize)] || '210px'
+      return {
+        gridTemplateColumns: `repeat(auto-fill, ${w})`
+      }
     },
     displayStars () {
       return this.showUnrated ? [5, 4, 3, 2, 1, 0] : [5, 4, 3, 2, 1]
@@ -1670,7 +1666,8 @@ export default {
 
 .dist-actor-grid {
   display: grid;
-  gap: 0.75rem;
+  gap: 14px;
+  justify-content: start;
 }
 
 .dist-actor-cell {
