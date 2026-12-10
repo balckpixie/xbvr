@@ -879,6 +879,17 @@
               <span class="mode-badge">{{ viewMode === 'vr' ? 'VR' : 'Flat' }}</span>
             </button>
 
+            <!-- VR 投影方式切替ボタン (180 SBS / Fisheye 190) -->
+            <button
+              v-if="viewMode === 'vr'"
+              class="ctrl-btn mode-toggle-btn"
+              :class="{ 'is-active': vrProjectionMode === 'fisheye190' }"
+              @click.stop="toggleVrProjectionMode"
+              :title="vrProjectionMode === 'fisheye190' ? 'SBS 180° 表示に切替' : 'Fisheye 190° 表示に切替'"
+            >
+              <span class="mode-badge">{{ vrProjectionMode === 'fisheye190' ? 'F190' : '180' }}</span>
+            </button>
+
             <!-- 背面映像の表示切替ボタン -->
             <button
               v-if="viewMode === 'vr'"
@@ -1296,6 +1307,7 @@ export default {
       isRearVisible: true, // 初期状態は表示
       rearVisibleBeforeFaceTrack: null,
       viewMode: 'vr', // 'vr' | 'flat'
+      vrProjectionMode: '180_sbs', // '180_sbs' | 'fisheye190'
       mouseMoved: false,
       uiVisible: true,  // UIの表示状態
       uiTimer: null,    // 非表示用タイマー
@@ -4138,29 +4150,11 @@ export default {
 
       const material = new THREE.MeshBasicMaterial({ map: texture });
 
-      /**
-       * SBS映像の左半分をマッピングする共通関数
-       * @param {THREE.BufferGeometry} geometry - 対象のジオメトリ
-       * @param {boolean} isMirrored - 左右反転するかどうか
-       */
-      const applySBSUVMapping = (geometry, isMirrored = false) => {
-        const uvs = geometry.attributes.uv;
-        for (let i = 0; i < uvs.count; i++) {
-          let u = uvs.getX(i);
-          
-          // 反転フラグがtrueなら (1.0 - u)、通常なら u を使用
-          const targetU = isMirrored ? (1.0 - u) : u;
-          
-          // 左半分(0.0 - 0.5)の領域へマッピング
-          uvs.setX(i, targetU * 0.5);
-        }
-        uvs.needsUpdate = true;
-      };
-
       // --- 前面メッシュ (Front) ---
-      const frontGeom = new THREE.SphereGeometry(1000, 32, 24, Math.PI / 2, Math.PI);
+      const frontGeom = new THREE.SphereGeometry(1000, 64, 48, Math.PI / 2, Math.PI);
       frontGeom.scale(-1, 1, 1);
-      applySBSUVMapping(frontGeom, false);
+      frontGeom.userData.baseUv = new Float32Array(frontGeom.attributes.uv.array);
+      frontGeom.userData.isMirrored = false;
 
       this.vr.frontMesh = new THREE.Mesh(frontGeom, material);
       // rotation.y を 0（または消去）にすることで、デフォルトのカメラ正面と一致させます
@@ -4168,9 +4162,10 @@ export default {
       this.vr.scene.add(this.vr.frontMesh);
 
       // --- 背面メッシュ (Rear) ---
-      const rearGeom = new THREE.SphereGeometry(1000, 32, 24, (-1) * Math.PI / 2, Math.PI);
+      const rearGeom = new THREE.SphereGeometry(1000, 64, 48, (-1) * Math.PI / 2, Math.PI);
       rearGeom.scale(-1, 1, 1);
-      applySBSUVMapping(rearGeom, true);
+      rearGeom.userData.baseUv = new Float32Array(rearGeom.attributes.uv.array);
+      rearGeom.userData.isMirrored = true;
 
       this.vr.rearMesh = new THREE.Mesh(rearGeom, material);
       this.vr.rearMesh.rotation.y = 0;
@@ -4178,7 +4173,54 @@ export default {
       this.vr.scene.add(this.vr.rearMesh);
 
       this.vr.commonMaterial = material;
+      this.applyVrProjectionUVs(this.vrProjectionMode);
       this.startVideoFrameWatcher();
+    },
+
+    applyGeometryProjectionUV (geometry, projectionMode) {
+      if (!geometry || !geometry.attributes || !geometry.attributes.uv) return;
+      const uvs = geometry.attributes.uv;
+      const baseUv = geometry.userData && geometry.userData.baseUv;
+      const isMirrored = Boolean(geometry.userData && geometry.userData.isMirrored);
+
+      if (projectionMode === 'fisheye190') {
+        const pos = geometry.attributes.position;
+        const halfFovRad = (190 * Math.PI / 180) / 2;
+        for (let i = 0; i < pos.count; i++) {
+          const x = pos.getX(i);
+          const y = pos.getY(i);
+          const z = pos.getZ(i);
+          const r = Math.hypot(x, y, z) || 1;
+          // カメラ正面方向 (-1, 0, 0) を基準とし、背面メッシュは +X 対称にミラー
+          const dx = isMirrored ? (x / r) : (-x / r);
+          const dy = y / r;
+          const dz = -z / r;
+          const theta = Math.acos(Math.max(-1, Math.min(1, dx)));
+          const rho = Math.min(1.0, theta / halfFovRad);
+          const len2d = Math.hypot(dz, dy);
+          const nx = len2d > 1e-6 ? (dz / len2d) : 0;
+          const ny = len2d > 1e-6 ? (dy / len2d) : 0;
+          const eyeU = Math.max(0, Math.min(1, 0.5 + 0.5 * rho * nx));
+          const eyeV = Math.max(0, Math.min(1, 0.5 + 0.5 * rho * ny));
+          const targetU = isMirrored ? (1.0 - eyeU) : eyeU;
+          uvs.setXY(i, targetU * 0.5, eyeV);
+        }
+      } else if (baseUv) {
+        for (let i = 0; i < uvs.count; i++) {
+          const u = baseUv[i * 2];
+          const v = baseUv[i * 2 + 1];
+          const targetU = isMirrored ? (1.0 - u) : u;
+          uvs.setXY(i, targetU * 0.5, v);
+        }
+      }
+      uvs.needsUpdate = true;
+    },
+
+    applyVrProjectionUVs (projectionMode) {
+      if (!this.vr) return;
+      this.applyGeometryProjectionUV(this.vr.frontMesh && this.vr.frontMesh.geometry, projectionMode);
+      this.applyGeometryProjectionUV(this.vr.rearMesh && this.vr.rearMesh.geometry, projectionMode);
+      this.needsUpdate = true;
     },
 
     startVideoFrameWatcher() {
@@ -4207,6 +4249,10 @@ export default {
       this.isBuffering = false;
       // projection に応じて初期モードを自動判定
       this.viewMode = file.projection === 'flat' ? 'flat' : 'vr';
+      this.vrProjectionMode = (file.projection === 'fisheye190' || file.projection === 'fisheye')
+        ? 'fisheye190'
+        : '180_sbs';
+      this.applyVrProjectionUVs(this.vrProjectionMode);
 
       // 1. スプライトパラメータを計算して保持
       this.updateSpriteParams(file);
@@ -4232,6 +4278,12 @@ export default {
           this.handleResize();
         });
       }
+      this.handleMouseMove();
+    },
+
+    toggleVrProjectionMode() {
+      this.vrProjectionMode = this.vrProjectionMode === 'fisheye190' ? '180_sbs' : 'fisheye190';
+      this.applyVrProjectionUVs(this.vrProjectionMode);
       this.handleMouseMove();
     },
 
