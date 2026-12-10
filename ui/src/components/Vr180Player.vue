@@ -9,7 +9,7 @@
       @mouseleave="handleMouseLeave"
       @contextmenu.prevent
       >
-      <canvas v-show="viewMode === 'vr'" ref="vrCanvas" class="vr-canvas" :style="videoEnhanceStyle"></canvas>
+      <canvas v-show="viewMode === 'vr'" ref="vrCanvas" class="vr-canvas"></canvas>
       <canvas v-show="viewMode === 'vr' && isPoseDebug" ref="debugOverlayCanvas" class="vr-debug-overlay"></canvas>
 
       <!-- シングル/ダブルアングル用の独立操作オーバーレイ + スプリットバー -->
@@ -1322,6 +1322,10 @@ export default {
       isAutoEnhance: localStorage.getItem('xbvr_vrplayer_auto_enhance') === 'true',
       enhanceBrightness: 1.0,
       enhanceContrast: 1.0,
+      enhanceHighlightCompress: 0.0,
+      targetEnhanceBrightness: 1.0,
+      targetEnhanceContrast: 1.0,
+      targetEnhanceHighlightCompress: 0.0,
       autoEnhanceTimer: null,
       mouseMoved: false,
       uiVisible: true,  // UIの表示状態
@@ -1478,10 +1482,9 @@ export default {
       return `${this.totalZoomRatio.toFixed(2)}x`;
     },
     videoEnhanceStyle() {
-      if (!this.isAutoEnhance) return {};
+      if (!this.isAutoEnhance || this.viewMode !== 'flat') return {};
       return {
-        filter: `brightness(${this.enhanceBrightness.toFixed(3)}) contrast(${this.enhanceContrast.toFixed(3)})`,
-        transition: 'filter 0.35s ease'
+        filter: `brightness(${this.enhanceBrightness.toFixed(3)}) contrast(${this.enhanceContrast.toFixed(3)})`
       };
     },
     selectedTrackPane() {
@@ -4175,6 +4178,39 @@ export default {
       this.vr.videoTexture = texture;
 
       const material = new THREE.MeshBasicMaterial({ map: texture });
+      const enhanceUniforms = {
+        uEnhanceEnabled: { value: this.isAutoEnhance ? 1.0 : 0.0 },
+        uBrightness: { value: 1.0 },
+        uContrast: { value: 1.0 },
+        uHighlightCompress: { value: 0.0 }
+      };
+      this.vr.enhanceUniforms = enhanceUniforms;
+      material.onBeforeCompile = (shader) => {
+        shader.uniforms.uEnhanceEnabled = enhanceUniforms.uEnhanceEnabled;
+        shader.uniforms.uBrightness = enhanceUniforms.uBrightness;
+        shader.uniforms.uContrast = enhanceUniforms.uContrast;
+        shader.uniforms.uHighlightCompress = enhanceUniforms.uHighlightCompress;
+        shader.fragmentShader =
+          'uniform float uEnhanceEnabled;\n' +
+          'uniform float uBrightness;\n' +
+          'uniform float uContrast;\n' +
+          'uniform float uHighlightCompress;\n' +
+          shader.fragmentShader;
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <dithering_fragment>',
+          `
+          if (uEnhanceEnabled > 0.5) {
+            vec3 ec = gl_FragColor.rgb * uBrightness;
+            if (uHighlightCompress > 0.001) {
+              ec = ec / (vec3(1.0) + uHighlightCompress * max(ec - vec3(0.55), vec3(0.0)));
+            }
+            ec = (ec - 0.5) * uContrast + 0.5;
+            gl_FragColor.rgb = clamp(ec, 0.0, 1.0);
+          }
+          #include <dithering_fragment>
+          `
+        );
+      };
 
       // --- 前面メッシュ (Front) ---
       const frontGeom = new THREE.SphereGeometry(1000, 64, 48, Math.PI / 2, Math.PI);
@@ -4320,22 +4356,54 @@ export default {
       } catch (e) {
         // ignore storage errors
       }
+      if (this.vr && this.vr.enhanceUniforms) {
+        this.vr.enhanceUniforms.uEnhanceEnabled.value = this.isAutoEnhance ? 1.0 : 0.0;
+      }
       if (this.isAutoEnhance) {
         this.startAutoEnhanceLoop();
-        this.sampleAndUpdateAutoEnhance();
+        this.sampleAndUpdateAutoEnhance(true);
       } else {
         this.stopAutoEnhanceLoop();
         this.enhanceBrightness = 1.0;
         this.enhanceContrast = 1.0;
+        this.enhanceHighlightCompress = 0.0;
+        this.targetEnhanceBrightness = 1.0;
+        this.targetEnhanceContrast = 1.0;
+        this.targetEnhanceHighlightCompress = 0.0;
+        this.syncEnhanceUniforms();
       }
+      this.needsUpdate = true;
       this.handleMouseMove();
+    },
+
+    syncEnhanceUniforms() {
+      if (!this.vr || !this.vr.enhanceUniforms) return;
+      this.vr.enhanceUniforms.uBrightness.value = this.enhanceBrightness;
+      this.vr.enhanceUniforms.uContrast.value = this.enhanceContrast;
+      this.vr.enhanceUniforms.uHighlightCompress.value = this.enhanceHighlightCompress;
+    },
+
+    stepAutoEnhanceSmoothing() {
+      if (!this.isAutoEnhance) return false;
+      const alpha = 0.08;
+      const db = this.targetEnhanceBrightness - this.enhanceBrightness;
+      const dc = this.targetEnhanceContrast - this.enhanceContrast;
+      const dh = this.targetEnhanceHighlightCompress - this.enhanceHighlightCompress;
+      if (Math.abs(db) < 0.002 && Math.abs(dc) < 0.002 && Math.abs(dh) < 0.002) {
+        return false;
+      }
+      this.enhanceBrightness += db * alpha;
+      this.enhanceContrast += dc * alpha;
+      this.enhanceHighlightCompress += dh * alpha;
+      this.syncEnhanceUniforms();
+      return true;
     },
 
     startAutoEnhanceLoop() {
       if (this.autoEnhanceTimer) return;
       this.autoEnhanceTimer = setInterval(() => {
-        this.sampleAndUpdateAutoEnhance();
-      }, 500);
+        this.sampleAndUpdateAutoEnhance(false);
+      }, 1500);
     },
 
     stopAutoEnhanceLoop() {
@@ -4347,13 +4415,14 @@ export default {
       this._autoEnhanceCtx = null;
     },
 
-    sampleAndUpdateAutoEnhance() {
+    sampleAndUpdateAutoEnhance(force = false) {
       if (!this.isAutoEnhance) return;
       const video = this.$refs.vrVideo;
       if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
+      if (!force && (video.paused || video.ended)) return;
 
-      const sampleW = 64;
-      const sampleH = 36;
+      const sampleW = 32;
+      const sampleH = 18;
       if (!this._autoEnhanceCanvas) {
         const c = document.createElement('canvas');
         c.width = sampleW;
@@ -4364,24 +4433,33 @@ export default {
       const ctx = this._autoEnhanceCtx;
       if (!ctx) return;
 
-      const sx = 0;
-      const sw = this.viewMode === 'vr' ? Math.floor(video.videoWidth / 2) : video.videoWidth;
-      if (sw <= 0) return;
+      // VR時は左目の中央60%のみサンプリングし、Fisheye等の四隅黒枠による誤判定を防ぐ
+      const eyeW = this.viewMode === 'vr' ? Math.floor(video.videoWidth / 2) : video.videoWidth;
+      const marginX = this.viewMode === 'vr' ? 0.20 : 0.10;
+      const marginY = this.viewMode === 'vr' ? 0.20 : 0.10;
+      const sx = Math.floor(eyeW * marginX);
+      const sy = Math.floor(video.videoHeight * marginY);
+      const sw = Math.floor(eyeW * (1 - marginX * 2));
+      const sh = Math.floor(video.videoHeight * (1 - marginY * 2));
+      if (sw <= 0 || sh <= 0) return;
 
       try {
-        ctx.drawImage(video, sx, 0, sw, video.videoHeight, 0, 0, sampleW, sampleH);
+        ctx.drawImage(video, sx, sy, sw, sh, 0, 0, sampleW, sampleH);
         const data = ctx.getImageData(0, 0, sampleW, sampleH).data;
         const hist = new Uint32Array(256);
         let sum = 0;
+        let overexposedCount = 0;
         const total = sampleW * sampleH;
 
         for (let i = 0; i < data.length; i += 4) {
           const lum = Math.min(255, Math.max(0, Math.round(0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2])));
           hist[lum]++;
           sum += lum;
+          if (lum >= 238) overexposedCount++;
         }
 
         const mean = sum / total;
+        const overexposedRatio = overexposedCount / total;
         const p5Target = total * 0.05;
         const p95Target = total * 0.95;
         let acc = 0;
@@ -4403,26 +4481,41 @@ export default {
         // 真っ暗(トランジション等)なフレームでは過剰補正しない
         if (mean < 8) return;
 
-        // 目標平均輝度 128 付近に緩やかに寄せる
         let targetBrightness = 1.0;
-        if (mean < 118) {
-          targetBrightness = 1.0 + ((118 - mean) / 118) * 0.32;
-        } else if (mean > 175) {
-          targetBrightness = 1.0 - ((mean - 175) / 80) * 0.12;
-        }
-        targetBrightness = Math.max(0.90, Math.min(1.32, targetBrightness));
-
-        // ダイナミックレンジ(p95 - p5)が狭い低コントラスト映像を持ち上げる
-        const span = Math.max(40, p95 - p5);
         let targetContrast = 1.0;
-        if (span < 185) {
-          targetContrast = 1.0 + ((185 - span) / 185) * 0.30;
-        }
-        targetContrast = Math.max(0.95, Math.min(1.30, targetContrast));
+        let targetHighlightCompress = 0.0;
 
-        // 急激な明滅を抑える指数平滑化
-        this.enhanceBrightness = this.enhanceBrightness * 0.75 + targetBrightness * 0.25;
-        this.enhanceContrast = this.enhanceContrast * 0.75 + targetContrast * 0.25;
+        // 白飛び(高輝度飽和)の検出時は明るさ・コントラストを上げず、ハイライトを圧縮して抑える
+        if (overexposedRatio >= 0.04 || p95 >= 225) {
+          const severity = Math.min(1.0, Math.max(overexposedRatio / 0.25, (p95 - 220) / 35));
+          targetBrightness = Math.max(0.78, 0.96 - severity * 0.16);
+          targetContrast = Math.max(0.92, 0.98 - severity * 0.06);
+          targetHighlightCompress = 0.18 + severity * 0.37;
+        } else {
+          if (mean < 115) {
+            targetBrightness = 1.0 + ((115 - mean) / 115) * 0.28;
+          } else if (mean > 165) {
+            targetBrightness = 1.0 - ((mean - 165) / 90) * 0.15;
+          }
+          targetBrightness = Math.max(0.85, Math.min(1.28, targetBrightness));
+
+          const span = Math.max(40, p95 - p5);
+          if (span < 175) {
+            targetContrast = 1.0 + ((175 - span) / 175) * 0.22;
+          }
+          targetContrast = Math.max(0.95, Math.min(1.22, targetContrast));
+        }
+
+        this.targetEnhanceBrightness = targetBrightness;
+        this.targetEnhanceContrast = targetContrast;
+        this.targetEnhanceHighlightCompress = targetHighlightCompress;
+        if (force) {
+          this.enhanceBrightness = targetBrightness;
+          this.enhanceContrast = targetContrast;
+          this.enhanceHighlightCompress = targetHighlightCompress;
+          this.syncEnhanceUniforms();
+          this.needsUpdate = true;
+        }
       } catch (e) {
         // ignore tainted canvas or transient draw errors
       }
@@ -4940,6 +5033,9 @@ export default {
       // 1. 動画が一時停止中、かつカメラ操作（Controls）も動いていないなら描画をスキップ
       const video = this.$refs.vrVideo;
       const isVideoPlaying = video && !video.paused;
+      if (this.stepAutoEnhanceSmoothing()) {
+        this.needsUpdate = true;
+      }
 
       // 動画フレーム未更新かつカメラ静止時は重複 WebGL レンダリングをスキップ（高リフレッシュレート環境でのGPU負荷軽減）
       if (isVideoPlaying || this.needsUpdate) {
