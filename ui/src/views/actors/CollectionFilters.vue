@@ -11,6 +11,14 @@
         <button
           type="button"
           class="amz-enrich-all-btn"
+          title="複数の女優レコードを1つに統合（マージ）"
+          @click="showMergeModal = true"
+        >
+          女優統合
+        </button>
+        <button
+          type="button"
+          class="amz-enrich-all-btn"
           :disabled="enrichingAll"
           title="カップ・3サイズ未設定の女優をDMM/JAVDatabaseから一括補完"
           @click="enrichAllMissing"
@@ -554,17 +562,24 @@
         </b-field>
       </div>
     </div>
+
+    <MergeActorsModal
+      :active="showMergeModal"
+      @close="showMergeModal = false"
+      @merged="onActorsMerged"
+    />
   </aside>
 </template>
 
 <script>
 import SavedSearch from './SavedSearch'
+import MergeActorsModal from './MergeActorsModal.vue'
 import ky from 'ky'
 import { SCENE_GENRE_OPTIONS } from '@/components/SceneRatings'
 
 export default {
   name: 'CollectionFilters',
-  components: { SavedSearch },
+  components: { SavedSearch, MergeActorsModal },
   watch: {
     sceneTitle (val) {
       if ((this.sceneTitleInput || '').trim() !== val) {
@@ -595,6 +610,7 @@ export default {
       filteredSites: [],
       filteredAttributes: [],
       enrichingAll: false,
+      showMergeModal: false,
       ratingDrag: null,
       sceneTitleInput: (this.$store.state.actorList.filters && this.$store.state.actorList.filters.scene_title) || '',
       sceneIdInput: (this.$store.state.actorList.filters && this.$store.state.actorList.filters.scene_id) || '',
@@ -621,6 +637,10 @@ export default {
     }
   },
   methods: {
+    onActorsMerged () {
+      this.$store.dispatch('actorList/filters')
+      this.$store.dispatch('actorList/load', { offset: 0 })
+    },
     toggleSection (key) {
       this.sections[key] = !this.sections[key]
     },

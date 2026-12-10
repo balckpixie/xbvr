@@ -331,6 +331,14 @@
                             <actor-edit-image-button :actor="actor" />
                             <button
                               type="button"
+                              class="button is-small is-dark"
+                              title="他の女優をこの女優へ統合（マージ）"
+                              @click="showMergeModal = true"
+                            >
+                              <b-icon pack="mdi" icon="account-convert" size="is-small" />
+                            </button>
+                            <button
+                              type="button"
                               class="button is-small is-dark actor-delete-btn"
                               title="このActorを削除"
                               @click="deleteCurrentActor"
@@ -858,6 +866,13 @@
       </div>
     </div>
 
+    <MergeActorsModal
+      :active="showMergeModal"
+      :initialTarget="actor"
+      @close="showMergeModal = false"
+      @merged="onActorMerged"
+    />
+
     <button class="modal-close is-large" aria-label="close" @click="close"></button>
   </div>
 </template>
@@ -883,6 +898,7 @@ import DeleteButton from '../../components/DeleteButton'
 import SceneRatings from '../../components/SceneRatings'
 import FileThumbnailStrip from '../../components/FileThumbnailStrip'
 import Vr180Player from '../../components/Vr180Player'
+import MergeActorsModal from './MergeActorsModal.vue'
 
 export default {
   name: 'ActorCollectionDetails',
@@ -902,7 +918,8 @@ export default {
     DeleteButton,
     SceneRatings,
     FileThumbnailStrip,
-    Vr180Player
+    Vr180Player,
+    MergeActorsModal
   },
   data () {
     return {
@@ -949,6 +966,7 @@ export default {
       showDeleteActorModal: false,
       deleteActorMode: 'actor_only',
       deletingActor: false,
+      showMergeModal: false,
       galleryActionBusy: false
     }
   },
@@ -1324,6 +1342,20 @@ export default {
     closeDeleteActorModal () {
       if (this.deletingActor) return
       this.showDeleteActorModal = false
+    },
+    onActorMerged (res) {
+      if (res && res.actor && res.actor.id) {
+        this.$store.commit('actorList/updateActor', res.actor)
+        this.$store.commit('overlay/showActorCollectionDetails', {
+          actor: res.actor,
+          actorList: this.$store.state.overlay.actorcollection.actorList
+        })
+      }
+      this.$store.dispatch('actorList/filters')
+      this.$store.dispatch('actorList/load', { offset: 0 })
+      if (typeof this.loadActorScenes === 'function') {
+        this.loadActorScenes()
+      }
     },
     async confirmDeleteActor () {
       if (!this.actor || !this.actor.id || this.deletingActor) return
