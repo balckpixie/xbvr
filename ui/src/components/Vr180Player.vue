@@ -1007,8 +1007,8 @@
 <script>
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
-import { detectBestFace, detectBestMouth, detectBustByPose, detectBustTopByPose, detectUpperBodyByPose, detectTorsoByPose, detectBodyByPose, detectVzoneByPose, getForwardLeanCupMultiplier, mergeHeadAndBustBoxes, mergeHeadAndVzoneBoxes, extractFaceEmbedding, compareFaceEmbeddings } from '@/utils/faceTracker';
-import { detectBestBust, detectBestVzone, detectBestBustAndVzone, buildTorsoFromOnnx } from '@/utils/bustTracker';
+import { detectBestFace, detectBestMouth, detectBustByPose, detectBustTopByPose, detectUpperBodyByPose, detectTorsoByPose, detectBodyByPose, detectVzoneByPose, getForwardLeanCupMultiplier, mergeHeadAndBustBoxes, mergeHeadAndVzoneBoxes, extractFaceEmbedding, compareFaceEmbeddings, warmupFaceTrackerModels } from '@/utils/faceTracker';
+import { detectBestBust, detectBestVzone, detectBestBustAndVzone, buildTorsoFromOnnx, warmupBustTrackerModel } from '@/utils/bustTracker';
 import { VisualRoiTracker } from '@/utils/roiTracker';
 import { calculateTileHeight, parseThumbnailParams } from '@/utils/thumbnailSprite';
 
@@ -1604,9 +1604,15 @@ export default {
     if (this.isAutoEnhance) {
       this.startAutoEnhanceLoop();
     }
+    this.scheduleTrackingModelWarmup();
   },
 
   beforeDestroy() {
+    if (this._trackingWarmupTimer) {
+      clearTimeout(this._trackingWarmupTimer);
+      this._trackingWarmupTimer = null;
+    }
+    this._trackingWarmupCancelled = true;
     this.stopAutoEnhanceLoop();
     window.removeEventListener('resize', this.handleResize);
     if (this.resizeObserver) this.resizeObserver.disconnect();
@@ -1620,6 +1626,40 @@ export default {
   },
 
   methods: {
+    scheduleTrackingModelWarmup() {
+      this._trackingWarmupCancelled = false;
+      if (!this.faceTrackCanvas && typeof document !== 'undefined') {
+        this.faceTrackCanvas = document.createElement('canvas');
+        this.faceTrackCanvas.width = 480;
+        this.faceTrackCanvas.height = 360;
+        this.faceTrackCtx = this.faceTrackCanvas.getContext('2d', { willReadFrequently: true });
+      }
+      if (!this.faceEmbedCanvas && typeof document !== 'undefined') {
+        this.faceEmbedCanvas = document.createElement('canvas');
+        this.faceEmbedCanvas.width = 640;
+        this.faceEmbedCanvas.height = 480;
+        this.faceEmbedCtx = this.faceEmbedCanvas.getContext('2d', { willReadFrequently: true });
+      }
+      if (this._trackingWarmupTimer) {
+        clearTimeout(this._trackingWarmupTimer);
+      }
+      // 動画の初期ロード・初回フレーム描画が落ち着いたアイドル時間にAIモデルを段階的に事前ウォームアップ
+      this._trackingWarmupTimer = setTimeout(async () => {
+        this._trackingWarmupTimer = null;
+        if (this._trackingWarmupCancelled) return;
+        try {
+          await warmupFaceTrackerModels();
+        } catch (_) {
+          // ignore
+        }
+        if (this._trackingWarmupCancelled || !this.aiUseOnnx) return;
+        try {
+          await warmupBustTrackerModel();
+        } catch (_) {
+          // ignore
+        }
+      }, 1200);
+    },
     dispose() {
       cancelAnimationFrame(this.vr.animationId);
       const video = this.$refs.vrVideo;

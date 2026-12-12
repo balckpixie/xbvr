@@ -4,6 +4,7 @@ const MODEL_SIZE = 320
 const BREAST_EXPOSED_CLASS_ID = 3 // NudeNet v3: "FEMALE_BREAST_EXPOSED"
 
 let sessionPromise = null
+let warmupPromise = null
 let activeProvider = null
 let webgpuFailed = false
 let padCanvas = null
@@ -676,4 +677,46 @@ export function buildTorsoFromOnnx (bustRes, vzoneRes, lastCenter = null, avoidC
     candidates: sortedCandidates,
     source: 'onnx'
   }
+}
+
+function yieldBustWarmup (delayMs = 200) {
+  return new Promise(resolve => {
+    setTimeout(() => {
+      if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(() => resolve(), { timeout: 600 })
+      } else {
+        resolve()
+      }
+    }, delayMs)
+  })
+}
+
+/**
+ * 追従モード初回開始時のカクツキを防ぐため、ONNXセッション生成と
+ * 初回WebGPU/WASMシェーダーコンパイル用のダミー推論をバックグラウンドで事前完了させる。
+ */
+export function warmupBustTrackerModel () {
+  if (warmupPromise) return warmupPromise
+  warmupPromise = (async () => {
+    try {
+      const session = await getBustSession()
+      if (!session) return
+      if (!padCanvas && typeof document !== 'undefined') {
+        padCanvas = document.createElement('canvas')
+        padCanvas.width = MODEL_SIZE
+        padCanvas.height = MODEL_SIZE
+        padCtx = padCanvas.getContext('2d', { willReadFrequently: true })
+        inputBuffer = new Float32Array(3 * MODEL_SIZE * MODEL_SIZE)
+      }
+      await yieldBustWarmup(200)
+      const inputName = session.inputNames && session.inputNames[0]
+      if (!inputName) return
+      const dummyBuffer = new Float32Array(3 * MODEL_SIZE * MODEL_SIZE)
+      const tensor = new ort.Tensor('float32', dummyBuffer, [1, 3, MODEL_SIZE, MODEL_SIZE])
+      await session.run({ [inputName]: tensor })
+    } catch (_) {
+      // ignore warmup errors
+    }
+  })()
+  return warmupPromise
 }

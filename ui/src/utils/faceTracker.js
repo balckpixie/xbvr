@@ -4,6 +4,7 @@ let visionPromise = null
 let detectorPromise = null
 let posePromise = null
 let embedderPromise = null
+let warmupPromise = null
 let cropCanvas = null
 let cropCtx = null
 let poseCropCanvas = null
@@ -1965,4 +1966,79 @@ export async function extractBodyCropsFromImage (imageSource, options = {}) {
   }
 
   return candidates
+}
+
+function yieldToIdle (delayMs = 180) {
+  return new Promise(resolve => {
+    setTimeout(() => {
+      if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+        window.requestIdleCallback(() => resolve(), { timeout: 600 })
+      } else {
+        resolve()
+      }
+    }, delayMs)
+  })
+}
+
+function createWarmupCanvas () {
+  if (typeof document === 'undefined') return null
+  const c = document.createElement('canvas')
+  c.width = 64
+  c.height = 64
+  const ctx = c.getContext('2d')
+  if (ctx) {
+    ctx.fillStyle = '#000000'
+    ctx.fillRect(0, 0, 64, 64)
+  }
+  return c
+}
+
+/**
+ * 追従モードの初回起動時カクツキを防ぐため、MediaPipe WASM・各モデルのロードおよび
+ * 初回GPUシェーダーコンパイル用のダミー推論をアイドル時間に段階的に事前実行する。
+ */
+export function warmupFaceTrackerModels () {
+  if (warmupPromise) return warmupPromise
+  warmupPromise = (async () => {
+    const dummy = createWarmupCanvas()
+    try {
+      await getVision()
+    } catch (_) {
+      return
+    }
+
+    await yieldToIdle(180)
+    try {
+      const detector = await getFaceDetector()
+      if (detector && dummy) {
+        await yieldToIdle(80)
+        detector.detect(dummy)
+      }
+    } catch (_) {
+      // ignore warmup errors
+    }
+
+    await yieldToIdle(220)
+    try {
+      const landmarker = await getPoseLandmarker()
+      if (landmarker && dummy) {
+        await yieldToIdle(80)
+        landmarker.detect(dummy)
+      }
+    } catch (_) {
+      // ignore warmup errors
+    }
+
+    await yieldToIdle(220)
+    try {
+      const embedder = await getImageEmbedder()
+      if (embedder && dummy) {
+        await yieldToIdle(80)
+        embedder.embed(dummy)
+      }
+    } catch (_) {
+      // ignore warmup errors
+    }
+  })()
+  return warmupPromise
 }
