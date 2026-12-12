@@ -581,9 +581,20 @@ func applyActorListFilters(tx *gorm.DB, r RequestActorList) *gorm.DB {
 	}
 
 	// Custom Black（女優ジャンルタグ検索）
+	bustTypeTags := []string{"爆乳", "美乳", "やわ乳", "乳首", "美乳輪"}
 	for _, t := range r.Tags {
 		tag := strings.TrimSpace(t.OrElse(""))
 		if tag == "" {
+			continue
+		}
+		if tag == "__UNSET_BUST__" {
+			var notLikeClauses []string
+			var args []interface{}
+			for _, bt := range bustTypeTags {
+				notLikeClauses = append(notLikeClauses, "actors.genre_tags NOT LIKE ?")
+				args = append(args, "%\""+bt+"\"%")
+			}
+			tx = tx.Where("(actors.genre_tags IS NULL OR TRIM(actors.genre_tags) = '' OR ("+strings.Join(notLikeClauses, " AND ")+"))", args...)
 			continue
 		}
 		if strings.HasPrefix(tag, "!") {

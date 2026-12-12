@@ -187,7 +187,7 @@
             :class="{ 'is-selected': tags.includes(tag) }"
             @click="toggleActorTag(tag)"
           >
-            {{ tag }}
+            {{ tag === '__UNSET_BUST__' ? '未設定' : tag }}
           </button>
         </div>
       </div>
@@ -615,7 +615,7 @@ export default {
       sceneTitleInput: (this.$store.state.actorList.filters && this.$store.state.actorList.filters.scene_title) || '',
       sceneIdInput: (this.$store.state.actorList.filters && this.$store.state.actorList.filters.scene_id) || '',
       sceneSearchTimer: null,
-      bustGenreOptions: ['爆乳', '美乳', 'やわ乳', '乳首', '美乳輪'],
+      bustGenreOptions: ['爆乳', '美乳', 'やわ乳', '乳首', '美乳輪', '__UNSET_BUST__'],
       actorGenreOptions: ['美少女', 'お姉さん', '人妻', '癒し', 'エロ', 'グラマー', '肉感', 'ハーフ', '欧米'],
       sceneGenreOptions: SCENE_GENRE_OPTIONS,
       sections: {
@@ -883,7 +883,14 @@ export default {
       if (this.tags.includes(tag)) {
         this.tags = this.tags.filter(t => t !== tag)
       } else {
-        this.tags = [...this.tags, tag]
+        let next = [...this.tags]
+        if (tag === '__UNSET_BUST__') {
+          next = next.filter(t => !this.bustGenreOptions.includes(t))
+        } else if (this.bustGenreOptions.includes(tag)) {
+          next = next.filter(t => t !== '__UNSET_BUST__')
+        }
+        next.push(tag)
+        this.tags = next
       }
     },
     toggleSceneTag (tag) {

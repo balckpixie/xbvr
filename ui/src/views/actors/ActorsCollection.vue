@@ -136,7 +136,7 @@ export default {
       tags.forEach(tag => {
         chips.push({
           key: `genre-${tag}`,
-          label: `タグ: ${tag}`,
+          label: tag === '__UNSET_BUST__' ? 'バストタイプ: 未設定' : `タグ: ${tag}`,
           clear: () => {
             this.$set(f, 'tags', tags.filter(t => t !== tag))
             this.reloadFilters(true)

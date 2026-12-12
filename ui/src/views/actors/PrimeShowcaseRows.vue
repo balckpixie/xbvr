@@ -314,15 +314,24 @@ export default {
     },
     visibleRecentActors () {
       if (!this.selectedTags.length) return this.recentActors
+      const bustTypeTags = ['爆乳', '美乳', 'やわ乳', '乳首', '美乳輪']
       return this.recentActors.filter(actor => {
-        if (!actor || !actor.genre_tags) return false
-        try {
-          const parsed = typeof actor.genre_tags === 'string' ? JSON.parse(actor.genre_tags) : actor.genre_tags
-          if (!Array.isArray(parsed)) return false
-          return this.selectedTags.every(t => parsed.includes(t))
-        } catch (e) {
-          return false
+        if (!actor) return false
+        let parsed = []
+        if (actor.genre_tags) {
+          try {
+            const p = typeof actor.genre_tags === 'string' ? JSON.parse(actor.genre_tags) : actor.genre_tags
+            if (Array.isArray(p)) parsed = p
+          } catch (e) {
+            parsed = []
+          }
         }
+        return this.selectedTags.every(t => {
+          if (t === '__UNSET_BUST__') {
+            return !bustTypeTags.some(bt => parsed.includes(bt))
+          }
+          return parsed.includes(t)
+        })
       })
     }
   },
