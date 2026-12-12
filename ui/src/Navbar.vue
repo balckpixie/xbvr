@@ -105,13 +105,13 @@
             <b-button
               size="is-small"
               :type="serverStatus.macAddress ? 'is-info is-light' : 'is-light'"
-              :loading="isSendingWol"
+              :loading="isSendingWol || serverStatus.wolState === 'waking'"
               :disabled="!serverStatus.macAddress"
               @click="sendWol"
-              :title="serverStatus.macAddress ? `WOLで起動 (${serverStatus.macAddress})` : 'オプション > サーバ / WOL でMACアドレスを設定してください'"
+              :title="wolButtonTooltip"
             >
               <b-icon pack="mdi" icon="power" size="is-small" />
-              <span>WOL</span>
+              <span>{{ serverStatus.wolState === 'waking' ? '起動中' : 'WOL' }}</span>
             </b-button>
           </p>
         </div>
@@ -135,11 +135,16 @@ export default {
         host: '',
         macAddress: '',
         statusPort: 0,
-        status: 'unconfigured'
+        status: 'unconfigured',
+        wolState: 'idle',
+        wolPacketsSent: 0,
+        wolPingAttempts: 0,
+        wolMessage: ''
       },
       storageVolumes: [],
       isFetchingStatus: false,
       isSendingWol: false,
+      prevWolState: 'idle',
       statusPollTimer: null,
       fastPollTimer: null,
       fastPollRemaining: 0
@@ -197,11 +202,13 @@ export default {
       return 'is-success'
     },
     serverStatusText () {
+      if (this.serverStatus.wolState === 'waking') return '起動中...'
       if (this.serverStatus.status === 'online') return '稼働中'
       if (this.serverStatus.status === 'offline') return '停止中'
       return '未設定'
     },
     serverStatusDotClass () {
+      if (this.serverStatus.wolState === 'waking') return 'is-waking'
       if (this.serverStatus.status === 'online') return 'is-online'
       if (this.serverStatus.status === 'offline') return 'is-offline'
       return 'is-unconfigured'
@@ -211,7 +218,20 @@ export default {
         return 'オプション > サーバ / WOL でホストを設定してください（クリックで更新）'
       }
       const portInfo = this.serverStatus.statusPort > 0 ? `:${this.serverStatus.statusPort}` : ' (Ping)'
-      return `監視先: ${this.serverStatus.host}${portInfo}（クリックで更新）`
+      const base = `監視先: ${this.serverStatus.host}${portInfo}（クリックで更新）`
+      if (this.serverStatus.wolMessage) {
+        return `${base}\n${this.serverStatus.wolMessage}`
+      }
+      return base
+    },
+    wolButtonTooltip () {
+      if (!this.serverStatus.macAddress) {
+        return 'オプション > サーバ / WOL でMACアドレスを設定してください'
+      }
+      if (this.serverStatus.wolState === 'waking' && this.serverStatus.wolMessage) {
+        return this.serverStatus.wolMessage
+      }
+      return `WOLで起動 (${this.serverStatus.macAddress}) ※複数回送信＋PING確認`
     }
   },
   methods: {
@@ -232,7 +252,27 @@ export default {
       try {
         const data = await ky.get('/api_custom/server/status').json()
         if (data && data.server) {
-          this.serverStatus = data.server
+          const nextWolState = data.server.wolState || 'idle'
+          if (this.prevWolState === 'waking' && nextWolState === 'online') {
+            this.$buefy.toast.open({
+              message: data.server.wolMessage || 'サーバの起動をPINGで確認しました',
+              type: 'is-success',
+              duration: 5000
+            })
+          } else if (this.prevWolState === 'waking' && nextWolState === 'timeout') {
+            this.$buefy.toast.open({
+              message: data.server.wolMessage || 'PINGによる起動確認がタイムアウトしました',
+              type: 'is-warning',
+              duration: 6000
+            })
+          }
+          this.prevWolState = nextWolState
+          this.serverStatus = Object.assign({
+            wolState: 'idle',
+            wolPacketsSent: 0,
+            wolPingAttempts: 0,
+            wolMessage: ''
+          }, data.server)
         }
         if (data && Array.isArray(data.storage)) {
           this.storageVolumes = data.storage
@@ -248,9 +288,18 @@ export default {
       this.isSendingWol = true
       try {
         const res = await ky.post('/api_custom/server/wol', { json: {} }).json()
+        if (res && res.wolState === 'waking') {
+          this.prevWolState = 'waking'
+          this.serverStatus = Object.assign({}, this.serverStatus, {
+            wolState: 'waking',
+            wolPacketsSent: res.packetsSent || 0,
+            wolMessage: res.message || ''
+          })
+        }
         this.$buefy.toast.open({
           message: (res && res.message) || 'WOLマジックパケットを送信しました',
-          type: 'is-success'
+          type: 'is-info',
+          duration: 4000
         })
         this.startFastPoll()
       } catch (e) {
@@ -276,11 +325,12 @@ export default {
       if (this.fastPollTimer) {
         clearInterval(this.fastPollTimer)
       }
-      this.fastPollRemaining = 10
-      this.fastPollTimer = setInterval(() => {
-        this.fetchSystemStatus()
+      this.fastPollRemaining = 25
+      this.fastPollTimer = setInterval(async () => {
+        await this.fetchSystemStatus()
         this.fastPollRemaining -= 1
-        if (this.fastPollRemaining <= 0 || this.serverStatus.status === 'online') {
+        const doneWaking = this.serverStatus.wolState !== 'waking'
+        if (this.fastPollRemaining <= 0 || (doneWaking && (this.serverStatus.status === 'online' || this.serverStatus.wolState === 'timeout'))) {
           clearInterval(this.fastPollTimer)
           this.fastPollTimer = null
         }
@@ -309,6 +359,7 @@ export default {
     this.fetchSystemStatus()
     this.statusPollTimer = setInterval(this.fetchSystemStatus, 15000)
     this.$root.$on('custom-server-updated', this.fetchSystemStatus)
+    this.$root.$on('custom-server-wol-started', this.startFastPoll)
   },
   beforeDestroy () {
     if (this.statusPollTimer) {
@@ -318,6 +369,7 @@ export default {
       clearInterval(this.fastPollTimer)
     }
     this.$root.$off('custom-server-updated', this.fetchSystemStatus)
+    this.$root.$off('custom-server-wol-started', this.startFastPoll)
   }
 }
 </script>
@@ -383,6 +435,12 @@ export default {
 
   .status-dot.is-offline {
     background-color: #f14668;
+  }
+
+  .status-dot.is-waking {
+    background-color: #ffdd57;
+    box-shadow: 0 0 6px rgba(255, 221, 87, 0.85);
+    animation: pulse 1s infinite;
   }
 
   .status-dot.is-unconfigured {

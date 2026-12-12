@@ -75,8 +75,8 @@
           <section>
             <p class="is-size-7 has-text-grey">
               タイトルバーのWOL起動ボタンと起動ステータス表示に使用します。<br/>
-              ・MACアドレスを登録するとタイトルバーからWOLマジックパケットを送信できます（例: <code>AA:BB:CC:DD:EE:FF</code>）。<br/>
-              ・ホスト / IPアドレスを登録すると起動ステータス（オンライン / オフライン）を監視します。<br/>
+              ・MACアドレスを登録するとタイトルバーからWOLマジックパケットを複数回送信できます（例: <code>AA:BB:CC:DD:EE:FF</code>）。<br/>
+              ・ホスト / IPアドレスを登録すると起動ステータス（オンライン / オフライン）を監視し、WOL送信後に PING で起動確認および未応答時の自動再送（最大60秒）を行います。<br/>
               ・監視ポートに <code>0</code> を指定した場合は ICMP Ping で確認し、<code>445</code> (SMB) や <code>22</code> (SSH) 等を指定した場合は TCP 接続で確認します。
             </p>
           </section>
@@ -163,10 +163,14 @@ export default {
           json: {
             macAddress: this.macAddress,
             broadcastAddress: this.broadcastAddress,
-            wolPort: Number(this.wolPort) || 9
+            wolPort: Number(this.wolPort) || 9,
+            host: this.host
           }
         }).json()
-        this.$buefy.toast.open({ message: res.message || 'WOLマジックパケットを送信しました', type: 'is-success' })
+        this.$buefy.toast.open({ message: res.message || 'WOLマジックパケットを送信しました', type: 'is-info', duration: 4000 })
+        if (res && res.wolState === 'waking') {
+          this.$root.$emit('custom-server-wol-started')
+        }
       } catch (e) {
         let msg = 'WOL送信に失敗しました'
         if (e.response) {
