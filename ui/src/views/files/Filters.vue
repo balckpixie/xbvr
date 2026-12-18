@@ -109,6 +109,17 @@
               </b-dropdown-item>
           </b-dropdown>
         </div>
+        <div class="column is-narrow">
+          <label class="label">&nbsp;</label>
+          <b-button
+            type="is-primary"
+            icon-pack="mdi"
+            icon-left="auto-fix"
+            @click="$emit('open-batch-match')"
+          >
+            一括マッチング
+          </b-button>
+        </div>
       </div>
     </section>
   </div>
