@@ -78,6 +78,45 @@
       </div>
     </section>
 
+    <!-- 2.5. 新着作品 -->
+    <section v-if="loadingRows.new_scene || newSceneActors.length > 0" class="prime-row-section">
+      <div class="prime-row-header">
+        <div class="prime-row-title-wrap">
+          <span class="prime-row-badge is-new-scene">NEW SCENE</span>
+          <h3 class="prime-row-title">新着作品</h3>
+          <span class="prime-row-sub">直近で作品が登録されたActor（最大50件）</span>
+        </div>
+        <div v-if="!loadingRows.new_scene" class="prime-row-nav-btns">
+          <button type="button" class="prime-row-arrow-sm" @click="scrollRow('new_scene', -1)" title="前へ">&#9664;</button>
+          <button type="button" class="prime-row-arrow-sm" @click="scrollRow('new_scene', 1)" title="次へ">&#9654;</button>
+        </div>
+      </div>
+      <div v-if="loadingRows.new_scene" class="prime-row-loading-viewport">
+        <div class="prime-row-track is-loading-track">
+          <div v-for="n in skeletonCount" :key="`new-scene-skel-${n}`" class="prime-row-card-item prime-skeleton-card" :style="rowCardStyle">
+            <div class="prime-skeleton-poster"></div>
+            <div class="prime-skeleton-footer">
+              <div class="prime-skeleton-line is-title"></div>
+              <div class="prime-skeleton-line is-sub"></div>
+            </div>
+          </div>
+        </div>
+        <div class="prime-loading-overlay">
+          <b-icon pack="mdi" icon="loading" custom-class="mdi-spin" size="is-small" />
+          <span>取得中...</span>
+        </div>
+      </div>
+      <div v-else class="prime-row-viewport">
+        <button type="button" class="prime-edge-btn is-left" @click="scrollRow('new_scene', -1)" aria-label="Previous">&#10094;</button>
+        <div ref="newSceneTrack" class="prime-row-track">
+          <div v-for="actor in newSceneActors" :key="`new_scene-${actor.id}`" class="prime-row-card-item" :style="rowCardStyle">
+            <ActorCard :actor="actor" :showFace="showFace" :actorList="newSceneActors" />
+          </div>
+        </div>
+        <button type="button" class="prime-edge-btn is-right" @click="scrollRow('new_scene', 1)" aria-label="Next">&#10095;</button>
+      </div>
+    </section>
+
     <!-- 3. ランキング：総合 -->
     <section v-if="loadingRows.rank_overall || (overallRankingRow && overallRankingRow.actors.length > 0)" class="prime-row-section">
       <div class="prime-row-header">
@@ -263,11 +302,12 @@ export default {
     }
   },
   data () {
-    const initialLoading = { pickup: true, new: true }
+    const initialLoading = { pickup: true, new: true, new_scene: true }
     RANKING_DEFS.forEach(def => { initialLoading[def.key] = true })
     return {
       pickupActors: [],
       newActors: [],
+      newSceneActors: [],
       rankingRows: RANKING_DEFS.map(def => ({ ...def, actors: [] })),
       recentActors: [],
       loadingRows: initialLoading,
@@ -401,6 +441,7 @@ export default {
       const reqId = ++this.showcaseRequestId
       this.$set(this.loadingRows, 'pickup', true)
       this.$set(this.loadingRows, 'new', true)
+      this.$set(this.loadingRows, 'new_scene', true)
       RANKING_DEFS.forEach(def => {
         this.$set(this.loadingRows, def.key, true)
       })
@@ -429,6 +470,9 @@ export default {
         }),
         fetchRow('new', { sort: 'added_desc', limit: 50 }, (actors) => {
           this.newActors = actors
+        }),
+        fetchRow('new_scene', { sort: 'scene_added_desc', min_count: 1, limit: 50 }, (actors) => {
+          this.newSceneActors = actors
         }),
         ...RANKING_DEFS.map((def, idx) =>
           fetchRow(def.key, { sort: def.sort, limit: 50 }, (actors) => {
@@ -459,6 +503,7 @@ export default {
 
       this.pickupActors = this.pickupActors.map(mergeActor)
       this.newActors = this.newActors.map(mergeActor)
+      this.newSceneActors = this.newSceneActors.map(mergeActor)
       this.rankingRows = this.rankingRows.map(row => ({
         ...row,
         actors: Array.isArray(row.actors) ? row.actors.map(mergeActor) : []
@@ -484,6 +529,8 @@ export default {
         el = this.$refs.pickupTrack
       } else if (key === 'new') {
         el = this.$refs.newTrack
+      } else if (key === 'new_scene') {
+        el = this.$refs.newSceneTrack
       } else if (key === 'recent') {
         el = this.$refs.recentTrack
       } else {
@@ -542,6 +589,10 @@ export default {
 
 .prime-row-badge.is-new {
   background: #10b981;
+}
+
+.prime-row-badge.is-new-scene {
+  background: #8b5cf6;
 }
 
 .prime-row-badge.is-ranking {
