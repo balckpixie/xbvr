@@ -345,9 +345,7 @@ const ALLOWED_RENAME_SUFFIXES = new Set([
   'lrf', 'tbf', 'rlf', 'btf',
   '180', '360', '180f', '360eac',
   'fisheye', 'fisheye190', 'rf52',
-  'alpha',
-  '4k', '5k', '6k', '7k', '8k',
-  '60fps', '30fps'
+  'alpha'
 ])
 
 function splitFilenameExt (filename) {
@@ -361,25 +359,27 @@ function splitFilenameExt (filename) {
 
 function getSceneNoFromBase (input) {
   if (!input) return ''
-  // IPVR-001-1.mp4
-  const m1 = input.match(/([a-zA-Z]{2,6}-(\d{3,6})-([a-zA-Z0-9]{1}))/)
-  if (m1 && m1[3]) {
-    return m1[3]
+  // ① 明示的なパート表記 (例: 489155.com@SIVR-530.PART1_8K -> "1")
+  const mPart = input.match(/(?:^|[\s._-])(?:part|pt|cd|disc|disk)[\s._-]*(\d{1,2})(?:$|[\s._-])/i)
+  if (mPart && mPart[1]) {
+    return mPart[1].replace(/^0+/, '') || ''
   }
-  // 4k2.com@juvr00208_3_8k.mp4
-  const m2 = input.match(/([a-zA-Z0-9]{2,9}(-|_)(\d{1,6}))/)
-  if (m2 && m2[3]) {
-    const m2Sub = m2[3].match(/([a-zA-Z0-9]{1})/)
-    if (m2Sub && m2Sub[1]) {
-      return m2Sub[1]
-    }
+  // ② ハイフン付き品番の直後の枝番 (例: IPVR-001-1 -> "1")
+  const mHyphen = input.match(/[a-zA-Z]{2,8}-\d{2,6}[-_.]([a-zA-Z0-9])(?:$|[\s._-])/i)
+  if (mHyphen && mHyphen[1]) {
+    return mHyphen[1]
   }
-  const lastChar = input.slice(-1)
-  if (/^\d$/.test(lastChar)) {
-    if (m2 && m2[1] && input.endsWith(m2[1])) {
-      return ''
+  // ③ ハイフンなし品番の直後の _数字 (例: 4k2.com@juvr00208_3_8k -> "3")
+  const mCompact = input.match(/[a-zA-Z]{2,8}\d{3,6}_(\d{1,2})(?:$|[\s._-])/i)
+  if (mCompact && mCompact[1]) {
+    return mCompact[1].replace(/^0+/, '') || ''
+  }
+  // ④ 品番の末尾数字そのものではない場合のみ、末尾1文字の数字を返す
+  if (!/[a-zA-Z]{2,8}-?\d{2,6}$/i.test(input)) {
+    const lastChar = input.slice(-1)
+    if (/^\d$/.test(lastChar)) {
+      return lastChar
     }
-    return lastChar
   }
   return ''
 }

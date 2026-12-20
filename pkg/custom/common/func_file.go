@@ -54,24 +54,22 @@ func ResetProjection(fileId uint, projection string) models.Scene {
 	return scene
 }
 
-func RenameFileBySceneID(scene models.Scene, file models.File) models.Scene {
-
-	extension := filepath.Ext(file.Filename)
-	sceneNo := GetSceneNo(file)
+func BuildSceneIDFilename(sceneID string, filename string) string {
+	extension := filepath.Ext(filename)
+	sceneNo := GetSceneNo(models.File{Filename: filename})
 	if len(sceneNo) > 0 {
 		sceneNo = "-" + sceneNo
 	}
-	// 許可キーワード（すべて小文字）
+	// 投影方式など再生に必要な許可キーワード（すべて小文字）
+	// 解像度 (4k〜8k) や FPS (30fps/60fps) はファイル名から除外する
 	allowed := map[string]bool{
 		"sbs": true, "lr": true, "ou": true, "tb": true, "rl": true, "bt": true,
 		"lrf": true, "tbf": true, "rlf": true, "btf": true,
 		"180": true, "360": true, "180f": true, "360eac": true,
 		"fisheye": true, "fisheye190": true, "rf52": true,
 		"alpha": true,
-		"4k":    true, "5k": true, "6k": true, "7k": true, "8k": true,
-		"60fps": true, "30fps": true,
 	}
-	baseName := strings.TrimSuffix(file.Filename, extension)
+	baseName := strings.TrimSuffix(filename, extension)
 	suffix := ""
 	if idx := strings.Index(baseName, "_"); idx != -1 {
 		// アンダースコア以降を取り出して、アンダースコアで分割
@@ -88,7 +86,11 @@ func RenameFileBySceneID(scene models.Scene, file models.File) models.Scene {
 		}
 	}
 
-	newFileName := sanitizeFilename(fmt.Sprintf("%s%s%s%s", scene.SceneID, sceneNo, suffix, extension))
+	return sanitizeFilename(fmt.Sprintf("%s%s%s%s", sceneID, sceneNo, suffix, extension))
+}
+
+func RenameFileBySceneID(scene models.Scene, file models.File) models.Scene {
+	newFileName := BuildSceneIDFilename(scene.SceneID, file.Filename)
 
 	db, _ := models.GetDB()
 	defer db.Close()
@@ -238,47 +240,36 @@ func RenameFileNoDuplicate(filePath, newFileName string) (renamedFileName string
 	return newFileName, nil
 }
 
+var (
+	reExplicitPart = regexp.MustCompile(`(?i)(?:^|[\s._-])(?:part|pt|cd|disc|disk)[\s._-]*(\d{1,2})(?:$|[\s._-])`)
+	reHyphenPart   = regexp.MustCompile(`(?i)[a-zA-Z]{2,8}-\d{2,6}[-_.]([a-zA-Z0-9])(?:$|[\s._-])`)
+	reCompactPart  = regexp.MustCompile(`(?i)[a-zA-Z]{2,8}\d{3,6}_(\d{1,2})(?:$|[\s._-])`)
+	reEndsWithCode = regexp.MustCompile(`(?i)[a-zA-Z]{2,8}-?\d{2,6}$`)
+)
+
 func GetSceneNo(file models.File) string {
-
 	base := filepath.Base(file.Filename)
-	input := base[:len(base)-len(filepath.Ext(base))]
+	input := strings.TrimSuffix(base, filepath.Ext(base))
 
-	// 正規表現パターンに一致する部分を検索
-	//IPVR-001-1.mp4
-	pattern := `([a-zA-Z]{2,6}-(\d{3,6})-([a-zA-Z0-9]{1}))`
-	re := regexp.MustCompile(pattern)
-	matches := re.FindStringSubmatch(input)
-	if len(matches) > 0 {
-		if len(matches[3]) > 0 {
-			return matches[3]
-		}
+	// ① 明示的なパート表記 (例: 489155.com@SIVR-530.PART1_8K -> "1", CD2 -> "2")
+	if matches := reExplicitPart.FindStringSubmatch(input); len(matches) > 1 && matches[1] != "" {
+		return strings.TrimLeft(matches[1], "0")
 	}
 
-	//4k2.com@juvr00208_3_8k.mp4
-	pattern = `([a-zA-Z0-9]{2,9}(-|_)(\d{1,6}))`
-	re = regexp.MustCompile(pattern)
-	matches = re.FindStringSubmatch(input)
-
-	if len(matches) > 0 {
-		// matchedPart := matches[1]  // 最初のサブマッチンググループ: ([a-zA-Z0-9]{2,6}-\d{2,6})
-		nextPart := matches[3]
-		secondPattern := `([a-zA-Z0-9]{1})`
-		re2 := regexp.MustCompile(secondPattern)
-		matches2 := re2.FindStringSubmatch(nextPart)
-		if len(matches2) > 0 {
-			return matches2[1]
-		}
+	// ② ハイフン付き品番の直後の枝番 (例: IPVR-001-1 -> "1", SIVR-530_2 -> "2")
+	if matches := reHyphenPart.FindStringSubmatch(input); len(matches) > 1 && matches[1] != "" {
+		return matches[1]
 	}
 
-	// ④ 一致しない場合は、文字列の最後の１文字を返す（ただし数字の場合のみ）
-	if len(input) > 0 {
+	// ③ ハイフンなし品番の直後の _数字 (例: 4k2.com@juvr00208_3_8k -> "3")
+	if matches := reCompactPart.FindStringSubmatch(input); len(matches) > 1 && matches[1] != "" {
+		return strings.TrimLeft(matches[1], "0")
+	}
+
+	// ④ 品番の末尾数字そのものではない場合のみ、末尾1文字の数字を返す
+	if len(input) > 0 && !reEndsWithCode.MatchString(input) {
 		lastChar := input[len(input)-1:]
 		if _, err := strconv.Atoi(lastChar); err == nil {
-			if len(matches) > 0 {
-				if areEqualBackwards(input, matches[1]) {
-					return ""
-				}
-			}
 			return lastChar
 		}
 	}
