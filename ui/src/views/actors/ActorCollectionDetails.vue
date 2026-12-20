@@ -192,18 +192,17 @@
                       </div>
                     </div>
                   </div>
-                  <div v-if="currentPlayingFile" class="player-playing-file-row">
-                    <span class="tag player-playing-tag" :title="currentPlayingFile.filename">
-                      <b-icon pack="mdi" icon="play" size="is-small" class="mr-1" />
-                      Playing: {{ currentPlayingFile.filename }}
-                    </span>
-                  </div>
                 </div>
               </div>
 
-              <!-- 下段タブスイッチャー (Gallery / Player) -->
+              <!-- 下段タブスイッチャー (左: 再生中ファイル / 中央: Gallery・Player / 右: ダブルアングル・Hide Detail) -->
               <div class="media-switcher-bar">
-                <div class="media-switcher-spacer"></div>
+                <div class="media-switcher-left">
+                  <span v-if="currentPlayingFile" class="tag player-playing-tag" :title="currentPlayingFile.filename">
+                    <b-icon pack="mdi" icon="play" size="is-small" class="mr-1" />
+                    <span class="player-playing-text">{{ currentPlayingFile.filename }}</span>
+                  </span>
+                </div>
                 <div class="media-switcher-group">
                   <button
                     type="button"
@@ -2118,8 +2117,8 @@ export default {
 .actor-collection-modal {
   width: 97vw;
   max-width: 97vw;
-  height: 95vh;
-  max-height: 95vh;
+  height: 96vh;
+  max-height: 96vh;
   display: flex;
   flex-direction: row;
   align-items: stretch;
@@ -2134,7 +2133,7 @@ export default {
   display: flex;
   flex-direction: column;
   height: 100%;
-  padding: 0.75rem 1rem;
+  padding: 0.45rem 0.7rem;
   overflow: hidden;
   border-radius: 0;
 }
@@ -2144,8 +2143,8 @@ export default {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding-right: 0.5rem;
-  gap: 0.5rem;
+  padding-right: 0.4rem;
+  gap: 0.3rem;
 }
 
 .left-pane-stage {
@@ -2161,11 +2160,11 @@ export default {
   height: 100%;
   display: flex;
   flex-direction: column;
-  gap: 0.45rem;
+  gap: 0.25rem;
   background: #181a20;
   border: 1px solid #353945;
   border-radius: 8px;
-  padding: 0.5rem;
+  padding: 0.3rem;
 }
 
 .player-empty-state {
@@ -2181,28 +2180,34 @@ export default {
 .media-switcher-bar {
   flex-shrink: 0;
   display: grid;
-  grid-template-columns: 1fr auto 1fr;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items: center;
-  gap: 0.5rem;
+  gap: 0.4rem;
+}
+
+.media-switcher-left {
+  display: flex;
+  align-items: center;
+  min-width: 0;
 }
 
 .media-switcher-right {
   display: flex;
   justify-content: flex-end;
   align-items: center;
-  gap: 0.45rem;
+  gap: 0.35rem;
 }
 
 .detail-toggle-btn {
   display: inline-flex;
   align-items: center;
-  gap: 0.3rem;
-  padding: 6px 12px;
-  border-radius: 8px;
+  gap: 0.25rem;
+  padding: 4px 10px;
+  border-radius: 7px;
   border: 1px solid #4b5563;
   background: #232732;
   color: #e5e7eb;
-  font-size: 0.8rem;
+  font-size: 0.76rem;
   font-weight: 600;
   cursor: pointer;
   transition: all 0.15s ease;
@@ -2233,23 +2238,23 @@ export default {
 .media-switcher-group {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px;
+  gap: 3px;
+  padding: 2px;
   background: #1b1e25;
   border: 1px solid #353945;
-  border-radius: 10px;
+  border-radius: 8px;
 }
 
 .media-switch-btn {
   display: inline-flex;
   align-items: center;
-  gap: 0.4rem;
-  padding: 6px 20px;
-  border-radius: 7px;
+  gap: 0.35rem;
+  padding: 4px 15px;
+  border-radius: 6px;
   border: none;
   background: transparent;
   color: #9ca3af;
-  font-size: 0.85rem;
+  font-size: 0.8rem;
   font-weight: 600;
   cursor: pointer;
   transition: all 0.15s ease;
@@ -2624,14 +2629,20 @@ export default {
 .player-playing-tag {
   max-width: 100%;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  background: #272a34 !important;
+  background: #232732 !important;
   color: #d1d5db !important;
   border: 1px solid #353945;
   font-size: 0.72rem;
   height: auto;
-  padding: 0.2rem 0.55rem;
+  padding: 0.22rem 0.55rem;
+  display: inline-flex;
+  align-items: center;
+}
+
+.player-playing-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .play-all-btn.is-active {
