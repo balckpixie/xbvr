@@ -2,7 +2,7 @@
   <div>
     <div class="container is-fluid">
       <div>
-        <Filters @open-batch-match="showBatchMatch = true"/>
+        <Filters @open-batch-match="showBatchMatch = true" @open-duplicates="showDuplicates = true"/>
       </div>
       <div class="columns">
         <div class="column">
@@ -14,6 +14,7 @@
     <SceneMatch v-if="showMatchOverlay"/>
     <CreateScene v-if="showCreateOverlay"/>
     <BatchSceneMatch :active="showBatchMatch" @close="showBatchMatch = false"/>
+    <DuplicateFilesModal :active="showDuplicates" @close="showDuplicates = false"/>
   </div>
 </template>
 
@@ -24,13 +25,15 @@ import Player from './Player'
 import SceneMatch from './SceneMatch'
 import CreateScene from './CreateScene'
 import BatchSceneMatch from './BatchSceneMatch'
+import DuplicateFilesModal from './DuplicateFilesModal'
 
 export default {
   name: 'Files',
-  components: { Filters, List, Player, SceneMatch, CreateScene, BatchSceneMatch },
+  components: { Filters, List, Player, SceneMatch, CreateScene, BatchSceneMatch, DuplicateFilesModal },
   data () {
     return {
-      showBatchMatch: false
+      showBatchMatch: false,
+      showDuplicates: false
     }
   },
   computed: {

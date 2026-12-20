@@ -39,6 +39,7 @@ type RequestFileList struct {
 	Framerates  []optional.String `json:"framerates"`
 	Bitrates    []optional.String `json:"bitrates"`
 	Filename    optional.String   `json:"filename"`
+	VideoOnly   optional.Bool     `json:"videoOnly"`
 }
 
 type FilesResource struct{}
@@ -120,6 +121,10 @@ func (i FilesResource) listFiles(req *restful.Request, resp *restful.Response) {
 		tx = tx.Where("files.scene_id != 0")
 	case "unmatched":
 		tx = tx.Where("files.scene_id = 0")
+	}
+
+	if r.VideoOnly.OrElse(false) {
+		tx = tx.Where("files.type = ?", "video")
 	}
 
 	// Resolution

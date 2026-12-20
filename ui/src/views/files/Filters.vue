@@ -14,6 +14,17 @@
             <b-radio-button v-model="fileState" native-value="unmatched">
               <span>{{$t("Unmatched")}}</span>
             </b-radio-button>
+            <p class="control ml-2">
+              <b-button
+                :type="videoOnly ? 'is-info' : 'is-light'"
+                icon-pack="mdi"
+                icon-left="video-outline"
+                title="動画ファイルのみ表示"
+                @click="videoOnly = !videoOnly"
+              >
+                動画のみ
+              </b-button>
+            </p>
           </b-field>
         </div>
         <div class="column is-one-fifth">
@@ -111,14 +122,24 @@
         </div>
         <div class="column is-narrow">
           <label class="label">&nbsp;</label>
-          <b-button
-            type="is-primary"
-            icon-pack="mdi"
-            icon-left="auto-fix"
-            @click="$emit('open-batch-match')"
-          >
-            一括マッチング
-          </b-button>
+          <div class="buttons mb-0">
+            <b-button
+              type="is-primary"
+              icon-pack="mdi"
+              icon-left="auto-fix"
+              @click="$emit('open-batch-match')"
+            >
+              一括マッチング
+            </b-button>
+            <b-button
+              type="is-warning is-light"
+              icon-pack="mdi"
+              icon-left="file-multiple-outline"
+              @click="$emit('open-duplicates')"
+            >
+              重複ファイル検出
+            </b-button>
+          </div>
         </div>
       </div>
     </section>
@@ -187,6 +208,15 @@ export default {
       },
       set (value) {
         this.$store.state.files.filters.state = value
+        this.$store.dispatch('files/load')
+      }
+    },
+    videoOnly: {
+      get () {
+        return !!this.$store.state.files.filters.videoOnly
+      },
+      set (value) {
+        this.$store.state.files.filters.videoOnly = !!value
         this.$store.dispatch('files/load')
       }
     },

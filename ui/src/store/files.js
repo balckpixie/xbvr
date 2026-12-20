@@ -6,6 +6,7 @@ const state = {
   filters: {
     sort: '',
     state: 'unmatched',
+    videoOnly: false,
     createdDate: [],
     resolutions: [],
     framerates: [],
