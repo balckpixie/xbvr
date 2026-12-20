@@ -436,11 +436,14 @@ export default {
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow: hidden;
   padding: 0.9rem 1rem;
 }
 
 .dup-toolbar {
+  flex-shrink: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -460,19 +463,25 @@ export default {
 }
 
 .dup-groups-scroll {
-  flex: 1;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 0.85rem;
-  padding-right: 2px;
+  overflow-x: hidden;
+  display: block;
+  padding-right: 4px;
 }
 
 .dup-group-card {
   border: 1px solid #cbd5e1;
   border-radius: 8px;
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: visible;
   background: #ffffff;
+  margin-bottom: 0.85rem;
+}
+
+.dup-group-card:last-child {
+  margin-bottom: 0;
 }
 
 .dup-group-head {
