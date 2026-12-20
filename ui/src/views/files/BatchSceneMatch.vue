@@ -171,6 +171,15 @@
                 <td class="batch-filename-cell">
                   <div class="batch-filename" :title="row.file.filename">{{ row.file.filename }}</div>
                   <div class="batch-filepath" :title="row.file.path">{{ row.file.path }}</div>
+                  <div
+                    v-if="row.matchedScene && row.matchedScene.scene_id"
+                    class="batch-renamed-preview"
+                    :class="{ 'is-unchanged': getRenamedFilename(row) === row.file.filename }"
+                    :title="`変更後: ${getRenamedFilename(row)}`"
+                  >
+                    <b-icon pack="mdi" icon="arrow-right-bottom" size="is-small" class="batch-renamed-icon" />
+                    <span>{{ getRenamedFilename(row) }}</span>
+                  </div>
                 </td>
                 <td style="white-space: nowrap; font-size: 0.82rem;">
                   {{ formatDateTime(row.file.created_time) }}
@@ -331,6 +340,83 @@ function normalizeId (str) {
   return String(str || '').toUpperCase().replace(/[^A-Z0-9]/g, '')
 }
 
+const ALLOWED_RENAME_SUFFIXES = new Set([
+  'sbs', 'lr', 'ou', 'tb', 'rl', 'bt',
+  'lrf', 'tbf', 'rlf', 'btf',
+  '180', '360', '180f', '360eac',
+  'fisheye', 'fisheye190', 'rf52',
+  'alpha',
+  '4k', '5k', '6k', '7k', '8k',
+  '60fps', '30fps'
+])
+
+function splitFilenameExt (filename) {
+  const s = String(filename || '')
+  const dotIdx = s.lastIndexOf('.')
+  if (dotIdx <= 0) {
+    return { base: s, ext: '' }
+  }
+  return { base: s.slice(0, dotIdx), ext: s.slice(dotIdx) }
+}
+
+function getSceneNoFromBase (input) {
+  if (!input) return ''
+  // IPVR-001-1.mp4
+  const m1 = input.match(/([a-zA-Z]{2,6}-(\d{3,6})-([a-zA-Z0-9]{1}))/)
+  if (m1 && m1[3]) {
+    return m1[3]
+  }
+  // 4k2.com@juvr00208_3_8k.mp4
+  const m2 = input.match(/([a-zA-Z0-9]{2,9}(-|_)(\d{1,6}))/)
+  if (m2 && m2[3]) {
+    const m2Sub = m2[3].match(/([a-zA-Z0-9]{1})/)
+    if (m2Sub && m2Sub[1]) {
+      return m2Sub[1]
+    }
+  }
+  const lastChar = input.slice(-1)
+  if (/^\d$/.test(lastChar)) {
+    if (m2 && m2[1] && input.endsWith(m2[1])) {
+      return ''
+    }
+    return lastChar
+  }
+  return ''
+}
+
+function computeRenamedFilename (filename, sceneId) {
+  if (!filename || !sceneId) return ''
+  const { base, ext } = splitFilenameExt(filename)
+  let sceneNo = getSceneNoFromBase(base)
+  if (sceneNo) {
+    sceneNo = '-' + sceneNo
+  }
+
+  let suffix = ''
+  const underIdx = base.indexOf('_')
+  if (underIdx !== -1) {
+    const parts = base.slice(underIdx + 1).split('_')
+    const validParts = parts.filter(p => ALLOWED_RENAME_SUFFIXES.has(p.toLowerCase()))
+    if (validParts.length > 0) {
+      suffix = '_' + validParts.join('_')
+    }
+  }
+
+  const raw = `${sceneId}${sceneNo}${suffix}${ext}`.replace(/[\\/:*?"<>|]/g, '-')
+  const splitOut = splitFilenameExt(raw)
+  let nameOnly = splitOut.base
+  let outExt = splitOut.ext
+  const maxBaseLen = 90 - 4
+  const chars = Array.from(nameOnly)
+  if (chars.length > maxBaseLen) {
+    nameOnly = chars.slice(0, maxBaseLen).join('')
+  }
+  if (!outExt) {
+    outExt = '.mp4'
+  }
+  return nameOnly + outExt
+}
+
 export default {
   name: 'BatchSceneMatch',
   props: {
@@ -430,6 +516,10 @@ export default {
         return '/img/120x/' + u.replace('://', ':/')
       }
       return u
+    },
+    getRenamedFilename (row) {
+      if (!row || !row.file || !row.matchedScene || !row.matchedScene.scene_id) return ''
+      return computeRenamedFilename(row.file.filename, row.matchedScene.scene_id)
     },
     isScoreAccepted (row) {
       if (!row || !row.matchedScene) return false
@@ -798,6 +888,33 @@ export default {
   font-size: 0.72rem;
   color: #64748b;
   word-break: break-all;
+}
+
+.batch-renamed-preview {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 0.25rem;
+  margin-top: 0.25rem;
+  padding: 0.14rem 0.42rem;
+  border-radius: 4px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1d4ed8;
+  font-size: 0.76rem;
+  font-weight: 600;
+  word-break: break-all;
+}
+
+.batch-renamed-preview.is-unchanged {
+  background: #f1f5f9;
+  border-color: #e2e8f0;
+  color: #64748b;
+  font-weight: 500;
+}
+
+.batch-renamed-icon {
+  flex-shrink: 0;
+  margin-top: 1px;
 }
 
 .batch-thumb {
