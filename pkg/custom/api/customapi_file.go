@@ -304,6 +304,16 @@ func buildDeleteReason(keep, del DuplicateFileItem) string {
 	return "削除推奨（重複ファイル）"
 }
 
+func isDifferentMatchedScene(a, b DuplicateFileItem) bool {
+	return a.SceneID > 0 && b.SceneID > 0 && a.SceneID != b.SceneID
+}
+
+func hasDifferentExplicitPart(nameA, nameB string) bool {
+	partA := strings.ToUpper(customcommon.GetSceneNo(models.File{Filename: nameA}))
+	partB := strings.ToUpper(customcommon.GetSceneNo(models.File{Filename: nameB}))
+	return partA != "" && partB != "" && partA != partB
+}
+
 func detectDuplicateFileGroups(items []DuplicateFileItem) ResponseDuplicateFiles {
 	n := len(items)
 	if n < 2 {
@@ -315,7 +325,7 @@ func detectDuplicateFileGroups(items []DuplicateFileItem) ResponseDuplicateFiles
 
 	uf := newDupUF(n)
 
-	// 1. Exact file size match (and duration compatible if both known)
+	// 1. Exact file size match (same scene or at least one unmatched, and duration compatible if both known)
 	bySize := make(map[int64][]int, n)
 	for i, it := range items {
 		if it.Size > 0 {
@@ -329,6 +339,9 @@ func detectDuplicateFileGroups(items []DuplicateFileItem) ResponseDuplicateFiles
 		for i := 0; i < len(idxs); i++ {
 			for j := i + 1; j < len(idxs); j++ {
 				a, b := items[idxs[i]], items[idxs[j]]
+				if isDifferentMatchedScene(a, b) {
+					continue
+				}
 				if a.Duration > 0 && b.Duration > 0 && !durationsClose(a.Duration, b.Duration, 3.0, 0.02) {
 					continue
 				}
@@ -337,7 +350,7 @@ func detectDuplicateFileGroups(items []DuplicateFileItem) ResponseDuplicateFiles
 		}
 	}
 
-	// 2. Identical filename (different directories) with similar size (<= 5%)
+	// 2. Identical filename (different directories) with similar size (<= 5%) or close duration
 	byName := make(map[string][]int, n)
 	for i, it := range items {
 		key := strings.ToLower(strings.TrimSpace(it.Filename))
@@ -352,6 +365,9 @@ func detectDuplicateFileGroups(items []DuplicateFileItem) ResponseDuplicateFiles
 		for i := 0; i < len(idxs); i++ {
 			for j := i + 1; j < len(idxs); j++ {
 				a, b := items[idxs[i]], items[idxs[j]]
+				if isDifferentMatchedScene(a, b) {
+					continue
+				}
 				if sizeDiffRatio(a.Size, b.Size) <= 0.05 || (a.Duration > 0 && b.Duration > 0 && durationsClose(a.Duration, b.Duration, 3.0, 0.02)) {
 					uf.union(idxs[i], idxs[j], "同名ファイル重複", "high")
 				}
@@ -359,7 +375,7 @@ func detectDuplicateFileGroups(items []DuplicateFileItem) ResponseDuplicateFiles
 		}
 	}
 
-	// 3. Same matched scene_id with close duration (avoids grouping Part1 & Part2)
+	// 3. Same matched scene_id with very close duration (avoids grouping Part A & Part B)
 	byScene := make(map[uint][]int)
 	for i, it := range items {
 		if it.SceneID > 0 {
@@ -373,7 +389,10 @@ func detectDuplicateFileGroups(items []DuplicateFileItem) ResponseDuplicateFiles
 		for i := 0; i < len(idxs); i++ {
 			for j := i + 1; j < len(idxs); j++ {
 				a, b := items[idxs[i]], items[idxs[j]]
-				if durationsClose(a.Duration, b.Duration, 4.0, 0.02) {
+				if hasDifferentExplicitPart(a.Filename, b.Filename) {
+					continue
+				}
+				if durationsClose(a.Duration, b.Duration, 3.0, 0.005) {
 					uf.union(idxs[i], idxs[j], "同一シーン・再生時間一致", "high")
 				}
 			}
@@ -395,34 +414,16 @@ func detectDuplicateFileGroups(items []DuplicateFileItem) ResponseDuplicateFiles
 		for i := 0; i < len(idxs); i++ {
 			for j := i + 1; j < len(idxs); j++ {
 				a, b := items[idxs[i]], items[idxs[j]]
-				if durationsClose(a.Duration, b.Duration, 5.0, 0.03) || a.Duration <= 0 || b.Duration <= 0 {
-					uf.union(idxs[i], idxs[j], "同一品番・画質違い/重複", "medium")
+				if isDifferentMatchedScene(a, b) {
+					continue
 				}
-			}
-		}
-	}
-
-	// 5. Sliding window by duration: very close duration (<= 3s) AND very close file size (<= 3%)
-	durOrder := make([]int, 0, n)
-	for i, it := range items {
-		if it.Duration > 30 && it.Size > 0 {
-			durOrder = append(durOrder, i)
-		}
-	}
-	sort.Slice(durOrder, func(i, j int) bool {
-		return items[durOrder[i]].Duration < items[durOrder[j]].Duration
-	})
-	for i := 0; i < len(durOrder); i++ {
-		idxA := durOrder[i]
-		a := items[idxA]
-		for j := i + 1; j < len(durOrder); j++ {
-			idxB := durOrder[j]
-			b := items[idxB]
-			if b.Duration-a.Duration > 3.0 {
-				break
-			}
-			if sizeDiffRatio(a.Size, b.Size) <= 0.03 {
-				uf.union(idxA, idxB, "サイズ・再生時間が酷似", "high")
+				if a.Duration > 0 && b.Duration > 0 {
+					if durationsClose(a.Duration, b.Duration, 5.0, 0.03) {
+						uf.union(idxs[i], idxs[j], "同一品番・画質違い/重複", "medium")
+					}
+				} else if sizeDiffRatio(a.Size, b.Size) <= 0.05 {
+					uf.union(idxs[i], idxs[j], "同一品番・サイズ近似", "medium")
+				}
 			}
 		}
 	}

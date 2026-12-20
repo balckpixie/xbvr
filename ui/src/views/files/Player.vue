@@ -74,6 +74,10 @@ export default {
 </script>
 
 <style scoped>
+  .modal {
+    z-index: 60;
+  }
+
   .video-js {
     margin: 0 auto;
   }

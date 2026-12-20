@@ -43,6 +43,27 @@ func TestDetectDuplicateFileGroups(t *testing.T) {
 			Size: 6_500_000_000, Duration: 2500, VideoWidth: 7680, VideoHeight: 3840,
 			SceneID: 30, SceneCode: "URVRSP-633", CreatedTime: t0,
 		},
+		// Unrelated scenes with nearly identical size & duration -> must NOT be grouped as duplicate
+		{
+			ID: 7, Filename: "SIVR-479-3_8k.mp4", Path: "M:\\video", Type: "video",
+			Size: 7_390_000_000, Duration: 1822, VideoWidth: 8192, VideoHeight: 4096,
+			SceneID: 40, SceneCode: "SIVR-479", CreatedTime: t0,
+		},
+		{
+			ID: 8, Filename: "IPVR-231-3.mp4", Path: "M:\\video", Type: "video",
+			Size: 7_380_000_000, Duration: 1821, VideoWidth: 4096, VideoHeight: 2048,
+			SceneID: 41, SceneCode: "IPVR-231", CreatedTime: t0,
+		},
+		{
+			ID: 9, Filename: "SIVR-115-A.mp4", Path: "M:\\video", Type: "video",
+			Size: 7_230_000_000, Duration: 1821, VideoWidth: 4096, VideoHeight: 2048,
+			SceneID: 42, SceneCode: "SIVR-115", CreatedTime: t0,
+		},
+		{
+			ID: 10, Filename: "SIVR-115-B.mp4", Path: "M:\\video", Type: "video",
+			Size: 7_310_000_000, Duration: 1841, VideoWidth: 4096, VideoHeight: 2048,
+			SceneID: 42, SceneCode: "SIVR-115", CreatedTime: t0,
+		},
 	}
 
 	res := detectDuplicateFileGroups(items)
