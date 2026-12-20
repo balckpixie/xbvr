@@ -655,7 +655,7 @@ export default {
 
 <style scoped>
 .dup-modal-root {
-  z-index: 48;
+  z-index: 38;
 }
 
 .dup-modal-card {
