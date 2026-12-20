@@ -375,7 +375,8 @@ func detectDuplicateFileGroups(items []DuplicateFileItem) ResponseDuplicateFiles
 		}
 	}
 
-	// 3. Same matched scene_id with very close duration (avoids grouping Part A & Part B)
+	// 3. Same matched scene_id with very close duration (avoids grouping Part A & Part B,
+	//    and avoids bridging distinct same-resolution videos of different sizes like KAVR-527 part 1 & part 2)
 	byScene := make(map[uint][]int)
 	for i, it := range items {
 		if it.SceneID > 0 {
@@ -390,6 +391,10 @@ func detectDuplicateFileGroups(items []DuplicateFileItem) ResponseDuplicateFiles
 			for j := i + 1; j < len(idxs); j++ {
 				a, b := items[idxs[i]], items[idxs[j]]
 				if hasDifferentExplicitPart(a.Filename, b.Filename) {
+					continue
+				}
+				sameResolution := a.VideoWidth > 0 && a.VideoHeight > 0 && a.VideoWidth == b.VideoWidth && a.VideoHeight == b.VideoHeight
+				if sameResolution && sizeDiffRatio(a.Size, b.Size) > 0.02 {
 					continue
 				}
 				if durationsClose(a.Duration, b.Duration, 3.0, 0.005) {
@@ -415,6 +420,10 @@ func detectDuplicateFileGroups(items []DuplicateFileItem) ResponseDuplicateFiles
 			for j := i + 1; j < len(idxs); j++ {
 				a, b := items[idxs[i]], items[idxs[j]]
 				if isDifferentMatchedScene(a, b) {
+					continue
+				}
+				sameResolution := a.VideoWidth > 0 && a.VideoHeight > 0 && a.VideoWidth == b.VideoWidth && a.VideoHeight == b.VideoHeight
+				if sameResolution && sizeDiffRatio(a.Size, b.Size) > 0.02 {
 					continue
 				}
 				if a.Duration > 0 && b.Duration > 0 {
@@ -472,6 +481,20 @@ func detectDuplicateFileGroups(items []DuplicateFileItem) ResponseDuplicateFiles
 		reason := uf.reason[root]
 		if reason == "" {
 			reason = "類似ファイル重複"
+		}
+		// Ensure "ファイルサイズ完全一致" label is only shown when every file in the group truly has the exact same size
+		if reason == "ファイルサイズ完全一致" {
+			allSameSize := true
+			baseSize := groupFiles[0].Size
+			for k := 1; k < len(groupFiles); k++ {
+				if groupFiles[k].Size != baseSize {
+					allSameSize = false
+					break
+				}
+			}
+			if !allSameSize {
+				reason = "同一シーン・重複候補"
+			}
 		}
 		conf := uf.conf[root]
 		if conf == "" {

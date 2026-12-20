@@ -89,3 +89,34 @@ func TestDetectDuplicateFileGroups(t *testing.T) {
 		}
 	}
 }
+
+func TestDetectDuplicateFileGroups_DoesNotMergeDifferentSizesWithSamePart(t *testing.T) {
+	t0 := time.Date(2026, 10, 8, 0, 18, 0, 0, time.UTC)
+	items := []DuplicateFileItem{
+		{ID: 1, Filename: "KAVR-527-2_8k.mp4", Path: "M:\\video", Type: "video", Size: 8_060_000_000, Duration: 2025, VideoWidth: 8192, VideoHeight: 4096, VideoBitRate: 31_600_000, SceneID: 527, SceneCode: "KAVR-527", CreatedTime: t0},
+		{ID: 2, Filename: "4k2.me@kavr00527_2_8k.mp4", Path: "M:\\video\\_New\\kavr-527", Type: "video", Size: 8_060_000_000, Duration: 2025, VideoWidth: 8192, VideoHeight: 4096, VideoBitRate: 31_600_000, SceneID: 527, SceneCode: "KAVR-527", CreatedTime: t0.Add(4 * 24 * time.Hour)},
+		{ID: 3, Filename: "KAVR-527-5_8K.mp4", Path: "M:\\video", Type: "video", Size: 8_060_000_000, Duration: 2025, VideoWidth: 8192, VideoHeight: 4096, VideoBitRate: 31_600_000, SceneID: 527, SceneCode: "KAVR-527", CreatedTime: t0.Add(17 * 24 * time.Hour)},
+		{ID: 4, Filename: "KAVR-527-1_8k.mp4", Path: "M:\\video", Type: "video", Size: 6_920_000_000, Duration: 2024, VideoWidth: 8192, VideoHeight: 4096, VideoBitRate: 27_100_000, SceneID: 527, SceneCode: "KAVR-527", CreatedTime: t0},
+		{ID: 5, Filename: "4k2.me@kavr00527_1_8k.mp4", Path: "M:\\video\\_New\\kavr-527", Type: "video", Size: 6_920_000_000, Duration: 2024, VideoWidth: 8192, VideoHeight: 4096, VideoBitRate: 27_100_000, SceneID: 527, SceneCode: "KAVR-527", CreatedTime: t0.Add(4 * 24 * time.Hour)},
+		{ID: 6, Filename: "KAVR-527-5_8K(2).mp4", Path: "M:\\video", Type: "video", Size: 6_920_000_000, Duration: 2024, VideoWidth: 8192, VideoHeight: 4096, VideoBitRate: 27_100_000, SceneID: 527, SceneCode: "KAVR-527", CreatedTime: t0.Add(17 * 24 * time.Hour)},
+	}
+
+	res := detectDuplicateFileGroups(items)
+	if res.GroupCount != 2 {
+		t.Fatalf("expected 2 separate exact-size groups (8.06GB and 6.92GB), got %d", res.GroupCount)
+	}
+	for _, g := range res.Groups {
+		if g.Reason != "ファイルサイズ完全一致" {
+			t.Fatalf("expected reason ファイルサイズ完全一致, got %q", g.Reason)
+		}
+		if len(g.Files) != 3 {
+			t.Fatalf("expected 3 files per group, got %d", len(g.Files))
+		}
+		baseSize := g.Files[0].Size
+		for _, f := range g.Files {
+			if f.Size != baseSize {
+				t.Fatalf("group %d mixes sizes: %d vs %d", g.GroupID, baseSize, f.Size)
+			}
+		}
+	}
+}
