@@ -39,10 +39,10 @@ Fork先(origin)： https://github.com/balckpixie/xbvr.git
 ## フロー図
 ```mermaid
 gitGraph
-  commit id: "U1 本家 (upstream/master) 最新取得"
+  commit id: "U1 本家最新取得"
   branch master
   checkout master
-  commit id: "M1 Fork master 同期 (--ff-only)"
+  commit id: "M1 Fork master 同期"
   branch develop
   checkout develop
   commit id: "D1 develop 基準"
@@ -55,15 +55,19 @@ gitGraph
   commit id: "F3 機能開発中"
   commit id: "F4 機能開発完了"
   checkout develop-integration
-  merge feature/feature1 id: "F5 develop-integrationへマージ"
+  merge feature/feature1
+  commit id: "F5 develop-integrationへマージ"
   checkout develop
-  merge develop-integration id: "D2 developへマージ"
+  merge develop-integration
+  commit id: "D2 developへマージ"
   checkout master
   commit id: "M2 月1回 master更新同期"
   checkout develop
-  merge master id: "D3 develop 最新化 (upstream取込)"
+  merge master
+  commit id: "D3 develop 最新化"
   checkout develop-integration
-  merge develop id: "F6 develop-integrationをdevelopで更新"
+  merge develop
+  commit id: "F6 develop-integration更新"
   branch feature/feature2_func2
   checkout feature/feature2_func2
   commit id: "F7 機能追加開始"
