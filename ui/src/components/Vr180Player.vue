@@ -628,6 +628,21 @@
               </button>
             </div>
           </div>
+
+          <div class="zoom-tuning-label tuning-switch-row mt-1">
+            <span>背面補正</span>
+            <div class="face-tuning-toggles">
+              <button
+                type="button"
+                class="face-mini-btn"
+                :class="{ 'is-active': faceTrackBackView }"
+                @click.stop="faceTrackBackView = !faceTrackBackView"
+                title="ON時は被写体が後ろ向き（後頭部・背中・お尻）の場合でも骨格・お尻検出を使って追従を維持します"
+              >
+                背面補正 {{ faceTrackBackView ? 'ON' : 'OFF' }}
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -1062,7 +1077,7 @@
 <script>
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
-import { detectBestFace, detectBestMouth, detectBustByPose, detectBustTopByPose, detectUpperBodyByPose, detectTorsoByPose, detectBodyByPose, detectVzoneByPose, getForwardLeanCupMultiplier, mergeHeadAndBustBoxes, mergeHeadAndVzoneBoxes, extractFaceEmbedding, compareFaceEmbeddings, warmupFaceTrackerModels } from '@/utils/faceTracker';
+import { detectBestFace, detectBestMouth, detectBackOfHeadByPose, detectBustByPose, detectBustTopByPose, detectUpperBodyByPose, detectTorsoByPose, detectBodyByPose, detectVzoneByPose, getForwardLeanCupMultiplier, mergeHeadAndBustBoxes, mergeHeadAndVzoneBoxes, extractFaceEmbedding, compareFaceEmbeddings, warmupFaceTrackerModels } from '@/utils/faceTracker';
 import { detectBestBust, detectBestVzone, detectBestBustAndVzone, buildTorsoFromOnnx, warmupBustTrackerModel } from '@/utils/bustTracker';
 import { VisualRoiTracker } from '@/utils/roiTracker';
 import { calculateTileHeight, parseThumbnailParams } from '@/utils/thumbnailSprite';
@@ -1321,6 +1336,7 @@ function loadZoomTuningSettings () {
     faceTrackDeadzone: 0.06,
     faceTrackIntervalMs: 250,
     faceTrackHoldOnLost: true,
+    faceTrackBackView: true,
     hasCustomDistLimits: false
   };
   try {
@@ -1344,6 +1360,7 @@ function loadZoomTuningSettings () {
       faceTrackDeadzone: typeof parsed.faceTrackDeadzone === 'number' ? Math.max(0.0, Math.min(0.20, parsed.faceTrackDeadzone)) : defaults.faceTrackDeadzone,
       faceTrackIntervalMs: typeof parsed.faceTrackIntervalMs === 'number' ? Math.max(100, Math.min(1500, Math.round(parsed.faceTrackIntervalMs / 50) * 50)) : defaults.faceTrackIntervalMs,
       faceTrackHoldOnLost: typeof parsed.faceTrackHoldOnLost === 'boolean' ? parsed.faceTrackHoldOnLost : defaults.faceTrackHoldOnLost,
+      faceTrackBackView: typeof parsed.faceTrackBackView === 'boolean' ? parsed.faceTrackBackView : defaults.faceTrackBackView,
       hasCustomDistLimits: typeof parsed.tuningMinDist === 'number' || typeof parsed.tuningMaxDist === 'number'
     };
   } catch (e) {
@@ -1419,6 +1436,7 @@ export default {
       faceTrackDeadzone: savedZoomTuning.faceTrackDeadzone,
       faceTrackIntervalMs: savedZoomTuning.faceTrackIntervalMs,
       faceTrackHoldOnLost: savedZoomTuning.faceTrackHoldOnLost,
+      faceTrackBackView: savedZoomTuning.faceTrackBackView,
       doubleAngleSeparatePersons: true,
       faceTrackPane: 'left',
       isPoseDebug: false,
@@ -1512,6 +1530,9 @@ export default {
       this.saveZoomTuningSettings();
     },
     faceTrackHoldOnLost() {
+      this.saveZoomTuningSettings();
+    },
+    faceTrackBackView() {
       this.saveZoomTuningSettings();
     },
     doubleAngle(enabled) {
@@ -1999,6 +2020,7 @@ export default {
       this.faceTrackDeadzone = 0.06;
       this.faceTrackIntervalMs = 250;
       this.faceTrackHoldOnLost = true;
+      this.faceTrackBackView = true;
       this.aiUseOnnx = true;
       this.bustUsePose = true;
       this.vzoneUsePose = true;
@@ -2178,7 +2200,8 @@ export default {
           faceTrackZoomDeadzone: Number(this.faceTrackZoomDeadzone) || 0.05,
           faceTrackDeadzone: Math.max(0, Math.min(0.20, Number(this.faceTrackDeadzone) || 0)),
           faceTrackIntervalMs: Math.max(100, Math.min(1500, Number(this.faceTrackIntervalMs) || 250)),
-          faceTrackHoldOnLost: !!this.faceTrackHoldOnLost
+          faceTrackHoldOnLost: !!this.faceTrackHoldOnLost,
+          faceTrackBackView: !!this.faceTrackBackView
         }));
       } catch (e) {
         // ignore storage quota errors
@@ -3449,9 +3472,13 @@ export default {
         lastSideConstraint = sideConstraint;
         lastOtherCenters = this.getOtherPersonCentersForPane(pane, wideCamSnapshot, now, preferredCenter);
         if (requestedType === 'face' || requestedType === 'mouth') {
-          const res = requestedType === 'mouth'
+          let res = requestedType === 'mouth'
             ? await detectBestMouth(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint)
             : await detectBestFace(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint);
+          // 背面補正ON時: 顔（正面）が見つからない後頭部シーンでは骨格ランドマークから頭部位置を推定して追従を維持
+          if (!res && requestedType === 'face' && this.faceTrackBackView) {
+            res = await detectBackOfHeadByPose(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint);
+          }
           if (this.isPoseDebug) {
             try {
               const debugPoseRes = await detectBodyByPose(this.faceTrackCanvas, null);
@@ -3488,7 +3515,7 @@ export default {
             rt.lastOnnxAt = now;
             try {
               const onnxResult = requestedType === 'vzone'
-                ? await detectBestVzone(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint)
+                ? await detectBestVzone(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint, { allowBackView: !!this.faceTrackBackView })
                 : await detectBestBust(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint);
               if (onnxResult) {
                 if (isBlockedOnnxCandidate(onnxResult)) {
@@ -3564,7 +3591,8 @@ export default {
                   rt.lastCenter,
                   avoidCenter,
                   preferredCenter,
-                  sideConstraint
+                  sideConstraint,
+                  { allowBackView: !!this.faceTrackBackView }
                 ).catch(() => ({ bust: null, vzone: null }));
                 const onnxBustRes = onnxBoth && onnxBoth.bust;
                 const onnxVzoneRes = onnxBoth && onnxBoth.vzone;
@@ -3604,7 +3632,7 @@ export default {
             const [poseRes, onnxVzoneRes] = await Promise.all([
               detectUpperBodyByPose(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint),
               shouldRunOnnxVzone
-                ? detectBestVzone(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint).catch(err => {
+                ? detectBestVzone(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint, { allowBackView: !!this.faceTrackBackView }).catch(err => {
                     console.warn('[bustTracker] ONNX detection unavailable in upper2:', err);
                     rt.onnxUnavailable = true;
                     return null;

@@ -449,8 +449,9 @@ export async function detectBestBust (canvas, lastCenter = null, avoidCenter = n
   return selectBustFromInference(inf, lastCenter, avoidCenter, preferredCenter, sideConstraint)
 }
 
-function selectVzoneFromInference (inf, lastCenter = null, avoidCenter = null, preferredCenter = null, sideConstraint = null) {
+function selectVzoneFromInference (inf, lastCenter = null, avoidCenter = null, preferredCenter = null, sideConstraint = null, options = null) {
   if (!inf) return null
+  const allowBackView = !!(options && options.allowBackView)
 
   const femaleGenitaliaBoxes = extractNudeNetBoxes(inf, [
     { classId: NUDENET_CLASSES.FEMALE_GENITALIA_EXPOSED, minScore: 0.20, priorityBonus: 0.35 },
@@ -458,6 +459,7 @@ function selectVzoneFromInference (inf, lastCenter = null, avoidCenter = null, p
   ])
 
   let candidates = femaleGenitaliaBoxes
+  let isBackView = false
   if (candidates.length === 0) {
     // ANUS_EXPOSED は男女区別のないクラスのため単独採用せず、女性特徴が確認でき男性側でない場合のみ補助採用する
     const anusBoxes = extractNudeNetBoxes(inf, [
@@ -483,6 +485,25 @@ function selectVzoneFromInference (inf, lastCenter = null, avoidCenter = null, p
       }
     }
   }
+  // 背面補正ON時: 正面Vゾーンが未検出ならお尻・アヌス（背面）を検出対象にする
+  if (candidates.length === 0 && allowBackView) {
+    const backBoxes = extractNudeNetBoxes(inf, [
+      { classId: NUDENET_CLASSES.BUTTOCKS_EXPOSED, minScore: 0.22, priorityBonus: 0.25 },
+      { classId: NUDENET_CLASSES.BUTTOCKS_COVERED, minScore: 0.25, priorityBonus: 0.10 },
+      { classId: NUDENET_CLASSES.ANUS_EXPOSED, minScore: 0.24, priorityBonus: 0.15 }
+    ])
+    if (backBoxes.length > 0) {
+      const maleMarkers = extractNudeNetBoxes(inf, [
+        { classId: NUDENET_CLASSES.MALE_BREAST_EXPOSED, minScore: 0.25 }
+      ])
+      candidates = maleMarkers.length > 0
+        ? backBoxes.filter(b => maleMarkers.every(m => Math.hypot(b.cx - m.cx, b.cy - m.cy) > Math.max(0.18, b.w * 0.9)))
+        : backBoxes
+      if (candidates.length > 0) {
+        isBackView = true
+      }
+    }
+  }
   if (candidates.length === 0) return null
 
   const primary = selectPrimaryBox(candidates, lastCenter, avoidCenter, preferredCenter, sideConstraint)
@@ -499,6 +520,7 @@ function selectVzoneFromInference (inf, lastCenter = null, avoidCenter = null, p
     height: primary.h,
     score: primary.score,
     classId: primary.classId,
+    isBackView,
     candidates: sortedCandidates
   }
 }
@@ -510,20 +532,20 @@ function selectVzoneFromInference (inf, lastCenter = null, avoidCenter = null, p
  * @param {{ cx: number, cy: number }|null} avoidCenter
  * @returns {Promise<{ cx: number, cy: number, width: number, height: number, score: number, classId: number, candidates: Array }|null>}
  */
-export async function detectBestVzone (canvas, lastCenter = null, avoidCenter = null, preferredCenter = null, sideConstraint = null) {
+export async function detectBestVzone (canvas, lastCenter = null, avoidCenter = null, preferredCenter = null, sideConstraint = null, options = null) {
   const inf = await runNudeNetInference(canvas)
-  return selectVzoneFromInference(inf, lastCenter, avoidCenter, preferredCenter, sideConstraint)
+  return selectVzoneFromInference(inf, lastCenter, avoidCenter, preferredCenter, sideConstraint, options)
 }
 
 /**
  * 1回の ONNX 推論でバストと V ゾーンの両方を同時に抽出する（トルソーモード用）
  */
-export async function detectBestBustAndVzone (canvas, lastCenter = null, avoidCenter = null, preferredCenter = null, sideConstraint = null) {
+export async function detectBestBustAndVzone (canvas, lastCenter = null, avoidCenter = null, preferredCenter = null, sideConstraint = null, options = null) {
   const inf = await runNudeNetInference(canvas)
   if (!inf) return { bust: null, vzone: null }
   return {
     bust: selectBustFromInference(inf, lastCenter, avoidCenter, preferredCenter, sideConstraint),
-    vzone: selectVzoneFromInference(inf, lastCenter, avoidCenter, preferredCenter, sideConstraint)
+    vzone: selectVzoneFromInference(inf, lastCenter, avoidCenter, preferredCenter, sideConstraint, options)
   }
 }
 

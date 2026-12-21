@@ -1997,6 +1997,96 @@ function createWarmupCanvas () {
  * 追従モードの初回起動時カクツキを防ぐため、MediaPipe WASM・各モデルのロードおよび
  * 初回GPUシェーダーコンパイル用のダミー推論をアイドル時間に段階的に事前実行する。
  */
+/**
+ * 背面補正用: BlazeFace で顔が検出できない後頭部シーンにおいて、
+ * MediaPipe Pose の両肩 (11,12)・両耳 (7,8)・鼻 (0) から頭部領域を推定する。
+ */
+export async function detectBackOfHeadByPose (canvas, lastCenter = null, avoidCenter = null, preferredCenter = null, sideConstraint = null) {
+  if (!canvas || canvas.width === 0 || canvas.height === 0) return null
+  const landmarker = await getPoseLandmarker()
+  if (!landmarker) return null
+  const result = landmarker.detect(canvas)
+  const poses = result && Array.isArray(result.landmarks) ? result.landmarks : []
+  if (poses.length === 0) return null
+
+  const candidates = []
+  for (let i = 0; i < poses.length; i++) {
+    const lm = poses[i]
+    if (!Array.isArray(lm) || lm.length < 13) continue
+    const lSh = lm[11]
+    const rSh = lm[12]
+    const lShVis = lSh ? (lSh.visibility ?? 0) : 0
+    const rShVis = rSh ? (rSh.visibility ?? 0) : 0
+    if (lShVis < 0.25 && rShVis < 0.25) continue
+
+    const shX = (lShVis >= 0.25 && rShVis >= 0.25) ? (lSh.x + rSh.x) * 0.5 : (lShVis >= 0.25 ? lSh.x : rSh.x)
+    const shY = (lShVis >= 0.25 && rShVis >= 0.25) ? (lSh.y + rSh.y) * 0.5 : (lShVis >= 0.25 ? lSh.y : rSh.y)
+    const shoulderW = (lShVis >= 0.25 && rShVis >= 0.25)
+      ? Math.max(0.06, Math.hypot(lSh.x - rSh.x, lSh.y - rSh.y))
+      : 0.18
+
+    const lEar = lm[7]
+    const rEar = lm[8]
+    const lEarVis = lEar ? (lEar.visibility ?? 0) : 0
+    const rEarVis = rEar ? (rEar.visibility ?? 0) : 0
+
+    let headCx = shX
+    let headCy = shY - shoulderW * 0.48
+    let headSize = Math.max(0.08, Math.min(0.45, shoulderW * 0.56))
+    let score = Math.min(lShVis, rShVis) * 0.7
+
+    if (lEarVis >= 0.25 || rEarVis >= 0.25) {
+      headCx = (lEarVis >= 0.25 && rEarVis >= 0.25) ? (lEar.x + rEar.x) * 0.5 : (lEarVis >= 0.25 ? lEar.x : rEar.x)
+      headCy = (lEarVis >= 0.25 && rEarVis >= 0.25) ? (lEar.y + rEar.y) * 0.5 : (lEarVis >= 0.25 ? lEar.y : rEar.y)
+      if (lEarVis >= 0.25 && rEarVis >= 0.25) {
+        const earSpan = Math.hypot(lEar.x - rEar.x, lEar.y - rEar.y)
+        headSize = Math.max(0.08, Math.min(0.45, Math.max(earSpan * 1.45, shoulderW * 0.48)))
+        score = Math.max(score, (lEarVis + rEarVis) * 0.5)
+      }
+    }
+
+    if (headCx < -0.05 || headCx > 1.05 || headCy < -0.05 || headCy > 1.05) continue
+    candidates.push({
+      cx: Math.max(0, Math.min(1, headCx)),
+      cy: Math.max(0, Math.min(1, headCy)),
+      width: headSize,
+      height: headSize,
+      score,
+      landmarks: lm,
+      isBackView: true,
+      source: 'pose-head-back'
+    })
+  }
+
+  if (candidates.length === 0) return null
+  if (sideConstraint === 'left') {
+    const lefts = candidates.filter(c => c.cx <= 0.55)
+    if (lefts.length > 0) candidates.splice(0, candidates.length, ...lefts)
+  } else if (sideConstraint === 'right') {
+    const rights = candidates.filter(c => c.cx >= 0.45)
+    if (rights.length > 0) candidates.splice(0, candidates.length, ...rights)
+  }
+
+  let best = candidates[0]
+  let bestMetric = -Infinity
+  for (let i = 0; i < candidates.length; i++) {
+    const c = candidates[i]
+    let metric = c.score
+    if (avoidCenter && Math.hypot(c.cx - avoidCenter.cx, c.cy - avoidCenter.cy) < 0.16) {
+      metric -= 0.5
+    }
+    const anchor = preferredCenter || lastCenter
+    if (anchor) {
+      metric -= Math.hypot(c.cx - anchor.cx, c.cy - anchor.cy) * 0.8
+    }
+    if (metric > bestMetric) {
+      bestMetric = metric
+      best = c
+    }
+  }
+  return best
+}
+
 export function warmupFaceTrackerModels () {
   if (warmupPromise) return warmupPromise
   warmupPromise = (async () => {
