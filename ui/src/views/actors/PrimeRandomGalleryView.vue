@@ -58,39 +58,47 @@
 
     <div
       v-else
-      class="masonry-grid"
-      :style="{ columnCount: columns }"
+      class="masonry-flex-grid"
+      :class="{ 'is-refreshing': loading }"
     >
       <div
-        v-for="item in items"
-        :key="`rg-${item.actor.id}`"
-        class="masonry-card"
-        @click="openActor(item.actor)"
+        v-for="(col, colIdx) in masonryColumns"
+        :key="`rg-col-${colIdx}`"
+        class="masonry-column"
       >
-        <img
-          :src="formatImageURL(item.image_url)"
-          :alt="item.actor.name"
-          class="masonry-img"
-          loading="lazy"
-          decoding="async"
-          @error="onImageError($event, item)"
-        />
-        <div class="masonry-overlay">
-          <div class="masonry-name">{{ item.actor.name }}</div>
-          <div class="masonry-meta">
-            <span v-if="item.actor.cup_size" class="masonry-badge is-cup">{{ item.actor.cup_size }}</span>
-            <span v-if="item.actor.star_rating > 0" class="masonry-badge is-rating">
-              ★ {{ Number(item.actor.star_rating).toFixed(1) }}
-            </span>
-            <span
-              v-for="b in getActorBustTags(item.actor)"
-              :key="`rg-bust-${item.actor.id}-${b.tag}`"
-              class="prime-bust-badge"
-              :class="b.cls"
-              :title="b.tag"
-            >
-              <b-icon pack="mdi" :icon="b.icon" size="is-small" />
-            </span>
+        <div
+          v-for="item in col"
+          :key="`rg-${item.actor.id}`"
+          class="masonry-card"
+          :class="{ 'is-loaded': isImageLoaded(item) }"
+          @click="openActor(item.actor)"
+        >
+          <img
+            :src="formatImageURL(item.image_url)"
+            :alt="item.actor.name"
+            class="masonry-img"
+            :class="{ 'is-loaded': isImageLoaded(item) }"
+            decoding="async"
+            @load="onImageLoad(item)"
+            @error="onImageError($event, item)"
+          />
+          <div class="masonry-overlay">
+            <div class="masonry-name">{{ item.actor.name }}</div>
+            <div class="masonry-meta">
+              <span v-if="item.actor.cup_size" class="masonry-badge is-cup">{{ item.actor.cup_size }}</span>
+              <span v-if="item.actor.star_rating > 0" class="masonry-badge is-rating">
+                ★ {{ Number(item.actor.star_rating).toFixed(1) }}
+              </span>
+              <span
+                v-for="b in getActorBustTags(item.actor)"
+                :key="`rg-bust-${item.actor.id}-${b.tag}`"
+                class="prime-bust-badge"
+                :class="b.cls"
+                :title="b.tag"
+              >
+                <b-icon pack="mdi" :icon="b.icon" size="is-small" />
+              </span>
+            </div>
           </div>
         </div>
       </div>
@@ -118,10 +126,26 @@ export default {
         { value: 0, label: '全件' }
       ],
       reloadTimer: null,
-      fetchSeq: 0
+      fetchSeq: 0,
+      loadedMap: {},
+      viewportWidth: typeof window !== 'undefined' ? window.innerWidth : 1400
     }
   },
   computed: {
+    effectiveColumns () {
+      if (this.viewportWidth <= 600) return 2
+      if (this.viewportWidth <= 900) return 3
+      if (this.viewportWidth <= 1200) return Math.min(this.columns, 4)
+      return this.columns
+    },
+    masonryColumns () {
+      const count = this.effectiveColumns
+      const cols = Array.from({ length: count }, () => [])
+      this.items.forEach((item, idx) => {
+        cols[idx % count].push(item)
+      })
+      return cols
+    },
     filtersSignature () {
       const f = Object.assign({}, (this.$store.state.actorList && this.$store.state.actorList.filters) || {})
       delete f.cardSize
@@ -142,15 +166,33 @@ export default {
     }
   },
   beforeDestroy () {
+    window.removeEventListener('resize', this.onResize)
     if (this.reloadTimer) {
       clearTimeout(this.reloadTimer)
       this.reloadTimer = null
     }
   },
   mounted () {
+    window.addEventListener('resize', this.onResize, { passive: true })
     this.loadGallery()
   },
   methods: {
+    onResize () {
+      this.viewportWidth = window.innerWidth
+    },
+    imageKey (item) {
+      if (!item || !item.actor) return ''
+      return `${item.actor.id}|${item.image_url || ''}`
+    },
+    isImageLoaded (item) {
+      return !!this.loadedMap[this.imageKey(item)]
+    },
+    onImageLoad (item) {
+      const key = this.imageKey(item)
+      if (key && !this.loadedMap[key]) {
+        this.$set(this.loadedMap, key, true)
+      }
+    },
     getActorBustTags (actor) {
       if (!actor || !actor.genre_tags) return []
       let tags = []
@@ -183,6 +225,8 @@ export default {
       if (ev.target && ev.target.src && fallback && !ev.target.dataset.retried && fallback !== ev.target.src) {
         ev.target.dataset.retried = '1'
         ev.target.src = fallback
+      } else {
+        this.onImageLoad(item)
       }
     },
     changeLimit (val) {
@@ -203,6 +247,7 @@ export default {
           timeout: 30000
         }).json()
         if (seq !== this.fetchSeq) return
+        this.loadedMap = {}
         this.items = res && Array.isArray(res.items) ? res.items : []
         this.total = res && typeof res.total === 'number' ? res.total : this.items.length
       } catch (e) {
@@ -344,23 +389,54 @@ export default {
   font-size: 0.92rem;
 }
 
-.masonry-grid {
-  column-gap: 12px;
+.masonry-flex-grid {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
   width: 100%;
+  transition: opacity 0.2s ease;
+}
+
+.masonry-flex-grid.is-refreshing {
+  opacity: 0.6;
+}
+
+.masonry-column {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 .masonry-card {
   position: relative;
   display: block;
   width: 100%;
-  margin-bottom: 12px;
-  break-inside: avoid;
+  min-height: 220px;
   border-radius: 10px;
   overflow: hidden;
-  background: #151922;
+  background: linear-gradient(110deg, #151922 30%, #1d2330 50%, #151922 70%);
+  background-size: 200% 100%;
+  animation: rg-shimmer 1.4s ease-in-out infinite;
   border: 1px solid rgba(148, 163, 184, 0.14);
   cursor: pointer;
   transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+}
+
+.masonry-card.is-loaded {
+  min-height: 0;
+  animation: none;
+  background: #151922;
+}
+
+@keyframes rg-shimmer {
+  0% {
+    background-position: 100% 0;
+  }
+  100% {
+    background-position: -100% 0;
+  }
 }
 
 .masonry-card:hover {
@@ -373,7 +449,12 @@ export default {
   display: block;
   width: 100%;
   height: auto;
-  background: #151922;
+  opacity: 0;
+  transition: opacity 0.28s ease;
+}
+
+.masonry-img.is-loaded {
+  opacity: 1;
 }
 
 .masonry-overlay {
@@ -458,23 +539,5 @@ export default {
 
 .prime-bust-badge.is-bust-binyurin {
   background: rgba(184, 75, 199, 0.92);
-}
-
-@media (max-width: 1200px) {
-  .masonry-grid {
-    column-count: 4 !important;
-  }
-}
-
-@media (max-width: 900px) {
-  .masonry-grid {
-    column-count: 3 !important;
-  }
-}
-
-@media (max-width: 600px) {
-  .masonry-grid {
-    column-count: 2 !important;
-  }
 }
 </style>
