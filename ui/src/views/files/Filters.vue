@@ -1,10 +1,10 @@
 <template>
   <div class="field">
     <section>
-      <div class="columns">
-        <div class="column">
+      <div class="is-flex is-justify-content-space-between is-align-items-flex-end is-flex-wrap-wrap mb-3" style="gap: 0.75rem;">
+        <div>
           <label class="label">{{$t("State")}}</label>
-          <b-field>
+          <b-field class="mb-0" grouped group-multiline>
             <b-radio-button v-model="fileState" native-value="all">
               <span>{{$t("All")}}</span>
             </b-radio-button>
@@ -30,7 +30,28 @@
             </p>
           </b-field>
         </div>
-        <div class="column is-one-fifth">
+        <div class="buttons mb-0">
+          <b-button
+            type="is-primary"
+            icon-pack="mdi"
+            icon-left="auto-fix"
+            @click="$emit('open-batch-match')"
+          >
+            一括マッチング
+          </b-button>
+          <b-button
+            type="is-warning is-light"
+            icon-pack="mdi"
+            icon-left="file-multiple-outline"
+            @click="$emit('open-duplicates')"
+          >
+            重複ファイル検出
+          </b-button>
+        </div>
+      </div>
+
+      <div class="columns is-multiline">
+        <div class="column is-one-quarter">
           <label class="label">{{$t("Filename")}}</label>
           <b-field>
             <b-input v-model="fileName"></b-input>
@@ -39,7 +60,7 @@
             </button>
           </b-field>
         </div>
-        <div class="column is-one-fifth">
+        <div class="column is-one-quarter">
           <label class="label">{{$t("Created between")}}</label>
           <b-field>
             <b-datepicker v-model="fileCreation" editable range>
@@ -122,27 +143,6 @@
                   <span>{{$t("Other")}}</span>
               </b-dropdown-item>
           </b-dropdown>
-        </div>
-        <div class="column is-narrow">
-          <label class="label">&nbsp;</label>
-          <div class="buttons mb-0">
-            <b-button
-              type="is-primary"
-              icon-pack="mdi"
-              icon-left="auto-fix"
-              @click="$emit('open-batch-match')"
-            >
-              一括マッチング
-            </b-button>
-            <b-button
-              type="is-warning is-light"
-              icon-pack="mdi"
-              icon-left="file-multiple-outline"
-              @click="$emit('open-duplicates')"
-            >
-              重複ファイル検出
-            </b-button>
-          </div>
         </div>
       </div>
     </section>
