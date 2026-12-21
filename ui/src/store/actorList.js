@@ -160,7 +160,7 @@ const mutations = {
     state.showFace = !!payload
   },
   setCollectionView (state, payload) {
-    if (payload === 'results' || payload === 'distribution') {
+    if (payload === 'results' || payload === 'distribution' || payload === 'gallery') {
       state.collectionView = payload
     } else {
       state.collectionView = 'home'
