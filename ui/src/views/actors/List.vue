@@ -39,6 +39,15 @@
           <b-icon pack="mdi" icon="chart-bar" size="is-small" />
           <span>データ分布</span>
         </button>
+        <button
+          type="button"
+          class="prime-view-tab-btn"
+          :class="{ 'is-active': collectionView === 'gallery' }"
+          @click="collectionView = 'gallery'"
+        >
+          <b-icon pack="mdi" icon="image-multiple-outline" size="is-small" />
+          <span>ランダムギャラリー</span>
+        </button>
       </div>
     </div>
 
@@ -160,6 +169,9 @@
 
     <!-- 3つ目: データ分布 (評価項目別★分布 / バストカップ分布 / 該当女優ドリルダウン) -->
     <PrimeDistributionView v-else-if="isPrimeCollection && collectionView === 'distribution'" :showFace="showFace" />
+
+    <!-- 4つ目: ランダムギャラリー (1女優につき1枚のActor画像をメイソンリー表示) -->
+    <PrimeRandomGalleryView v-else-if="isPrimeCollection && collectionView === 'gallery'" />
 
     <!-- 2つ目: 検索結果表示 (すべての検索結果 + 頭文字検索 + 無限スクロール) -->
     <template v-else-if="isPrimeCollection && collectionView === 'results'">
@@ -321,10 +333,11 @@ import GlobalEvents from 'vue-global-events'
 import CustomPagination from '../../components/CustomPagination.vue';
 import PrimeShowcaseRows from './PrimeShowcaseRows.vue';
 import PrimeDistributionView from './PrimeDistributionView.vue';
+import PrimeRandomGalleryView from './PrimeRandomGalleryView.vue';
 
 export default {
   name: 'List',
-  components: { ActorCard, GlobalEvents, CustomPagination, PrimeShowcaseRows, PrimeDistributionView },
+  components: { ActorCard, GlobalEvents, CustomPagination, PrimeShowcaseRows, PrimeDistributionView, PrimeRandomGalleryView },
   data () {
     return {      
       current: 0,      

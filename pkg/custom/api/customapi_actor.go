@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"math/rand"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -93,6 +94,9 @@ func (i ActorResource) WebService() *restful.WebService {
 		Metadata(restfulspec.KeyOpenAPITags, tags))
 
 	ws.Route(ws.GET("/unassigned_scenes").To(i.getUnassignedScenes).
+		Metadata(restfulspec.KeyOpenAPITags, tags))
+
+	ws.Route(ws.GET("/random_gallery").To(i.getRandomActorGallery).
 		Metadata(restfulspec.KeyOpenAPITags, tags))
 
 	return ws
@@ -1041,6 +1045,90 @@ func (i ActorResource) getUnassignedScenes(req *restful.Request, resp *restful.R
 		"limit":  limit,
 		"count":  len(scenes),
 		"scenes": scenes,
+	})
+}
+
+type RandomActorGalleryItem struct {
+	Actor    models.Actor `json:"actor"`
+	ImageURL string       `json:"image_url"`
+}
+
+func (i ActorResource) getRandomActorGallery(req *restful.Request, resp *restful.Response) {
+	db, _ := models.GetDB()
+	defer db.Close()
+
+	limit := 60
+	if raw := req.QueryParameter("limit"); raw != "" {
+		if l, err := strconv.Atoi(raw); err == nil {
+			if l <= 0 {
+				limit = 0 // 0 means all eligible actors
+			} else if l > 500 {
+				limit = 500
+			} else {
+				limit = l
+			}
+		}
+	}
+
+	var actors []models.Actor
+	err := db.
+		Preload("Scenes").
+		Where("(image_url != '' OR face_image_url != '' OR (image_arr != '' AND image_arr != '[]')) AND name NOT LIKE 'aka:%'").
+		Find(&actors).Error
+	if err != nil {
+		resp.WriteErrorString(http.StatusInternalServerError, "failed to load actors for random gallery: "+err.Error())
+		return
+	}
+
+	rng := rand.New(rand.NewSource(time.Now().UnixNano()))
+	candidates := make([]RandomActorGalleryItem, 0, len(actors))
+
+	for _, actor := range actors {
+		seen := make(map[string]bool)
+		pool := make([]string, 0, 8)
+		push := func(u string) {
+			u = strings.TrimSpace(u)
+			if u == "" || seen[u] {
+				return
+			}
+			seen[u] = true
+			pool = append(pool, u)
+		}
+
+		if actor.ImageArr != "" {
+			var arr []string
+			if err := json.Unmarshal([]byte(actor.ImageArr), &arr); err == nil {
+				for _, u := range arr {
+					push(u)
+				}
+			}
+		}
+		push(actor.ImageUrl)
+		push(actor.FaceImageUrl)
+
+		if len(pool) == 0 {
+			continue
+		}
+		chosen := pool[rng.Intn(len(pool))]
+		candidates = append(candidates, RandomActorGalleryItem{
+			Actor:    actor,
+			ImageURL: chosen,
+		})
+	}
+
+	total := len(candidates)
+	rng.Shuffle(total, func(i, j int) {
+		candidates[i], candidates[j] = candidates[j], candidates[i]
+	})
+
+	if limit > 0 && limit < len(candidates) {
+		candidates = candidates[:limit]
+	}
+
+	resp.WriteHeaderAndEntity(http.StatusOK, map[string]interface{}{
+		"total": total,
+		"count": len(candidates),
+		"items": candidates,
 	})
 }
 // func (i ActorResource) searchActorImage(req *restful.Request, resp *restful.Response) {
