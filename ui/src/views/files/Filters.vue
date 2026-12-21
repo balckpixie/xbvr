@@ -14,6 +14,9 @@
             <b-radio-button v-model="fileState" native-value="unmatched">
               <span>{{$t("Unmatched")}}</span>
             </b-radio-button>
+            <b-radio-button v-model="fileState" native-value="unmatched_prev" title="シーン削除または手動UnmatchによりUnmatchedになったファイル">
+              <span>元Matched</span>
+            </b-radio-button>
             <p class="control ml-2">
               <b-button
                 :type="videoOnly ? 'is-info' : 'is-light'"

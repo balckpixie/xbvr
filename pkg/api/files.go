@@ -84,6 +84,9 @@ func (i FilesResource) WebService() *restful.WebService {
 	ws.Route(ws.DELETE("/file/{file-id}").To(i.removeFile).
 		Metadata(restfulspec.KeyOpenAPITags, tags))
 
+	ws.Route(ws.POST("/bulk_delete").To(i.bulkDeleteFiles).
+		Metadata(restfulspec.KeyOpenAPITags, tags))
+
 	return ws
 }
 
@@ -121,6 +124,8 @@ func (i FilesResource) listFiles(req *restful.Request, resp *restful.Response) {
 		tx = tx.Where("files.scene_id != 0")
 	case "unmatched":
 		tx = tx.Where("files.scene_id = 0")
+	case "unmatched_prev":
+		tx = tx.Where("files.scene_id = 0 AND files.unmatched_reason != '' AND files.unmatched_reason IS NOT NULL")
 	}
 
 	if r.VideoOnly.OrElse(false) {
@@ -263,6 +268,8 @@ func (i FilesResource) matchFile(req *restful.Request, resp *restful.Response) {
 	err = db.Preload("Volume").Where(&models.File{ID: r.FileID}).First(&f).Error
 	if err == nil {
 		f.SceneID = scene.ID
+		f.UnmatchedReason = ""
+		f.UnmatchedAt = nil
 		f.Save()
 	}
 
@@ -311,7 +318,10 @@ func (i FilesResource) unmatchFile(req *restful.Request, resp *restful.Response)
 	if err == nil {
 		sceneID = f.SceneID
 		if sceneID != 0 {
+			now := time.Now()
 			f.SceneID = 0
+			f.UnmatchedReason = "manual"
+			f.UnmatchedAt = &now
 			f.Save()
 		}
 
@@ -373,6 +383,44 @@ func (i FilesResource) removeFile(req *restful.Request, resp *restful.Response) 
 	}
 	removeHeresphereDeleteRequest(uint(fileId))
 	resp.WriteHeaderAndEntity(http.StatusOK, scene)
+}
+
+type RequestBulkDeleteFiles struct {
+	FileIDs []uint `json:"file_ids"`
+}
+
+func (i FilesResource) bulkDeleteFiles(req *restful.Request, resp *restful.Response) {
+	var r RequestBulkDeleteFiles
+	if err := req.ReadEntity(&r); err != nil {
+		resp.WriteErrorString(http.StatusBadRequest, "invalid request body: "+err.Error())
+		return
+	}
+	if len(r.FileIDs) == 0 {
+		resp.WriteHeaderAndEntity(http.StatusOK, map[string]interface{}{
+			"deleted": 0,
+			"errors":  []string{},
+		})
+		return
+	}
+
+	deleted := 0
+	errMsgs := make([]string, 0)
+	for _, id := range r.FileIDs {
+		if id == 0 {
+			continue
+		}
+		if _, err := removeFileByFileIdWithErr(id); err != nil {
+			errMsgs = append(errMsgs, err.Error())
+			continue
+		}
+		removeHeresphereDeleteRequest(id)
+		deleted++
+	}
+
+	resp.WriteHeaderAndEntity(http.StatusOK, map[string]interface{}{
+		"deleted": deleted,
+		"errors":  errMsgs,
+	})
 }
 
 func (i FilesResource) getHeresphereDeleteRequests(req *restful.Request, resp *restful.Response) {

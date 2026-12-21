@@ -4,11 +4,41 @@
       <div class="column">
         <b-loading :is-full-page="true" :active.sync="isLoading"></b-loading>
         <div v-if="items.length > 0 && !isLoading">
+          <div class="bulk-action-bar mb-3" v-if="checkedRows.length > 0 || fileState === 'unmatched_prev'">
+            <div class="is-flex is-align-items-center" style="gap: 0.5rem; flex-wrap: wrap;">
+              <b-button size="is-small" @click="selectAllItems">
+                表示中をすべて選択 ({{ items.length }}件)
+              </b-button>
+              <b-button size="is-small" :disabled="checkedRows.length === 0" @click="checkedRows = []">
+                選択解除
+              </b-button>
+              <span v-if="checkedRows.length > 0" class="tag is-warning is-light">
+                選択中: {{ checkedRows.length }}件（{{ prettyBytes(checkedTotalSize) }}）
+              </span>
+            </div>
+            <b-button
+              type="is-danger"
+              size="is-small"
+              icon-pack="fas"
+              icon-left="trash"
+              :disabled="checkedRows.length === 0"
+              :loading="isBulkDeleting"
+              @click="bulkRemoveFiles"
+            >
+              選択したファイルを一括削除 ({{ checkedRows.length }}件)
+            </b-button>
+          </div>
           <b-table :data="items" ref="table" backend-sorting :default-sort="[sortField, sortOrder]" @sort="onSort"
-                   :paginated="true">
+                   checkable :checked-rows.sync="checkedRows" :paginated="true">
             <b-table-column style="word-break:break-all;" class="is-one-fifth" field="filename" :label="$t('File')"
                             sortable v-slot="props">
               {{ props.row.filename }}
+              <span v-if="props.row.scene_id === 0 && props.row.unmatched_reason === 'scene_deleted'" class="tag is-danger is-light is-small ml-1">
+                シーン削除済
+              </span>
+              <span v-else-if="props.row.scene_id === 0 && props.row.unmatched_reason === 'manual'" class="tag is-warning is-light is-small ml-1">
+                手動Unmatch
+              </span>
               <br/><small>{{ props.row.path }}</small>
             </b-table-column>
             <b-table-column field="created_time" :label="$t('Created')" style="white-space: nowrap;" sortable
@@ -89,6 +119,8 @@ export default {
   data () {
     return {
       files: [],
+      checkedRows: [],
+      isBulkDeleting: false,
       prettyBytes,
       format,
       parseISO,
@@ -102,6 +134,17 @@ export default {
     },
     items () {
       return this.$store.state.files.items
+    },
+    fileState () {
+      return this.$store.state.files.filters.state
+    },
+    checkedTotalSize () {
+      return this.checkedRows.reduce((sum, f) => sum + (f && f.size ? f.size : 0), 0)
+    }
+  },
+  watch: {
+    items () {
+      this.checkedRows = []
     }
   },
   mounted () {
@@ -148,12 +191,74 @@ export default {
           })
         }
       })
+    },
+    selectAllItems () {
+      this.checkedRows = [...this.items]
+    },
+    bulkRemoveFiles () {
+      if (this.checkedRows.length === 0 || this.isBulkDeleting) return
+      const targets = [...this.checkedRows]
+      const totalSize = this.prettyBytes(this.checkedTotalSize)
+      this.$buefy.dialog.confirm({
+        title: 'ファイルの一括削除',
+        message: `選択中の <strong>${targets.length} 件</strong>（合計 ${totalSize}）を<strong>ディスクおよびDBから完全に削除</strong>します。よろしいですか？`,
+        type: 'is-danger',
+        hasIcon: true,
+        cancelText: 'キャンセル',
+        confirmText: '一括削除',
+        onConfirm: async () => {
+          this.isBulkDeleting = true
+          try {
+            const res = await ky.post('/api/files/bulk_delete', {
+              json: { file_ids: targets.map(f => f.id) },
+              timeout: 120000
+            }).json()
+            const deleted = res && typeof res.deleted === 'number' ? res.deleted : 0
+            const errors = res && Array.isArray(res.errors) ? res.errors : []
+            if (errors.length > 0) {
+              this.$buefy.toast.open({
+                message: `${deleted} 件を削除しました（失敗: ${errors.length} 件）`,
+                type: 'is-warning',
+                duration: 5000
+              })
+            } else {
+              this.$buefy.toast.open({
+                message: `${deleted} 件のファイルを削除しました`,
+                type: 'is-success',
+                duration: 3000
+              })
+            }
+            this.checkedRows = []
+            this.$store.dispatch('files/load')
+          } catch (e) {
+            this.$buefy.toast.open({
+              message: '一括削除に失敗しました',
+              type: 'is-danger',
+              duration: 5000
+            })
+          } finally {
+            this.isBulkDeleting = false
+          }
+        }
+      })
     }
   }
 }
 </script>
 
 <style scoped>
+.bulk-action-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding: 0.6rem 0.85rem;
+  background: #f5f5f5;
+  border: 1px solid #dbdbdb;
+  border-radius: 6px;
+}
+
 small {
   opacity: 0.6;
 }

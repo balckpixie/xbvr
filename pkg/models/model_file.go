@@ -48,8 +48,10 @@ type File struct {
 	IsExported          bool `json:"is_exported" xbvrbackup:"-"`
 	RefreshHeatmapCache bool `json:"refresh_heatmap_cache" xbvrbackup:"-"`
 	// Custom black
-	HasThumbnail       bool   `json:"has_thumbnail" gorm:"default:false" xbvrbackup:"has_thumbnail"`
-	ThumbnailParameters string `json:"thumbnail_parameters" xbvrbackup:"thumbnail_parameters"`
+	HasThumbnail        bool       `json:"has_thumbnail" gorm:"default:false" xbvrbackup:"has_thumbnail"`
+	ThumbnailParameters string     `json:"thumbnail_parameters" xbvrbackup:"thumbnail_parameters"`
+	UnmatchedReason     string     `json:"unmatched_reason" gorm:"index;default:''" xbvrbackup:"-"`
+	UnmatchedAt         *time.Time `json:"unmatched_at" xbvrbackup:"-"`
 	// Custom END
 	}
 

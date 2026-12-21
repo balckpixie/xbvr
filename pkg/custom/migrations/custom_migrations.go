@@ -2,6 +2,7 @@ package migrations
 
 import (
 	"encoding/json"
+	"time"
 
 	"github.com/jinzhu/gorm"
 	"github.com/xbapps/xbvr/pkg/models"
@@ -289,6 +290,18 @@ func CustomMigrations() []*gormigrate.Migration {
 					}
 				}
 				return nil
+			},
+		},
+
+		// No.16 File テーブルに Unmatched 履歴カラム (unmatched_reason / unmatched_at) を追加
+		{
+			ID: "bp_0016-file-add-unmatched-tracking",
+			Migrate: func(tx *gorm.DB) error {
+				type File struct {
+					UnmatchedReason string     `json:"unmatched_reason" gorm:"index;default:''"`
+					UnmatchedAt     *time.Time `json:"unmatched_at"`
+				}
+				return tx.AutoMigrate(File{}).Error
 			},
 		},
 	}

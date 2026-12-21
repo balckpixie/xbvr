@@ -56,7 +56,8 @@ type RequestCustomScene struct {
 }
 
 type RequestDeleteScene struct {
-	SceneID uint `json:"scene_id"`
+	SceneID     uint `json:"scene_id"`
+	DeleteFiles bool `json:"delete_files"`
 }
 
 type RequestEditSceneDetails struct {
@@ -269,14 +270,30 @@ func (i SceneResource) deleteScene(req *restful.Request, resp *restful.Response)
 	}
 
 	files, _ := scene.GetFiles()
+	deletedFiles := 0
 	for _, file := range files {
-		file.SceneID = 0
-		file.Save()
+		if r.DeleteFiles {
+			if _, err := removeFileByFileIdWithErr(file.ID); err != nil {
+				log.Errorf("error deleting linked file %d: %v", file.ID, err)
+			} else {
+				deletedFiles++
+			}
+			removeHeresphereDeleteRequest(file.ID)
+		} else {
+			now := time.Now()
+			file.SceneID = 0
+			file.UnmatchedReason = "scene_deleted"
+			file.UnmatchedAt = &now
+			file.Save()
+		}
 	}
 	cleanupSceneArtifactsAndRelations(db, &scene)
 	db.Delete(&scene)
 	tasks.DeleteIndexScenes(&[]models.Scene{scene})
-	resp.WriteHeaderAndEntity(http.StatusOK, scene)
+	resp.WriteHeaderAndEntity(http.StatusOK, map[string]interface{}{
+		"scene":         scene,
+		"deleted_files": deletedFiles,
+	})
 }
 
 func (i SceneResource) getFilters(req *restful.Request, resp *restful.Response) {

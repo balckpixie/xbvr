@@ -200,16 +200,20 @@ const actions = {
 
   // Custom Black（Scene削除機能追加）
   async deleteScene ({ commit }, payload) {
-    const confirmDelete = window.confirm(
-      `Do you really want to delete the scene "${payload.scene.title}" from "${payload.scene.studio}"?\n` +
-      `If this is an existing scene, it will be re-added during the next scrape.`
-    );
-
-    if (!confirmDelete) return false;
+    if (!payload.skipConfirm) {
+      const confirmDelete = window.confirm(
+        `Do you really want to delete the scene "${payload.scene.title}" from "${payload.scene.studio}"?\n` +
+        `If this is an existing scene, it will be re-added during the next scrape.`
+      );
+      if (!confirmDelete) return false;
+    }
 
     try {
       await ky.post(`/api/scene/delete`, {
-        json: { scene_id: payload.scene.id }
+        json: {
+          scene_id: payload.scene.id,
+          delete_files: !!payload.deleteFiles
+        }
       }).json();
 
       commit('removeScene', payload.scene.id);
