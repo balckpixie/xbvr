@@ -17,6 +17,7 @@ import (
 	restfulspec "github.com/emicklei/go-restful-openapi/v2"
 	"github.com/emicklei/go-restful/v3"
 	"github.com/jinzhu/gorm"
+	"github.com/markphelps/optional"
 	"github.com/xbapps/xbvr/pkg/common"
 	"github.com/xbapps/xbvr/pkg/config"
 	customconfig "github.com/xbapps/xbvr/pkg/custom/config"
@@ -96,7 +97,7 @@ func (i ActorResource) WebService() *restful.WebService {
 	ws.Route(ws.GET("/unassigned_scenes").To(i.getUnassignedScenes).
 		Metadata(restfulspec.KeyOpenAPITags, tags))
 
-	ws.Route(ws.GET("/random_gallery").To(i.getRandomActorGallery).
+	ws.Route(ws.POST("/random_gallery").To(i.getRandomActorGallery).
 		Metadata(restfulspec.KeyOpenAPITags, tags))
 
 	return ws
@@ -1054,9 +1055,6 @@ type RandomActorGalleryItem struct {
 }
 
 func (i ActorResource) getRandomActorGallery(req *restful.Request, resp *restful.Response) {
-	db, _ := models.GetDB()
-	defer db.Close()
-
 	limit := 60
 	if raw := req.QueryParameter("limit"); raw != "" {
 		if l, err := strconv.Atoi(raw); err == nil {
@@ -1070,20 +1068,21 @@ func (i ActorResource) getRandomActorGallery(req *restful.Request, resp *restful
 		}
 	}
 
-	var actors []models.Actor
-	err := db.
-		Preload("Scenes").
-		Where("(image_url != '' OR face_image_url != '' OR (image_arr != '' AND image_arr != '[]')) AND name NOT LIKE 'aka:%'").
-		Find(&actors).Error
-	if err != nil {
-		resp.WriteErrorString(http.StatusInternalServerError, "failed to load actors for random gallery: "+err.Error())
-		return
-	}
+	var r models.RequestActorList
+	_ = req.ReadEntity(&r)
+	// Use a large limit so we shuffle across all matching actors
+	r.Limit = optional.NewInt(10000)
+	r.Offset = optional.NewInt(0)
+	out := models.QueryActors(r, true)
+	actors := out.Actors
 
 	rng := rand.New(rand.NewSource(time.Now().UnixNano()))
 	candidates := make([]RandomActorGalleryItem, 0, len(actors))
 
 	for _, actor := range actors {
+		if strings.HasPrefix(actor.Name, "aka:") {
+			continue
+		}
 		seen := make(map[string]bool)
 		pool := make([]string, 0, 8)
 		push := func(u string) {

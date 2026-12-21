@@ -116,7 +116,35 @@ export default {
         { value: 60, label: '60' },
         { value: 100, label: '100' },
         { value: 0, label: '全件' }
-      ]
+      ],
+      reloadTimer: null,
+      fetchSeq: 0
+    }
+  },
+  computed: {
+    filtersSignature () {
+      const f = Object.assign({}, (this.$store.state.actorList && this.$store.state.actorList.filters) || {})
+      delete f.cardSize
+      delete f.sort
+      delete f.jumpTo
+      return JSON.stringify(f)
+    }
+  },
+  watch: {
+    filtersSignature () {
+      if (this.reloadTimer) {
+        clearTimeout(this.reloadTimer)
+      }
+      this.reloadTimer = setTimeout(() => {
+        this.reloadTimer = null
+        this.loadGallery()
+      }, 150)
+    }
+  },
+  beforeDestroy () {
+    if (this.reloadTimer) {
+      clearTimeout(this.reloadTimer)
+      this.reloadTimer = null
     }
   },
   mounted () {
@@ -163,23 +191,31 @@ export default {
       this.loadGallery()
     },
     async loadGallery () {
-      if (this.loading) return
+      const seq = ++this.fetchSeq
       this.loading = true
       try {
-        const res = await ky.get('/api_custom/actor/random_gallery', {
+        const filters = Object.assign({}, (this.$store.state.actorList && this.$store.state.actorList.filters) || {})
+        delete filters.cardSize
+        delete filters.jumpTo
+        const res = await ky.post('/api_custom/actor/random_gallery', {
           searchParams: { limit: this.limit },
+          json: filters,
           timeout: 30000
         }).json()
+        if (seq !== this.fetchSeq) return
         this.items = res && Array.isArray(res.items) ? res.items : []
         this.total = res && typeof res.total === 'number' ? res.total : this.items.length
       } catch (e) {
+        if (seq !== this.fetchSeq) return
         this.$buefy.toast.open({
           message: 'ランダムギャラリーの取得に失敗しました',
           type: 'is-danger',
           duration: 3000
         })
       } finally {
-        this.loading = false
+        if (seq === this.fetchSeq) {
+          this.loading = false
+        }
       }
     },
     openActor (actor) {

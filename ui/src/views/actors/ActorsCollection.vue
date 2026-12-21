@@ -363,7 +363,8 @@ export default {
       }
     },
     reloadFilters (keepView = false) {
-      if (!keepView && this.$store.state.actorList.collectionView !== 'distribution') {
+      const currentView = this.$store.state.actorList.collectionView
+      if (!keepView && currentView !== 'distribution' && currentView !== 'gallery') {
         this.$store.commit('actorList/setCollectionView', 'results')
       }
       const st = Object.assign({}, this.$store.state.actorList.filters)
