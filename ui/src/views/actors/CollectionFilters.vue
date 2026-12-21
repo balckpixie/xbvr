@@ -655,9 +655,13 @@ export default {
       if (this.loadingUnassigned) return
       this.loadingUnassigned = true
       try {
-        const res = await ky.get('/api_custom/actor/unassigned_scenes', { timeout: 30000 }).json()
+        const res = await ky.get('/api_custom/actor/unassigned_scenes', {
+          searchParams: { page: 1, limit: 20 },
+          timeout: 30000
+        }).json()
         const scenes = res && Array.isArray(res.scenes) ? res.scenes : []
-        if (scenes.length === 0) {
+        const total = res && typeof res.total === 'number' ? res.total : scenes.length
+        if (total === 0 || scenes.length === 0) {
           this.$buefy.toast.open({
             message: '女優未設定の再生可能シーンはありません',
             type: 'is-info',
@@ -679,6 +683,7 @@ export default {
           waist_size: 0,
           hip_size: 0,
           height: 0,
+          unassigned_total: total,
           scenes: scenes
         }
         this.$store.commit('overlay/showActorCollection', {

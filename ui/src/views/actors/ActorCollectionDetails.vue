@@ -544,8 +544,8 @@
                   No matching scenes found.
                 </div>
 
+                <template v-else>
                 <div
-                  v-else
                   v-for="scene in filteredScenes"
                   :key="scene.id"
                   class="scene-group-card"
@@ -806,6 +806,7 @@
                   </button>
                   <span class="scene-page-info">{{ scenePageRangeLabel }}</span>
                 </div>
+                </template>
               </div>
             </div>
           </pane>
@@ -1131,6 +1132,9 @@ export default {
       return this.detailedScenes.filter(sc => this.getVideoFiles(sc).length > 0)
     },
     totalActorSceneCount () {
+      if (this.isUnassignedActor && typeof this.actor.unassigned_total === 'number') {
+        return this.actor.unassigned_total
+      }
       if (this.actor && Array.isArray(this.actor.scenes)) {
         return this.actor.scenes.length
       }
@@ -1661,7 +1665,7 @@ export default {
     async loadActorScenes () {
       const runId = ++this.sceneLoadRunId
       const targetActorId = this.actor && this.actor.id
-      if (!targetActorId || !this.actor.scenes) {
+      if (!targetActorId) {
         this.detailedScenes = []
         return
       }
@@ -1670,6 +1674,48 @@ export default {
       this.carouselSlide = 0
       this.expandedSceneIds = {}
       this.detailedScenes = []
+
+      // 女優未設定リストは専用APIからPreload済みデータを1リクエストでページ取得する
+      if (this.isUnassignedActor) {
+        try {
+          const res = await ky.get('/api_custom/actor/unassigned_scenes', {
+            searchParams: {
+              page: this.sceneCurrentPage,
+              limit: this.scenePageSize
+            },
+            timeout: 30000
+          }).json()
+          if (runId !== this.sceneLoadRunId || !this.actor || this.actor.id !== targetActorId) {
+            return
+          }
+          const scenes = res && Array.isArray(res.scenes) ? res.scenes : []
+          if (res && typeof res.total === 'number') {
+            this.$set(this.actor, 'unassigned_total', res.total)
+          }
+          this.detailedScenes = scenes
+          const expanded = {}
+          scenes.forEach(sc => {
+            expanded[sc.id] = true
+          })
+          this.expandedSceneIds = expanded
+          if (scenes.length > 0) {
+            this.selectedScene = scenes[0]
+          }
+        } catch (e) {
+          this.detailedScenes = []
+        } finally {
+          if (runId === this.sceneLoadRunId) {
+            this.loadingScenes = false
+          }
+        }
+        return
+      }
+
+      if (!this.actor.scenes) {
+        this.loadingScenes = false
+        this.detailedScenes = []
+        return
+      }
 
       const total = this.actor.scenes.length
       const maxPage = Math.max(1, Math.ceil(total / this.scenePageSize))

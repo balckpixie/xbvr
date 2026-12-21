@@ -1001,11 +1001,34 @@ func (i ActorResource) getUnassignedScenes(req *restful.Request, resp *restful.R
 	db, _ := models.GetDB()
 	defer db.Close()
 
+	page := 1
+	if p, err := strconv.Atoi(req.QueryParameter("page")); err == nil && p > 0 {
+		page = p
+	}
+	limit := 20
+	if l, err := strconv.Atoi(req.QueryParameter("limit")); err == nil && l > 0 && l <= 100 {
+		limit = l
+	}
+
+	whereClause := "is_available = ? AND NOT EXISTS (SELECT 1 FROM scene_cast sc WHERE sc.scene_id = scenes.id)"
+
+	var total int
+	if err := db.Model(&models.Scene{}).Where(whereClause, true).Count(&total).Error; err != nil {
+		resp.WriteErrorString(http.StatusInternalServerError, "failed to count unassigned scenes: "+err.Error())
+		return
+	}
+
 	var scenes []models.Scene
 	err := db.
-		Select("id, scene_id, title, cover_url, is_available, is_hidden, release_date, created_at, added_date, star_rating, favourite").
-		Where("is_available = ? AND NOT EXISTS (SELECT 1 FROM scene_cast sc WHERE sc.scene_id = scenes.id)", true).
+		Preload("Tags").
+		Preload("Cast").
+		Preload("Files").
+		Preload("History").
+		Preload("Cuepoints").
+		Where(whereClause, true).
 		Order("added_date DESC, release_date DESC, id DESC").
+		Offset((page - 1) * limit).
+		Limit(limit).
 		Find(&scenes).Error
 	if err != nil {
 		resp.WriteErrorString(http.StatusInternalServerError, "failed to load unassigned scenes: "+err.Error())
@@ -1013,6 +1036,9 @@ func (i ActorResource) getUnassignedScenes(req *restful.Request, resp *restful.R
 	}
 
 	resp.WriteHeaderAndEntity(http.StatusOK, map[string]interface{}{
+		"total":  total,
+		"page":   page,
+		"limit":  limit,
 		"count":  len(scenes),
 		"scenes": scenes,
 	})
