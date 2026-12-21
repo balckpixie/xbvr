@@ -151,6 +151,7 @@ func (i ActorResource) getFilters(req *restful.Request, resp *restful.Response) 
 			outCupSizes = append(outCupSizes, cup)
 		}
 	}
+	outAttributes = append(outAttributes, "No Cup Size")
 
 	db.Table("actors").
 		Where("IFNULL(hair_color,'') <> ''").

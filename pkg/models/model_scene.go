@@ -63,7 +63,7 @@ type Scene struct {
 	SceneID         string    `gorm:"index" json:"scene_id" xbvrbackup:"scene_id"`
 	Title           string    `json:"title" sql:"type:varchar(1024);" xbvrbackup:"title"`
 	SceneType       string    `json:"scene_type" xbvrbackup:"scene_type"`
-	ScraperId       string    `json:"scraper_id" xbvrbackup:"scraper_id"`
+	ScraperId       string    `gorm:"index" json:"scraper_id" xbvrbackup:"scraper_id"`
 	Studio          string    `json:"studio" xbvrbackup:"studio"`
 	Site            string    `json:"site" xbvrbackup:"site"`
 	Tags            []Tag     `gorm:"many2many:scene_tags;" json:"tags" xbvrbackup:"tags"`
@@ -397,8 +397,18 @@ func (o *Scene) UpdateStatus() {
 			changed = true
 		}
 	} else {
+		if o.TotalFileSize != 0 {
+			o.TotalFileSize = 0
+			changed = true
+		}
+
 		if o.IsAvailable {
 			o.IsAvailable = false
+			changed = true
+		}
+
+		if o.IsAccessible {
+			o.IsAccessible = false
 			changed = true
 		}
 
@@ -526,8 +536,9 @@ func SceneCreateUpdateFromExternal(db *gorm.DB, ext ScrapedScene) error {
 		// Parse timestamps JSON array
 		var timestamps []map[string]interface{}
 		if err := json.Unmarshal([]byte(ext.Timestamps), &timestamps); err == nil {
-			// Clear existing cuepoints for this scene
-			db.Where("scene_id = ?", o.ID).Delete(&SceneCuepoint{})
+			// Clear existing cuepoints for this scene where the track is null
+			// 	cuepoints where there is a non-null track have probably come from manual entry in heresphere
+			db.Where("scene_id = ? and track is null", o.ID).Delete(&SceneCuepoint{})
 
 			// Process each timestamp and create cuepoint
 			for _, ts := range timestamps {
@@ -956,6 +967,14 @@ func queryScenes(db *gorm.DB, r RequestSceneList) (*gorm.DB, *gorm.DB) {
 			where = "exists (select 1 from files where files.scene_id = scenes.id and files.`type` = 'video' and files.video_projection = 'mkx220')"
 		case "VRCA220":
 			where = "exists (select 1 from files where files.scene_id = scenes.id and files.`type` = 'video' and files.video_projection = 'vrca220')"
+		case "Has No Cup Size":
+			where = "exists (select * from scene_cast join actors on actors.id=scene_cast.actor_id where actors.cup_size = '' and UPPER(actors.gender) = 'FEMALE' and scene_cast.scene_id=scenes.id)"
+		case "Has AA Cup Size":
+			where = "exists (select * from scene_cast join actors on actors.id=scene_cast.actor_id where actors.cup_size = 'AA' and scene_cast.scene_id=scenes.id)"
+		case "Has A Cup Size":
+			where = "exists (select * from scene_cast join actors on actors.id=scene_cast.actor_id where actors.cup_size = 'A' and scene_cast.scene_id=scenes.id)"
+		case "Has B Cup Size":
+			where = "exists (select * from scene_cast join actors on actors.id=scene_cast.actor_id where actors.cup_size = 'B' and scene_cast.scene_id=scenes.id)"
 		case "Codec":
 			where = "exists (select 1 from files where files.scene_id = scenes.id and files.`type` = 'video' and files.video_codec_name = '" + value + "')"
 		case "In Watchlist":
@@ -964,6 +983,8 @@ func queryScenes(db *gorm.DB, r RequestSceneList) (*gorm.DB, *gorm.DB) {
 			where = "is_scripted = 1"
 		case "Is Favourite":
 			where = "scenes.favourite = 1"
+		case "Missing":
+			where = "scenes.is_accessible = 0"
 		case "Is Passthrough":
 			where = "(chroma_key <> '' or exists (select 1 from files where files.scene_id = scenes.id and files.`type` = 'video' and files.has_alpha = true))"
 		case "Is Alpha Passthrough":

@@ -50,7 +50,7 @@
             </div>
           </b-field>
           
-          <b-table :data="data" ref="table" paginated :current-page.sync="currentPage" per-page="5">
+          <b-table :data="data" ref="table" paginated :current-page.sync="currentPage" per-page="5" :default-sort="['_score', 'desc']">
             <b-table-column field="cover_url" :label="$t('Image')" width="120" v-slot="props">
               <vue-load-image>
                 <img slot="image" :src="getImageURL(props.row.cover_url)"/>
@@ -343,13 +343,12 @@ export default {
         ? this.extractDVDIDlogic(this.file.filename).toUpperCase()
         : null
       var fallbackQuery = this.file.filename
-        .replace(/\.|_|\+|-/g, ' ')
+        .replace(/[._+'’`-]/g, ' ')
         .replace(/\s+/g, ' ')
         .trim()
         .split(' ')
         .filter(isNotCommonWord)
         .join(' ')
-        .replace(/ s /g, "'s ")
       this.queryString = dvdid || fallbackQuery
       this.loadData()
       this.extractDVDID()
@@ -361,7 +360,8 @@ export default {
 
       const resp = await ky.get('/api/scene/search', {
         searchParams: {
-          q: this.queryString
+          q: this.queryString,
+          fileId: this.toInt(this.file.id)
         },
         timeout: 60000
       }).json()
