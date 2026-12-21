@@ -573,6 +573,61 @@
               <span>安定 (25%)</span>
             </div>
           </div>
+
+          <div class="zoom-tuning-row mt-1">
+            <div class="zoom-tuning-label">
+              <span>追従の遊び範囲 (位置不感帯)</span>
+              <span class="zoom-tuning-val">±{{ Math.round(faceTrackDeadzone * 100) }}%</span>
+            </div>
+            <input
+              type="range"
+              class="zoom-tuning-slider"
+              min="0.00"
+              max="0.20"
+              step="0.01"
+              v-model.number="faceTrackDeadzone"
+            />
+            <div class="face-ratio-hints">
+              <span>敏感 (0%)</span>
+              <span>標準 (6%)</span>
+              <span>大きめ (20%)</span>
+            </div>
+          </div>
+
+          <div class="zoom-tuning-row mt-1">
+            <div class="zoom-tuning-label">
+              <span>追従間隔 (検出周期)</span>
+              <span class="zoom-tuning-val">{{ faceTrackIntervalMs }} ms</span>
+            </div>
+            <input
+              type="range"
+              class="zoom-tuning-slider"
+              min="100"
+              max="1500"
+              step="50"
+              v-model.number="faceTrackIntervalMs"
+            />
+            <div class="face-ratio-hints">
+              <span>高速 (100ms)</span>
+              <span>標準 (250ms)</span>
+              <span>省負荷 (1500ms)</span>
+            </div>
+          </div>
+
+          <div class="zoom-tuning-label tuning-switch-row mt-1">
+            <span>見失い時の挙動</span>
+            <div class="face-tuning-toggles">
+              <button
+                type="button"
+                class="face-mini-btn"
+                :class="{ 'is-active': faceTrackHoldOnLost }"
+                @click.stop="faceTrackHoldOnLost = !faceTrackHoldOnLost"
+                title="ON時は追従対象が見つからない間、勝手に回転・ズームアウト探索せず現在位置を維持します"
+              >
+                迷い抑制 {{ faceTrackHoldOnLost ? 'ON' : 'OFF' }}
+              </button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -1263,6 +1318,9 @@ function loadZoomTuningSettings () {
     faceTrackSpeed: 1.8,
     faceTrackZoomSpeed: 0.8,
     faceTrackZoomDeadzone: 0.05,
+    faceTrackDeadzone: 0.06,
+    faceTrackIntervalMs: 250,
+    faceTrackHoldOnLost: true,
     hasCustomDistLimits: false
   };
   try {
@@ -1283,6 +1341,9 @@ function loadZoomTuningSettings () {
       faceTrackSpeed: typeof parsed.faceTrackSpeed === 'number' ? Math.max(0.5, Math.min(5.0, parsed.faceTrackSpeed)) : defaults.faceTrackSpeed,
       faceTrackZoomSpeed: typeof parsed.faceTrackZoomSpeed === 'number' ? Math.max(0.2, Math.min(3.0, parsed.faceTrackZoomSpeed)) : defaults.faceTrackZoomSpeed,
       faceTrackZoomDeadzone: typeof parsed.faceTrackZoomDeadzone === 'number' ? Math.max(0.03, Math.min(0.25, parsed.faceTrackZoomDeadzone)) : defaults.faceTrackZoomDeadzone,
+      faceTrackDeadzone: typeof parsed.faceTrackDeadzone === 'number' ? Math.max(0.0, Math.min(0.20, parsed.faceTrackDeadzone)) : defaults.faceTrackDeadzone,
+      faceTrackIntervalMs: typeof parsed.faceTrackIntervalMs === 'number' ? Math.max(100, Math.min(1500, Math.round(parsed.faceTrackIntervalMs / 50) * 50)) : defaults.faceTrackIntervalMs,
+      faceTrackHoldOnLost: typeof parsed.faceTrackHoldOnLost === 'boolean' ? parsed.faceTrackHoldOnLost : defaults.faceTrackHoldOnLost,
       hasCustomDistLimits: typeof parsed.tuningMinDist === 'number' || typeof parsed.tuningMaxDist === 'number'
     };
   } catch (e) {
@@ -1355,6 +1416,9 @@ export default {
       faceTrackSpeed: savedZoomTuning.faceTrackSpeed,
       faceTrackZoomSpeed: savedZoomTuning.faceTrackZoomSpeed,
       faceTrackZoomDeadzone: savedZoomTuning.faceTrackZoomDeadzone,
+      faceTrackDeadzone: savedZoomTuning.faceTrackDeadzone,
+      faceTrackIntervalMs: savedZoomTuning.faceTrackIntervalMs,
+      faceTrackHoldOnLost: savedZoomTuning.faceTrackHoldOnLost,
       doubleAngleSeparatePersons: true,
       faceTrackPane: 'left',
       isPoseDebug: false,
@@ -1439,6 +1503,15 @@ export default {
       this.saveZoomTuningSettings();
     },
     faceTrackZoomDeadzone() {
+      this.saveZoomTuningSettings();
+    },
+    faceTrackDeadzone() {
+      this.saveZoomTuningSettings();
+    },
+    faceTrackIntervalMs() {
+      this.saveZoomTuningSettings();
+    },
+    faceTrackHoldOnLost() {
       this.saveZoomTuningSettings();
     },
     doubleAngle(enabled) {
@@ -1923,6 +1996,9 @@ export default {
       this.faceTrackSpeed = 1.8;
       this.faceTrackZoomSpeed = 0.8;
       this.faceTrackZoomDeadzone = 0.05;
+      this.faceTrackDeadzone = 0.06;
+      this.faceTrackIntervalMs = 250;
+      this.faceTrackHoldOnLost = true;
       this.aiUseOnnx = true;
       this.bustUsePose = true;
       this.vzoneUsePose = true;
@@ -2099,7 +2175,10 @@ export default {
           faceTrackAutoZoom: !!this.faceTrackAutoZoom,
           faceTrackSpeed: Number(this.faceTrackSpeed) || 1.8,
           faceTrackZoomSpeed: Number(this.faceTrackZoomSpeed) || 0.8,
-          faceTrackZoomDeadzone: Number(this.faceTrackZoomDeadzone) || 0.05
+          faceTrackZoomDeadzone: Number(this.faceTrackZoomDeadzone) || 0.05,
+          faceTrackDeadzone: Math.max(0, Math.min(0.20, Number(this.faceTrackDeadzone) || 0)),
+          faceTrackIntervalMs: Math.max(100, Math.min(1500, Number(this.faceTrackIntervalMs) || 250)),
+          faceTrackHoldOnLost: !!this.faceTrackHoldOnLost
         }));
       } catch (e) {
         // ignore storage quota errors
@@ -2979,6 +3058,7 @@ export default {
      * 胸・Vゾーンを再検出するためにズームアウト目標を設定する
      */
     requestZoomOutForRedetect(pane = null) {
+      if (this.faceTrackHoldOnLost) return;
       const targetPane = (pane === 'left' || pane === 'right') ? pane : this.selectedTrackPane;
       const cfg = this.paneTrack[targetPane];
       const rt = this.paneRuntime[targetPane];
@@ -2996,6 +3076,7 @@ export default {
      * カメラが大きく動いてロストした際のみ一時的にズームアウトし、骨格を再検出して補正する
      */
     triggerBustZoomOutRecovery(pane = null) {
+      if (this.faceTrackHoldOnLost) return false;
       const targetPane = pane || this.selectedTrackPane;
       const cfg = this.paneTrack[targetPane];
       const rt = this.paneRuntime[targetPane];
@@ -3166,11 +3247,14 @@ export default {
         const cfg = this.paneTrack[p];
         const rt = this.paneRuntime[p];
         if (!cfg.enabled) continue;
-        const detectInterval = (rt.stableDetectStreak >= 3 && cfg.bustMode !== 'recover' && !rt.initialSearchPending) ? 240 : 150;
+        const userInterval = Math.max(100, Math.min(1500, Number(this.faceTrackIntervalMs) || 250));
+        const detectInterval = (rt.stableDetectStreak >= 3 && cfg.bustMode !== 'recover' && !rt.initialSearchPending)
+          ? Math.max(userInterval, Math.round(userInterval * 1.25))
+          : userInterval;
         if (now < rt.pauseUntil || now - rt.lastDetectAt < detectInterval) continue;
         // ONNX 優先モードの待機ウィンドウ中は WebGL 検出パスの無駄な再描画・GPU読み戻しを完全にスキップ
         if (this.aiUseOnnx && !rt.onnxUnavailable) {
-          const adaptiveOnnxInterval = (rt.stableDetectStreak >= 3 && cfg.bustMode !== 'recover' && !rt.initialSearchPending) ? 220 : 140;
+          const adaptiveOnnxInterval = Math.max(140, Math.round(detectInterval * 0.9));
           if (now - rt.lastOnnxAt < adaptiveOnnxInterval) {
             if (cfg.targetType === 'bust' || cfg.targetType === 'vzone') {
               const usePoseForTarget = cfg.targetType === 'vzone' ? this.vzoneUsePose : this.bustUsePose;
@@ -3396,7 +3480,8 @@ export default {
         // Step 0: デフォルト ONNX (AI画像認識) — バスト/Vゾーン追従かつ有効時はこちらを優先
         const useOnnxForTarget = this.aiUseOnnx;
         const usePoseForTarget = requestedType === 'vzone' ? this.vzoneUsePose : this.bustUsePose;
-        const adaptiveOnnxInterval = (rt.stableDetectStreak >= 3 && cfg.bustMode !== 'recover' && !rt.initialSearchPending) ? 220 : 140;
+        const userInterval = Math.max(100, Math.min(1500, Number(this.faceTrackIntervalMs) || 250));
+        const adaptiveOnnxInterval = Math.max(140, Math.round(userInterval * 0.9));
         if ((requestedType === 'bust' || requestedType === 'vzone') && useOnnxForTarget && !rt.onnxUnavailable) {
           const onnxInterval = adaptiveOnnxInterval;
           if (now - rt.lastOnnxAt >= onnxInterval) {
@@ -3809,8 +3894,15 @@ export default {
           if (!result || !result.box) {
             cfg.detected = false;
             rt.stableDetectStreak = 0;
-            // 顔・口・胸・Vゾーンの開始直後に見つからない場合は、まず上半身(Stage1)、それでも見つからなければ全身(Stage2)へ切り替えて捉え直す
+            // ロスト時に直前の移動目標へ惰性で回転・ズームし続けないよう目標値を解除してその場に静止させる
+            rt.targetAngles = null;
+            rt.lastDelta = null;
+            rt.targetFov = null;
+            rt.targetDist = null;
+            rt.zoomTriggerCount = 0;
+            // 迷い抑制ON時は、上半身/全身への自動切替による探索回転も行わない
             if (
+              !this.faceTrackHoldOnLost &&
               rt.initialSearchPending &&
               rt.fallbackStage < 2 &&
               (requestedType === 'face' || requestedType === 'mouth' || requestedType === 'bust' || requestedType === 'vzone')
@@ -3937,8 +4029,13 @@ export default {
 
           const rawErrX = (face.cx - 0.5) * fovScale;
           const rawErrY = (face.cy - 0.5) * fovScale;
-          const errThreshold = result.useRealCam ? (result.isWarmup ? 0.035 : 0.025) : 0.015;
-          if (Math.abs(rawErrX) >= errThreshold || Math.abs(rawErrY) >= errThreshold) {
+          const userDeadzone = Math.max(0, Math.min(0.20, Number(this.faceTrackDeadzone) || 0));
+          const errThreshold = result.isWarmup ? Math.max(0.035, userDeadzone) : userDeadzone;
+          if (Math.abs(rawErrX) < errThreshold && Math.abs(rawErrY) < errThreshold) {
+            // 遊び範囲内：軽微な移動は無視し、不要な追従回転や惰性ドリフトを止める
+            rt.lastDelta = null;
+            rt.targetAngles = null;
+          } else {
             const exactTarget = this.screenToTargetSpherical(face.cx, face.cy, sourceCam, orbitRadius);
             if (exactTarget) {
               // 逆向き振動時のみブレンド率を下げて滑らかに抑え、目標更新自体は止めない（デッドロック防止）
