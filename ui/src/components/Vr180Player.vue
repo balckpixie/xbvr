@@ -5061,9 +5061,9 @@ export default {
     },
 
     onDocumentMouseWheel(event) {
-      // 追従モード選択アイコン上のホイール操作は各ドック側のモード切替ハンドラへ委譲
+      // 追従モード選択アイコン・設定パネル上のホイール操作は各要素のスクロール/操作へ委譲
       const targetEl = event.target && event.target.nodeType === 3 ? event.target.parentElement : event.target;
-      if (targetEl && typeof targetEl.closest === 'function' && targetEl.closest('.track-edge-dock')) {
+      if (targetEl && typeof targetEl.closest === 'function' && (targetEl.closest('.track-edge-dock') || targetEl.closest('.zoom-tuning-hud'))) {
         return;
       }
 
