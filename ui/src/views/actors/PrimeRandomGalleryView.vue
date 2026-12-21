@@ -82,6 +82,15 @@
             <span v-if="item.actor.star_rating > 0" class="masonry-badge is-rating">
               ★ {{ Number(item.actor.star_rating).toFixed(1) }}
             </span>
+            <span
+              v-for="b in getActorBustTags(item.actor)"
+              :key="`rg-bust-${item.actor.id}-${b.tag}`"
+              class="prime-bust-badge"
+              :class="b.cls"
+              :title="b.tag"
+            >
+              <b-icon pack="mdi" :icon="b.icon" size="is-small" />
+            </span>
           </div>
         </div>
       </div>
@@ -114,6 +123,26 @@ export default {
     this.loadGallery()
   },
   methods: {
+    getActorBustTags (actor) {
+      if (!actor || !actor.genre_tags) return []
+      let tags = []
+      try {
+        const parsed = typeof actor.genre_tags === 'string'
+          ? JSON.parse(actor.genre_tags)
+          : actor.genre_tags
+        if (Array.isArray(parsed)) tags = parsed
+      } catch (e) {
+        return []
+      }
+      const defs = [
+        { tag: '爆乳', icon: 'fire', cls: 'is-bust-bakunyu' },
+        { tag: '美乳', icon: 'creation', cls: 'is-bust-binyu' },
+        { tag: 'やわ乳', icon: 'leaf', cls: 'is-bust-yawanyu' },
+        { tag: '乳首', icon: 'circle-outline', cls: 'is-bust-chikubi' },
+        { tag: '美乳輪', icon: 'circle-double', cls: 'is-bust-binyurin' }
+      ]
+      return defs.filter(d => tags.includes(d.tag))
+    },
     formatImageURL (u) {
       if (!u) return '/ui/images/blank_female_profile.png'
       if (u.startsWith('http')) {
@@ -338,7 +367,8 @@ export default {
 .masonry-meta {
   display: flex;
   align-items: center;
-  gap: 0.35rem;
+  flex-wrap: wrap;
+  gap: 0.3rem;
   margin-top: 0.2rem;
 }
 
@@ -357,6 +387,41 @@ export default {
 .masonry-badge.is-rating {
   background: rgba(245, 158, 11, 0.9);
   color: #111827;
+}
+
+.prime-bust-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  color: #ffffff;
+}
+
+.prime-bust-badge .icon {
+  width: 14px;
+  height: 14px;
+}
+
+.prime-bust-badge.is-bust-bakunyu {
+  background: rgba(225, 75, 106, 0.92);
+}
+
+.prime-bust-badge.is-bust-binyu {
+  background: rgba(217, 75, 140, 0.92);
+}
+
+.prime-bust-badge.is-bust-yawanyu {
+  background: rgba(142, 91, 214, 0.92);
+}
+
+.prime-bust-badge.is-bust-chikubi {
+  background: rgba(99, 71, 199, 0.92);
+}
+
+.prime-bust-badge.is-bust-binyurin {
+  background: rgba(184, 75, 199, 0.92);
 }
 
 @media (max-width: 1200px) {
