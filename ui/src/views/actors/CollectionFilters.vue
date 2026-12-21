@@ -11,6 +11,15 @@
         <button
           type="button"
           class="amz-enrich-all-btn"
+          :disabled="loadingUnassigned"
+          title="女優未設定かつ再生可能なシーンをダイアログで一覧表示"
+          @click="openUnassignedScenes"
+        >
+          {{ loadingUnassigned ? '読込中...' : '女優未設定リスト' }}
+        </button>
+        <button
+          type="button"
+          class="amz-enrich-all-btn"
           title="複数の女優レコードを1つに統合（マージ）"
           @click="showMergeModal = true"
         >
@@ -610,6 +619,7 @@ export default {
       filteredSites: [],
       filteredAttributes: [],
       enrichingAll: false,
+      loadingUnassigned: false,
       showMergeModal: false,
       ratingDrag: null,
       sceneTitleInput: (this.$store.state.actorList.filters && this.$store.state.actorList.filters.scene_title) || '',
@@ -640,6 +650,50 @@ export default {
     onActorsMerged () {
       this.$store.dispatch('actorList/filters')
       this.$store.dispatch('actorList/load', { offset: 0 })
+    },
+    async openUnassignedScenes () {
+      if (this.loadingUnassigned) return
+      this.loadingUnassigned = true
+      try {
+        const res = await ky.get('/api_custom/actor/unassigned_scenes', { timeout: 30000 }).json()
+        const scenes = res && Array.isArray(res.scenes) ? res.scenes : []
+        if (scenes.length === 0) {
+          this.$buefy.toast.open({
+            message: '女優未設定の再生可能シーンはありません',
+            type: 'is-info',
+            duration: 3000
+          })
+          return
+        }
+        const virtualActor = {
+          id: '__UNASSIGNED__',
+          is_unassigned: true,
+          name: 'Unknown',
+          furigana: '女優未設定',
+          image_url: '',
+          face_image_url: '',
+          image_arr: '',
+          star_rating: 0,
+          cup_size: '',
+          band_size: 0,
+          waist_size: 0,
+          hip_size: 0,
+          height: 0,
+          scenes: scenes
+        }
+        this.$store.commit('overlay/showActorCollection', {
+          actor: virtualActor,
+          actors: []
+        })
+      } catch (e) {
+        this.$buefy.toast.open({
+          message: '女優未設定シーンの取得に失敗しました',
+          type: 'is-danger',
+          duration: 4000
+        })
+      } finally {
+        this.loadingUnassigned = false
+      }
     },
     toggleSection (key) {
       this.sections[key] = !this.sections[key]

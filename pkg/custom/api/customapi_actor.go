@@ -92,6 +92,9 @@ func (i ActorResource) WebService() *restful.WebService {
 	ws.Route(ws.POST("/merge").To(i.mergeActors).
 		Metadata(restfulspec.KeyOpenAPITags, tags))
 
+	ws.Route(ws.GET("/unassigned_scenes").To(i.getUnassignedScenes).
+		Metadata(restfulspec.KeyOpenAPITags, tags))
+
 	return ws
 }
 
@@ -991,6 +994,27 @@ func (i ActorResource) mergeActors(req *restful.Request, resp *restful.Response)
 		"merged_count":  len(mergedNames),
 		"merged_names":  mergedNames,
 		"moved_scenes":  movedScenes,
+	})
+}
+
+func (i ActorResource) getUnassignedScenes(req *restful.Request, resp *restful.Response) {
+	db, _ := models.GetCommonDB()
+	defer db.Close()
+
+	var scenes []models.Scene
+	err := db.
+		Select("id, scene_id, title, is_available, is_hidden, release_date, created_at, added_date, star_rating, favourite").
+		Where("is_available = ? AND NOT EXISTS (SELECT 1 FROM scene_cast sc WHERE sc.scene_id = scenes.id)", true).
+		Order("added_date DESC, release_date DESC, id DESC").
+		Find(&scenes).Error
+	if err != nil {
+		resp.WriteErrorString(http.StatusInternalServerError, "failed to load unassigned scenes: "+err.Error())
+		return
+	}
+
+	resp.WriteHeaderAndEntity(http.StatusOK, map[string]interface{}{
+		"count":  len(scenes),
+		"scenes": scenes,
 	})
 }
 // func (i ActorResource) searchActorImage(req *restful.Request, resp *restful.Response) {

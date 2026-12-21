@@ -40,6 +40,7 @@
                           Scene ({{ selectedSceneImages.length }})
                         </button>
                         <button
+                          v-if="!isUnassignedActor"
                           type="button"
                           class="gallery-mode-btn"
                           :class="{ 'is-active': galleryMode === 'actor' }"
@@ -48,6 +49,7 @@
                           Actor ({{ actorImages.length }})
                         </button>
                         <button
+                          v-if="!isUnassignedActor"
                           type="button"
                           class="gallery-mode-btn"
                           :class="{ 'is-active': galleryMode === 'all' }"
@@ -91,7 +93,7 @@
                       </button>
 
                       <!-- 右側縦並びアイコンドック (Set Main / Set Face / Delete) -->
-                      <div v-if="currentGalleryImageUrl" class="gallery-edge-dock">
+                      <div v-if="currentGalleryImageUrl && !isUnassignedActor" class="gallery-edge-dock">
                         <button
                           type="button"
                           class="gallery-dock-btn"
@@ -311,7 +313,7 @@
                           <span class="actor-name" :title="actor.name">{{ actor.name }}</span>
                           <span v-if="actor.furigana" class="actor-furigana" :title="actor.furigana">({{ actor.furigana }})</span>
                         </div>
-                        <div class="actor-top-right">
+                        <div v-if="!isUnassignedActor" class="actor-top-right">
                           <div class="overall-rating-pill">
                             <span class="overall-label">総合</span>
                             <star-rating
@@ -352,37 +354,39 @@
                       <div class="actor-stats-row">
                         <span class="actor-stat-pill">作品数: {{ detailedScenes.length }}本</span>
                         <span class="actor-stat-pill">お気に入り: {{ favouriteSceneCount }}本</span>
-                        <span class="actor-stat-pill actor-body-pill">
-                          <span class="actor-cup-letter">{{ actor.cup_size || '-' }}</span>
-                          <span class="actor-cup-suffix">カップ</span>
-                          <span class="actor-body-sizes">
-                            B{{ actor.band_size > 0 ? actor.band_size : '-' }} -
-                            W{{ actor.waist_size > 0 ? actor.waist_size : '-' }} -
-                            H{{ actor.hip_size > 0 ? actor.hip_size : '-' }} -
-                            T{{ actor.height > 0 ? actor.height : '-' }}
+                        <template v-if="!isUnassignedActor">
+                          <span class="actor-stat-pill actor-body-pill">
+                            <span class="actor-cup-letter">{{ actor.cup_size || '-' }}</span>
+                            <span class="actor-cup-suffix">カップ</span>
+                            <span class="actor-body-sizes">
+                              B{{ actor.band_size > 0 ? actor.band_size : '-' }} -
+                              W{{ actor.waist_size > 0 ? actor.waist_size : '-' }} -
+                              H{{ actor.hip_size > 0 ? actor.hip_size : '-' }} -
+                              T{{ actor.height > 0 ? actor.height : '-' }}
+                            </span>
                           </span>
-                        </span>
-                        <button
-                          type="button"
-                          class="button is-small is-dark actor-enrich-btn"
-                          :class="{ 'is-loading': enrichingActor }"
-                          title="DMM API + JAVDatabase 等からカップ・3サイズ等を補完"
-                          @click="enrichCurrentActor"
-                        >
-                          <b-icon pack="mdi" icon="auto-fix" size="is-small" />
-                        </button>
-                        <button
-                          type="button"
-                          class="button is-small is-dark actor-enrich-btn"
-                          :class="{ 'is-info': editingBodySizes }"
-                          title="カップ・3サイズ・身長を手動編集"
-                          @click="toggleBodySizeEditor"
-                        >
-                          <b-icon pack="mdi" icon="pencil" size="is-small" />
-                        </button>
+                          <button
+                            type="button"
+                            class="button is-small is-dark actor-enrich-btn"
+                            :class="{ 'is-loading': enrichingActor }"
+                            title="DMM API + JAVDatabase 等からカップ・3サイズ等を補完"
+                            @click="enrichCurrentActor"
+                          >
+                            <b-icon pack="mdi" icon="auto-fix" size="is-small" />
+                          </button>
+                          <button
+                            type="button"
+                            class="button is-small is-dark actor-enrich-btn"
+                            :class="{ 'is-info': editingBodySizes }"
+                            title="カップ・3サイズ・身長を手動編集"
+                            @click="toggleBodySizeEditor"
+                          >
+                            <b-icon pack="mdi" icon="pencil" size="is-small" />
+                          </button>
+                        </template>
                       </div>
 
-                      <div v-if="editingBodySizes" class="actor-body-edit-row">
+                      <div v-if="!isUnassignedActor && editingBodySizes" class="actor-body-edit-row">
                         <label class="body-edit-field">
                           <span>カップ</span>
                           <input
@@ -462,6 +466,7 @@
                       </div>
 
                       <div
+                        v-if="!isUnassignedActor"
                         class="actor-rating-genres-collapse"
                         :class="{ 'is-collapsed': isActorHeaderCompact }"
                       >
@@ -1093,6 +1098,9 @@ export default {
     isActorHeaderCompact () {
       return this.isActorHeaderCollapsed && !this.isActorHeaderHovered
     },
+    isUnassignedActor () {
+      return !!(this.actor && (this.actor.id === '__UNASSIGNED__' || this.actor.is_unassigned))
+    },
     actorHeaderSlotStyle () {
       if (this.isActorHeaderOverlay) {
         return { height: `${this.compactHeaderHeight}px` }
@@ -1108,7 +1116,7 @@ export default {
         this.activeMedia = 0
         this.isDoubleAngle = false
         this.prevHideRightPaneBeforeDouble = null
-        this.galleryMode = 'actor'
+        this.galleryMode = this.isUnassignedActor ? 'scene' : 'actor'
         this.carouselSlide = 0
         this.editingBodySizes = false
         this.scheduleThumbStripAndPrefetch()
@@ -1199,6 +1207,7 @@ export default {
       }, 280)
     },
     async refreshCurrentActorFromServer () {
+      if (this.isUnassignedActor) return
       const targetId = this.actor && this.actor.id
       if (!targetId) return
       try {
@@ -1213,7 +1222,7 @@ export default {
       }
     },
     recordRecentCollectionActor (actor) {
-      if (!actor || !actor.id) return
+      if (!actor || !actor.id || actor.id === '__UNASSIGNED__' || actor.is_unassigned) return
       const key = 'xbvr_recent_collection_actors'
       try {
         const raw = localStorage.getItem(key)
@@ -1259,7 +1268,7 @@ export default {
       }
     },
     async enrichCurrentActor () {
-      if (!this.actor || !this.actor.id || this.enrichingActor) return
+      if (!this.actor || !this.actor.id || this.isUnassignedActor || this.enrichingActor) return
       this.enrichingActor = true
       try {
         const res = await ky.post(`/api_custom/actor/enrich/${this.actor.id}`, {
