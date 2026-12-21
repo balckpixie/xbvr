@@ -3960,6 +3960,8 @@ export default {
             rt.targetFov = null;
             rt.targetDist = null;
             rt.zoomTriggerCount = 0;
+            rt.isRecentering = false;
+            rt.offCenterSince = 0;
             // 迷い抑制ON時は、上半身/全身への自動切替による探索回転も行わない
             if (
               !this.faceTrackHoldOnLost &&
@@ -4089,10 +4091,39 @@ export default {
 
           const rawErrX = (face.cx - 0.5) * fovScale;
           const rawErrY = (face.cy - 0.5) * fovScale;
+          const absErrX = Math.abs(rawErrX);
+          const absErrY = Math.abs(rawErrY);
+          const errDist = Math.hypot(rawErrX, rawErrY);
+
           const userDeadzone = Math.max(0, Math.min(0.20, Number(this.faceTrackDeadzone) || 0));
-          const errThreshold = result.isWarmup ? Math.max(0.035, userDeadzone) : userDeadzone;
-          if (Math.abs(rawErrX) < errThreshold && Math.abs(rawErrY) < errThreshold) {
-            // 遊び範囲内：軽微な移動は無視し、不要な追従回転や惰性ドリフトを止める
+          const entryThreshold = result.isWarmup ? Math.max(0.035, userDeadzone) : userDeadzone;
+          // ヒステリシス解除閾値：一度追従が発動したら遊びの外縁ではなく中央付近(最大±2%)までしっかり戻す
+          const exitThreshold = Math.min(0.02, Math.max(0.008, entryThreshold * 0.35));
+
+          const outsideEntry = absErrX >= entryThreshold || absErrY >= entryThreshold;
+          const insideExit = absErrX < exitThreshold && absErrY < exitThreshold;
+
+          // 定期的な微ズレ補正（追加推論ゼロ）：遊び範囲内でも 2.5% 以上ズレた状態が 1.8 秒続いたら中央へ戻す
+          let periodicRecenterDue = false;
+          if (!outsideEntry && !insideExit && (absErrX >= 0.025 || absErrY >= 0.025)) {
+            if (!rt.offCenterSince) {
+              rt.offCenterSince = resultNow;
+            } else if (resultNow - rt.offCenterSince >= 1800) {
+              periodicRecenterDue = true;
+            }
+          } else {
+            rt.offCenterSince = 0;
+          }
+
+          if (outsideEntry || periodicRecenterDue) {
+            rt.isRecentering = true;
+            rt.offCenterSince = 0;
+          } else if (insideExit) {
+            rt.isRecentering = false;
+          }
+
+          if (!rt.isRecentering) {
+            // 遊び範囲内かつ再センタリング中でない場合は、軽微な揺れ・ドリフトを無視
             rt.lastDelta = null;
             rt.targetAngles = null;
           } else {
@@ -4116,8 +4147,11 @@ export default {
                 rt.lastDelta = { dT, dP };
               }
 
-              // ROI 初動は急発進を抑えるためブレンド率を低く抑える
-              const baseBlend = result.useRealCam ? (result.isWarmup ? 0.28 : 0.45) : 0.65;
+              // 移動量に応じたブレンド補正：大きくズレたときほど素早く中央へ追いつかせる
+              const moveBoost = errDist > 0.14 ? Math.min(0.25, (errDist - 0.14) * 1.1) : 0;
+              const baseBlend = result.useRealCam
+                ? (result.isWarmup ? 0.28 : Math.min(0.75, 0.45 + moveBoost))
+                : Math.min(0.90, 0.65 + moveBoost);
               const blend = baseBlend * jitterDamping;
               if (rt.targetAngles) {
                 let dT = exactTarget.theta - rt.targetAngles.theta;
