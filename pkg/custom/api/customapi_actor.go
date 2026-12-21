@@ -1010,10 +1010,10 @@ func (i ActorResource) getUnassignedScenes(req *restful.Request, resp *restful.R
 		limit = l
 	}
 
-	whereClause := "is_available = ? AND NOT EXISTS (SELECT 1 FROM scene_cast sc WHERE sc.scene_id = scenes.id)"
+	whereClause := "is_available = ? AND is_hidden = ? AND (title != '' OR scene_id != '') AND NOT EXISTS (SELECT 1 FROM scene_cast sc WHERE sc.scene_id = scenes.id) AND EXISTS (SELECT 1 FROM files f WHERE f.scene_id = scenes.id AND f.type = 'video')"
 
 	var total int
-	if err := db.Model(&models.Scene{}).Where(whereClause, true).Count(&total).Error; err != nil {
+	if err := db.Model(&models.Scene{}).Where(whereClause, true, false).Count(&total).Error; err != nil {
 		resp.WriteErrorString(http.StatusInternalServerError, "failed to count unassigned scenes: "+err.Error())
 		return
 	}
@@ -1025,7 +1025,7 @@ func (i ActorResource) getUnassignedScenes(req *restful.Request, resp *restful.R
 		Preload("Files").
 		Preload("History").
 		Preload("Cuepoints").
-		Where(whereClause, true).
+		Where(whereClause, true, false).
 		Order("added_date DESC, release_date DESC, id DESC").
 		Offset((page - 1) * limit).
 		Limit(limit).
