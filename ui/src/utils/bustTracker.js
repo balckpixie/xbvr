@@ -3,6 +3,11 @@ import * as ort from 'onnxruntime-web'
 const MODEL_SIZE = 320
 const BREAST_EXPOSED_CLASS_ID = 3 // NudeNet v3: "FEMALE_BREAST_EXPOSED"
 
+const NORM_LUT = new Float32Array(256)
+for (let i = 0; i < 256; i++) {
+  NORM_LUT[i] = i / 255.0
+}
+
 let sessionPromise = null
 let warmupPromise = null
 let activeProvider = null
@@ -10,6 +15,7 @@ let webgpuFailed = false
 let padCanvas = null
 let padCtx = null
 let inputBuffer = null
+let cachedTensor = null
 
 async function getBustSession () {
   if (sessionPromise) return sessionPromise
@@ -109,6 +115,7 @@ async function runNudeNetInference (canvas) {
     padCanvas.height = MODEL_SIZE
     padCtx = padCanvas.getContext('2d', { willReadFrequently: true })
     inputBuffer = new Float32Array(3 * MODEL_SIZE * MODEL_SIZE)
+    cachedTensor = new ort.Tensor('float32', inputBuffer, [1, 3, MODEL_SIZE, MODEL_SIZE])
   }
 
   padCtx.fillStyle = '#000000'
@@ -117,32 +124,35 @@ async function runNudeNetInference (canvas) {
 
   const imgData = padCtx.getImageData(0, 0, MODEL_SIZE, MODEL_SIZE).data
   const planeSize = MODEL_SIZE * MODEL_SIZE
+  const plane2 = planeSize * 2
   for (let i = 0; i < planeSize; i++) {
-    const p = i * 4
-    inputBuffer[i] = imgData[p] / 255.0
-    inputBuffer[planeSize + i] = imgData[p + 1] / 255.0
-    inputBuffer[planeSize * 2 + i] = imgData[p + 2] / 255.0
+    const p = i << 2
+    inputBuffer[i] = NORM_LUT[imgData[p]]
+    inputBuffer[planeSize + i] = NORM_LUT[imgData[p + 1]]
+    inputBuffer[plane2 + i] = NORM_LUT[imgData[p + 2]]
   }
 
-  const inputName = session.inputNames[0]
-  const tensor = new ort.Tensor('float32', inputBuffer, [1, 3, MODEL_SIZE, MODEL_SIZE])
+  let activeSession = session
+  const inputName = activeSession.inputNames[0]
+  if (!cachedTensor) {
+    cachedTensor = new ort.Tensor('float32', inputBuffer, [1, 3, MODEL_SIZE, MODEL_SIZE])
+  }
   let results
   try {
-    results = await session.run({ [inputName]: tensor })
+    results = await activeSession.run({ [inputName]: cachedTensor })
   } catch (err) {
     if (activeProvider === 'webgpu' && !webgpuFailed) {
       console.warn('[bustTracker] WebGPU inference failed, retrying with WASM:', err)
       webgpuFailed = true
       sessionPromise = null
       activeProvider = null
-      const fallbackSession = await getBustSession()
-      const fallbackInput = fallbackSession.inputNames[0]
-      results = await fallbackSession.run({ [fallbackInput]: tensor })
+      activeSession = await getBustSession()
+      const fallbackInput = activeSession.inputNames[0]
+      results = await activeSession.run({ [fallbackInput]: cachedTensor })
     } else {
       throw err
     }
   }
-  const activeSession = await getBustSession()
   const outName = activeSession.outputNames[0]
   const output = results[outName]
   if (!output || !output.dims || output.dims.length < 3) return null

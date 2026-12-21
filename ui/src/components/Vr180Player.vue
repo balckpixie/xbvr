@@ -3303,8 +3303,9 @@ export default {
         const rt = this.paneRuntime[p];
         if (!cfg.enabled) continue;
         const userInterval = Math.max(100, Math.min(1500, Number(this.faceTrackIntervalMs) || 250));
-        const detectInterval = (rt.stableDetectStreak >= 3 && cfg.bustMode !== 'recover' && !rt.initialSearchPending)
-          ? Math.max(userInterval, Math.round(userInterval * 1.25))
+        const isStablyLocked = rt.stableDetectStreak >= 3 && cfg.bustMode !== 'recover' && !rt.initialSearchPending;
+        const detectInterval = isStablyLocked
+          ? Math.max(userInterval, Math.round(userInterval * (rt.isRecentering ? 1.25 : 1.8)))
           : userInterval;
         if (now < rt.pauseUntil || now - rt.lastDetectAt < detectInterval) continue;
         // ONNX 優先モードの待機ウィンドウ中は WebGL 検出パスの無駄な再描画・GPU読み戻しを完全にスキップ
@@ -3438,7 +3439,9 @@ export default {
       const requestedType = cfg.targetType;
       const debugOnly = !cfg.enabled;
       const roiRefreshDue = cfg.bustMode === 'roi' || !rt.roiLastInitAt || (now - rt.roiLastInitAt >= 700);
-      const needsRoiCapture = !debugOnly && requestedType !== 'face' && requestedType !== 'mouth' && roiRefreshDue;
+      // ONNX モードで正常動作中は不要な ROI フレーム読み戻しをスキップし、GPU→CPU 転送負荷を削減
+      const onnxActiveWithoutRoi = this.aiUseOnnx && !rt.onnxUnavailable && cfg.bustMode === 'onnx';
+      const needsRoiCapture = !debugOnly && !onnxActiveWithoutRoi && requestedType !== 'face' && requestedType !== 'mouth' && roiRefreshDue;
       const { cam: realCam } = this.getFaceTrackCameraAndControls(pane);
       const realCamSnapshot = (needsRoiCapture && realCam) ? realCam.clone() : null;
       if (realCamSnapshot) realCamSnapshot.updateMatrixWorld(true);
@@ -3650,6 +3653,9 @@ export default {
                 // ONNX（Vゾーン優先＋バスト）でトルソーを構築できた場合は骨格推論をスキップして描画負荷を抑える
                 poseResult = onnxTorso;
                 hybridModeActive = true;
+              } else if (shouldRunOnnxTorso && !rt.onnxUnavailable && rt.lastCenter) {
+                // 同一フレームでの ONNX + 骨格二重推論スパイクを避け、骨格フォールバックは次回サイクルへ分散する
+                return { hold: true };
               } else {
                 poseResult = await detectTorsoByPose(this.faceTrackCanvas, rt.lastCenter, avoidCenter, preferredCenter, sideConstraint);
               }
