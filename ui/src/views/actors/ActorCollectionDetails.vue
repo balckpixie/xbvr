@@ -352,7 +352,7 @@
                       </div>
 
                       <div class="actor-stats-row">
-                        <span class="actor-stat-pill">作品数: {{ detailedScenes.length }}本</span>
+                        <span class="actor-stat-pill">作品数: {{ totalActorSceneCount }}本</span>
                         <span class="actor-stat-pill">お気に入り: {{ favouriteSceneCount }}本</span>
                         <template v-if="!isUnassignedActor">
                           <span class="actor-stat-pill actor-body-pill">
@@ -504,6 +504,37 @@
                     <button class="button is-small is-light" @click="setAllExpanded(false)">Collapse all</button>
                   </div>
                 </div>
+                <div v-if="sceneTotalPages > 1" class="scene-pagination-bar">
+                  <button
+                    type="button"
+                    class="scene-page-btn"
+                    :disabled="sceneCurrentPage <= 1 || loadingScenes"
+                    @click="goToScenePage(sceneCurrentPage - 1)"
+                  >
+                    前へ
+                  </button>
+                  <button
+                    v-for="p in scenePageButtons"
+                    :key="`top-p-${p}`"
+                    type="button"
+                    class="scene-page-btn"
+                    :class="{ 'is-active': p === sceneCurrentPage }"
+                    :disabled="loadingScenes"
+                    @click="goToScenePage(p)"
+                  >
+                    {{ p }}
+                  </button>
+                  <button
+                    type="button"
+                    class="scene-page-btn"
+                    :disabled="sceneCurrentPage >= sceneTotalPages || loadingScenes"
+                    @click="goToScenePage(sceneCurrentPage + 1)"
+                  >
+                    次へ
+                  </button>
+                  <span class="scene-page-info">{{ scenePageRangeLabel }}</span>
+                </div>
+
                 <div v-if="loadingScenes" class="has-text-centered py-5">
                   <b-icon pack="mdi" icon="loading" custom-class="mdi-spin" size="is-medium"></b-icon>
                   <p class="is-size-7 has-text-grey mt-2">Loading scenes and files...</p>
@@ -745,6 +776,36 @@
                     </template>
                   </div>
                 </div>
+
+                <div v-if="sceneTotalPages > 1 && !loadingScenes" class="scene-pagination-bar is-bottom">
+                  <button
+                    type="button"
+                    class="scene-page-btn"
+                    :disabled="sceneCurrentPage <= 1"
+                    @click="goToScenePage(sceneCurrentPage - 1)"
+                  >
+                    前へ
+                  </button>
+                  <button
+                    v-for="p in scenePageButtons"
+                    :key="`bot-p-${p}`"
+                    type="button"
+                    class="scene-page-btn"
+                    :class="{ 'is-active': p === sceneCurrentPage }"
+                    @click="goToScenePage(p)"
+                  >
+                    {{ p }}
+                  </button>
+                  <button
+                    type="button"
+                    class="scene-page-btn"
+                    :disabled="sceneCurrentPage >= sceneTotalPages"
+                    @click="goToScenePage(sceneCurrentPage + 1)"
+                  >
+                    次へ
+                  </button>
+                  <span class="scene-page-info">{{ scenePageRangeLabel }}</span>
+                </div>
               </div>
             </div>
           </pane>
@@ -942,6 +1003,8 @@ export default {
       prevHideRightPaneBeforeDouble: null,
       onlyWithVideos: false,
       loadingScenes: false,
+      scenePageSize: 20,
+      sceneCurrentPage: 1,
       detailedScenes: [],
       expandedSceneIds: {},
       selectedScene: null,
@@ -1067,6 +1130,29 @@ export default {
       if (!this.onlyWithVideos) return this.detailedScenes
       return this.detailedScenes.filter(sc => this.getVideoFiles(sc).length > 0)
     },
+    totalActorSceneCount () {
+      if (this.actor && Array.isArray(this.actor.scenes)) {
+        return this.actor.scenes.length
+      }
+      return this.detailedScenes.length
+    },
+    sceneTotalPages () {
+      return Math.max(1, Math.ceil(this.totalActorSceneCount / this.scenePageSize))
+    },
+    scenePageRangeLabel () {
+      if (this.totalActorSceneCount === 0) return '0件'
+      const start = (this.sceneCurrentPage - 1) * this.scenePageSize + 1
+      const end = Math.min(this.totalActorSceneCount, this.sceneCurrentPage * this.scenePageSize)
+      return `${start}〜${end} / ${this.totalActorSceneCount}件`
+    },
+    scenePageButtons () {
+      const total = this.sceneTotalPages
+      const pages = []
+      for (let i = 1; i <= total; i++) {
+        pages.push(i)
+      }
+      return pages
+    },
     totalVideoCount () {
       return this.detailedScenes.reduce((sum, sc) => sum + this.getVideoFiles(sc).length, 0)
     },
@@ -1117,6 +1203,7 @@ export default {
         this.isDoubleAngle = false
         this.prevHideRightPaneBeforeDouble = null
         this.galleryMode = this.isUnassignedActor ? 'scene' : 'actor'
+        this.sceneCurrentPage = 1
         this.carouselSlide = 0
         this.editingBodySizes = false
         this.scheduleThumbStripAndPrefetch()
@@ -1560,6 +1647,17 @@ export default {
       }
       return imgs
     },
+    goToScenePage (page) {
+      const next = Math.min(Math.max(1, page), this.sceneTotalPages)
+      if (next === this.sceneCurrentPage) return
+      this.sceneCurrentPage = next
+      this.$nextTick(() => {
+        if (this.$refs.scenesScrollRef) {
+          this.$refs.scenesScrollRef.scrollTop = 0
+        }
+      })
+      this.loadActorScenes()
+    },
     async loadActorScenes () {
       const runId = ++this.sceneLoadRunId
       const targetActorId = this.actor && this.actor.id
@@ -1573,7 +1671,13 @@ export default {
       this.expandedSceneIds = {}
       this.detailedScenes = []
 
-      const rawScenes = [...this.actor.scenes]
+      const total = this.actor.scenes.length
+      const maxPage = Math.max(1, Math.ceil(total / this.scenePageSize))
+      if (this.sceneCurrentPage > maxPage) {
+        this.sceneCurrentPage = 1
+      }
+      const start = (this.sceneCurrentPage - 1) * this.scenePageSize
+      const rawScenes = this.actor.scenes.slice(start, start + this.scenePageSize)
       const results = new Array(rawScenes.length)
       const concurrency = 4
       let cursor = 0
@@ -3446,5 +3550,58 @@ export default {
   font-size: 12px;
   font-weight: 600;
   color: #fca5a5;
+}
+
+.scene-pagination-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  margin-bottom: 10px;
+  background: #1b1e28;
+  border: 1px solid #2e3342;
+  border-radius: 6px;
+}
+
+.scene-pagination-bar.is-bottom {
+  margin-top: 10px;
+  margin-bottom: 0;
+}
+
+.scene-page-btn {
+  min-width: 28px;
+  height: 26px;
+  padding: 0 8px;
+  font-size: 12px;
+  color: #cbd5e1;
+  background: #252a38;
+  border: 1px solid #394155;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.scene-page-btn:hover:not(:disabled) {
+  background: #333a4e;
+  border-color: #64748b;
+}
+
+.scene-page-btn.is-active {
+  color: #fff;
+  background: #6366f1;
+  border-color: #818cf8;
+  font-weight: 600;
+}
+
+.scene-page-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.scene-page-info {
+  margin-left: auto;
+  font-size: 12px;
+  color: #94a3b8;
 }
 </style>
