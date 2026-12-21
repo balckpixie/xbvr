@@ -5,6 +5,7 @@ let detectorPromise = null
 let posePromise = null
 let embedderPromise = null
 let warmupPromise = null
+let currentPoseConfidence = 0.50
 let cropCanvas = null
 let cropCtx = null
 let poseCropCanvas = null
@@ -52,10 +53,33 @@ export async function getFaceDetector () {
   return detectorPromise
 }
 
+export function setPoseConfidenceThreshold (value) {
+  const num = Number(value)
+  if (!Number.isFinite(num)) return
+  const clamped = Math.max(0.20, Math.min(0.90, Math.round(num * 20) / 20))
+  currentPoseConfidence = clamped
+  if (posePromise) {
+    posePromise.then(landmarker => {
+      if (landmarker && typeof landmarker.setOptions === 'function') {
+        try {
+          landmarker.setOptions({
+            minPoseDetectionConfidence: clamped,
+            minPosePresenceConfidence: clamped,
+            minTrackingConfidence: clamped
+          })
+        } catch (err) {
+          console.warn('[faceTracker] failed to update pose confidence options:', err)
+        }
+      }
+    }).catch(() => {})
+  }
+}
+
 export async function getPoseLandmarker () {
   if (posePromise) return posePromise
   posePromise = (async () => {
     const vision = await getVision()
+    const conf = currentPoseConfidence
     try {
       return await PoseLandmarker.createFromOptions(vision, {
         baseOptions: {
@@ -64,9 +88,9 @@ export async function getPoseLandmarker () {
         },
         runningMode: 'IMAGE',
         numPoses: 4,
-        minPoseDetectionConfidence: 0.25,
-        minPosePresenceConfidence: 0.25,
-        minTrackingConfidence: 0.25
+        minPoseDetectionConfidence: conf,
+        minPosePresenceConfidence: conf,
+        minTrackingConfidence: conf
       })
     } catch (e) {
       return await PoseLandmarker.createFromOptions(vision, {
@@ -76,9 +100,9 @@ export async function getPoseLandmarker () {
         },
         runningMode: 'IMAGE',
         numPoses: 4,
-        minPoseDetectionConfidence: 0.25,
-        minPosePresenceConfidence: 0.25,
-        minTrackingConfidence: 0.25
+        minPoseDetectionConfidence: conf,
+        minPosePresenceConfidence: conf,
+        minTrackingConfidence: conf
       })
     }
   })().catch(err => {

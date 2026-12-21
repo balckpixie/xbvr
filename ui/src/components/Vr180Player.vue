@@ -643,6 +643,26 @@
               </button>
             </div>
           </div>
+
+          <div class="zoom-tuning-row mt-1">
+            <div class="zoom-tuning-label">
+              <span>骨格認識の確信度閾値</span>
+              <span class="zoom-tuning-val">{{ Math.round(faceTrackPoseConfidence * 100) }}%</span>
+            </div>
+            <input
+              type="range"
+              class="zoom-tuning-slider"
+              min="0.20"
+              max="0.90"
+              step="0.05"
+              v-model.number="faceTrackPoseConfidence"
+            />
+            <div class="face-ratio-hints">
+              <span>検出優先 (20%)</span>
+              <span>標準 (50%)</span>
+              <span>誤検出抑制 (90%)</span>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -1077,7 +1097,7 @@
 <script>
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
-import { detectBestFace, detectBestMouth, detectBackOfHeadByPose, detectBustByPose, detectBustTopByPose, detectUpperBodyByPose, detectTorsoByPose, detectBodyByPose, detectVzoneByPose, getForwardLeanCupMultiplier, mergeHeadAndBustBoxes, mergeHeadAndVzoneBoxes, extractFaceEmbedding, compareFaceEmbeddings, warmupFaceTrackerModels } from '@/utils/faceTracker';
+import { detectBestFace, detectBestMouth, detectBackOfHeadByPose, detectBustByPose, detectBustTopByPose, detectUpperBodyByPose, detectTorsoByPose, detectBodyByPose, detectVzoneByPose, getForwardLeanCupMultiplier, mergeHeadAndBustBoxes, mergeHeadAndVzoneBoxes, extractFaceEmbedding, compareFaceEmbeddings, warmupFaceTrackerModels, setPoseConfidenceThreshold } from '@/utils/faceTracker';
 import { detectBestBust, detectBestVzone, detectBestBustAndVzone, buildTorsoFromOnnx, warmupBustTrackerModel } from '@/utils/bustTracker';
 import { VisualRoiTracker } from '@/utils/roiTracker';
 import { calculateTileHeight, parseThumbnailParams } from '@/utils/thumbnailSprite';
@@ -1337,6 +1357,7 @@ function loadZoomTuningSettings () {
     faceTrackIntervalMs: 250,
     faceTrackHoldOnLost: true,
     faceTrackBackView: true,
+    faceTrackPoseConfidence: 0.50,
     hasCustomDistLimits: false
   };
   try {
@@ -1361,6 +1382,9 @@ function loadZoomTuningSettings () {
       faceTrackIntervalMs: typeof parsed.faceTrackIntervalMs === 'number' ? Math.max(100, Math.min(1500, Math.round(parsed.faceTrackIntervalMs / 50) * 50)) : defaults.faceTrackIntervalMs,
       faceTrackHoldOnLost: typeof parsed.faceTrackHoldOnLost === 'boolean' ? parsed.faceTrackHoldOnLost : defaults.faceTrackHoldOnLost,
       faceTrackBackView: typeof parsed.faceTrackBackView === 'boolean' ? parsed.faceTrackBackView : defaults.faceTrackBackView,
+      faceTrackPoseConfidence: typeof parsed.faceTrackPoseConfidence === 'number'
+        ? Math.max(0.20, Math.min(0.90, Math.round(parsed.faceTrackPoseConfidence * 20) / 20))
+        : defaults.faceTrackPoseConfidence,
       hasCustomDistLimits: typeof parsed.tuningMinDist === 'number' || typeof parsed.tuningMaxDist === 'number'
     };
   } catch (e) {
@@ -1437,6 +1461,7 @@ export default {
       faceTrackIntervalMs: savedZoomTuning.faceTrackIntervalMs,
       faceTrackHoldOnLost: savedZoomTuning.faceTrackHoldOnLost,
       faceTrackBackView: savedZoomTuning.faceTrackBackView,
+      faceTrackPoseConfidence: savedZoomTuning.faceTrackPoseConfidence,
       doubleAngleSeparatePersons: true,
       faceTrackPane: 'left',
       isPoseDebug: false,
@@ -1533,6 +1558,10 @@ export default {
       this.saveZoomTuningSettings();
     },
     faceTrackBackView() {
+      this.saveZoomTuningSettings();
+    },
+    faceTrackPoseConfidence(val) {
+      setPoseConfidenceThreshold(val);
       this.saveZoomTuningSettings();
     },
     doubleAngle(enabled) {
@@ -1698,6 +1727,7 @@ export default {
     if (this.isAutoEnhance) {
       this.startAutoEnhanceLoop();
     }
+    setPoseConfidenceThreshold(this.faceTrackPoseConfidence);
     this.scheduleTrackingModelWarmup();
   },
 
@@ -2021,6 +2051,7 @@ export default {
       this.faceTrackIntervalMs = 250;
       this.faceTrackHoldOnLost = true;
       this.faceTrackBackView = true;
+      this.faceTrackPoseConfidence = 0.50;
       this.aiUseOnnx = true;
       this.bustUsePose = true;
       this.vzoneUsePose = true;
@@ -2201,7 +2232,8 @@ export default {
           faceTrackDeadzone: Math.max(0, Math.min(0.20, Number(this.faceTrackDeadzone) || 0)),
           faceTrackIntervalMs: Math.max(100, Math.min(1500, Number(this.faceTrackIntervalMs) || 250)),
           faceTrackHoldOnLost: !!this.faceTrackHoldOnLost,
-          faceTrackBackView: !!this.faceTrackBackView
+          faceTrackBackView: !!this.faceTrackBackView,
+          faceTrackPoseConfidence: Math.max(0.20, Math.min(0.90, Number(this.faceTrackPoseConfidence) || 0.50))
         }));
       } catch (e) {
         // ignore storage quota errors
