@@ -159,6 +159,7 @@
                         :double-angle="isDoubleAngle"
                         :double-angle-left-ratio.sync="doubleAngleLeftRatio"
                         :actor-cup-size="currentActorCupSize"
+                        @time-update="onPlayerTimeUpdate"
                         @ended="onPlayerEnded"
                       />
                       <div v-else class="player-empty-state">
@@ -731,6 +732,7 @@
                           <FileThumbnailStrip
                             :file="f"
                             :max-count="12"
+                            :current-time="currentPlayingFile && currentPlayingFile.id === f.id ? currentPlaybackTime : -1"
                             @thumbnail-clicked="sec => playFileAt(scene, f, sec)"
                           />
                         </div>
@@ -940,6 +942,7 @@ export default {
       selectedScene: null,
       currentPlayingScene: null,
       currentPlayingFile: null,
+      currentPlaybackTime: -1,
       playQueue: [],
       isPlayAllActive: false,
       showActorImageTooltip: false,
@@ -1341,6 +1344,15 @@ export default {
     closeDeleteActorModal () {
       if (this.deletingActor) return
       this.showDeleteActorModal = false
+    },
+    onPlayerTimeUpdate (sec) {
+      const val = Number(sec)
+      if (!Number.isFinite(val)) return
+      // サムネイル区間の判定には秒単位で十分なため、不要な再描画を抑える
+      const rounded = Math.floor(val)
+      if (rounded !== this.currentPlaybackTime) {
+        this.currentPlaybackTime = rounded
+      }
     },
     onActorMerged (res) {
       if (res && res.actor && res.actor.id) {
