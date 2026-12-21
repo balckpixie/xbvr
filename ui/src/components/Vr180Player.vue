@@ -5598,7 +5598,6 @@ export default {
       displayLeft = Math.max(minLeft, Math.min(displayLeft, maxLeft));
 
       this.hoverTime = parseFloat(seekBarPosX * this.duration / rect.width);
-      console.log(`Mouse X: ${seekBarPosX}px, Hover Time: ${this.formatTime(this.hoverTime)}`);
       
       // マウス位置から求めた時間に、スプライトの開始オフセットを考慮
       // 微小な誤差（0.0001）を加えることで、境界での切り捨てミスを防ぐ
