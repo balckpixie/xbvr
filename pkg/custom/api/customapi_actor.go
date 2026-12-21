@@ -998,12 +998,12 @@ func (i ActorResource) mergeActors(req *restful.Request, resp *restful.Response)
 }
 
 func (i ActorResource) getUnassignedScenes(req *restful.Request, resp *restful.Response) {
-	db, _ := models.GetCommonDB()
+	db, _ := models.GetDB()
 	defer db.Close()
 
 	var scenes []models.Scene
 	err := db.
-		Select("id, scene_id, title, is_available, is_hidden, release_date, created_at, added_date, star_rating, favourite").
+		Select("id, scene_id, title, cover_url, is_available, is_hidden, release_date, created_at, added_date, star_rating, favourite").
 		Where("is_available = ? AND NOT EXISTS (SELECT 1 FROM scene_cast sc WHERE sc.scene_id = scenes.id)", true).
 		Order("added_date DESC, release_date DESC, id DESC").
 		Find(&scenes).Error
