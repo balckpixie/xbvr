@@ -382,6 +382,7 @@ export default {
       rowHeightEstimate: 220,
       gridResizeObserver: null,
       infiniteObserver: null,
+      scrollContainerEl: null,
       scrollRafId: null,
       isInitialSticky: false,
       initialStickyLeft: 0,
@@ -623,9 +624,13 @@ export default {
   methods: {
     setupCollectionObservers () {
       this.$nextTick(() => {
+        this.scrollContainerEl = this.$el && this.$el.closest ? this.$el.closest('.collection-main') : null
         this.updateGridMetrics()
         window.addEventListener('scroll', this.onWindowScroll, { passive: true })
         window.addEventListener('resize', this.updateGridMetrics, { passive: true })
+        if (this.scrollContainerEl) {
+          this.scrollContainerEl.addEventListener('scroll', this.onWindowScroll, { passive: true })
+        }
 
         if (typeof ResizeObserver !== 'undefined' && this.$refs.primeGridWrap) {
           this.gridResizeObserver = new ResizeObserver(() => {
@@ -639,7 +644,10 @@ export default {
             if (entries.some(e => e.isIntersecting)) {
               this.loadMoreActors()
             }
-          }, { rootMargin: '600px 0px' })
+          }, {
+            root: this.scrollContainerEl || null,
+            rootMargin: '600px 0px'
+          })
           this.infiniteObserver.observe(this.$refs.infiniteSentinel)
         }
         this.checkSentinelAndLoad()
@@ -648,6 +656,10 @@ export default {
     teardownCollectionObservers () {
       window.removeEventListener('scroll', this.onWindowScroll)
       window.removeEventListener('resize', this.updateGridMetrics)
+      if (this.scrollContainerEl) {
+        this.scrollContainerEl.removeEventListener('scroll', this.onWindowScroll)
+        this.scrollContainerEl = null
+      }
       this.isInitialSticky = false
       if (this.scrollRafId) {
         cancelAnimationFrame(this.scrollRafId)
@@ -666,11 +678,22 @@ export default {
       if (this.scrollRafId) return
       this.scrollRafId = requestAnimationFrame(() => {
         this.scrollRafId = null
-        this.scrollTop = window.scrollY || document.documentElement.scrollTop || 0
-        this.viewportHeight = window.innerHeight || 800
-        if (this.$refs.primeGridWrap) {
-          const rect = this.$refs.primeGridWrap.getBoundingClientRect()
-          this.gridTopOffset = rect.top + this.scrollTop
+        const scroller = this.scrollContainerEl
+        if (scroller && scroller.clientHeight > 0 && window.innerWidth > 768) {
+          this.scrollTop = scroller.scrollTop
+          this.viewportHeight = scroller.clientHeight
+          if (this.$refs.primeGridWrap) {
+            const rect = this.$refs.primeGridWrap.getBoundingClientRect()
+            const sRect = scroller.getBoundingClientRect()
+            this.gridTopOffset = (rect.top - sRect.top) + this.scrollTop
+          }
+        } else {
+          this.scrollTop = window.scrollY || document.documentElement.scrollTop || 0
+          this.viewportHeight = window.innerHeight || 800
+          if (this.$refs.primeGridWrap) {
+            const rect = this.$refs.primeGridWrap.getBoundingClientRect()
+            this.gridTopOffset = rect.top + this.scrollTop
+          }
         }
         this.updateInitialStickyState()
         this.checkSentinelAndLoad()
@@ -684,7 +707,9 @@ export default {
         return
       }
       const wrapRect = wrap.getBoundingClientRect()
-      if (wrapRect.top < 12) {
+      const scroller = this.scrollContainerEl
+      const topThreshold = scroller && window.innerWidth > 768 ? scroller.getBoundingClientRect().top + 12 : 12
+      if (wrapRect.top < topThreshold) {
         this.initialStickyLeft = wrapRect.left
         this.initialStickyWidth = wrapRect.width
         this.initialSearchHeight = card.offsetHeight
@@ -697,18 +722,32 @@ export default {
       const sentinel = this.$refs.infiniteSentinel
       if (!sentinel) return
       const rect = sentinel.getBoundingClientRect()
-      if (rect.top <= (window.innerHeight || 800) + 600) {
+      const scroller = this.scrollContainerEl
+      const bottomLimit = scroller && window.innerWidth > 768
+        ? scroller.getBoundingClientRect().bottom + 600
+        : (window.innerHeight || 800) + 600
+      if (rect.top <= bottomLimit) {
         this.loadMoreActors()
       }
     },
     updateGridMetrics () {
-      this.viewportHeight = window.innerHeight || 800
-      this.scrollTop = window.scrollY || document.documentElement.scrollTop || 0
+      const scroller = this.scrollContainerEl
+      if (scroller && scroller.clientHeight > 0 && window.innerWidth > 768) {
+        this.viewportHeight = scroller.clientHeight
+        this.scrollTop = scroller.scrollTop
+      } else {
+        this.viewportHeight = window.innerHeight || 800
+        this.scrollTop = window.scrollY || document.documentElement.scrollTop || 0
+      }
       this.updateInitialStickyState()
       const wrap = this.$refs.primeGridWrap
       if (!wrap) return
       const rect = wrap.getBoundingClientRect()
-      this.gridTopOffset = rect.top + this.scrollTop
+      if (scroller && scroller.clientHeight > 0 && window.innerWidth > 768) {
+        this.gridTopOffset = (rect.top - scroller.getBoundingClientRect().top) + this.scrollTop
+      } else {
+        this.gridTopOffset = rect.top + this.scrollTop
+      }
       const w = wrap.clientWidth || 1000
       const targetMinWidthMap = { '1': 125, '2': 165, '3': 210, '4': 260 }
       const minCardW = targetMinWidthMap[this.cardSize] || 165

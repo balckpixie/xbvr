@@ -6,7 +6,7 @@
         <CollectionFilters/>
       </div>
 
-      <div class="collection-main">
+      <div class="collection-main" ref="collectionMainRef" @scroll.passive="handleMainScroll">
         <List/>
       </div>
 
@@ -346,11 +346,21 @@ export default {
   },
   methods: {
     handleWindowScroll () {
-      const y = window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0
-      this.showToTop = y > 120
+      const mainEl = this.$refs.collectionMainRef
+      const mainY = mainEl ? mainEl.scrollTop : 0
+      const winY = window.scrollY || document.documentElement.scrollTop || document.body.scrollTop || 0
+      this.showToTop = Math.max(mainY, winY) > 120
+    },
+    handleMainScroll () {
+      this.handleWindowScroll()
     },
     scrollToTop () {
-      window.scrollTo({ top: 0, behavior: 'smooth' })
+      const mainEl = this.$refs.collectionMainRef
+      if (mainEl && mainEl.scrollTop > 0) {
+        mainEl.scrollTo({ top: 0, behavior: 'smooth' })
+      } else {
+        window.scrollTo({ top: 0, behavior: 'smooth' })
+      }
     },
     reloadFilters (keepView = false) {
       if (!keepView && this.$store.state.actorList.collectionView !== 'distribution') {
@@ -435,35 +445,78 @@ export default {
 
 <style scoped>
   .collection-page {
-    padding: 0.9rem 1.25rem 2rem;
-    min-height: calc(100vh - 52px);
+    padding: 0.9rem 1.25rem 0;
+    height: calc(100vh - 52px);
+    overflow: hidden;
     background: radial-gradient(circle at 20% 0%, #16222f 0%, #0f171e 60%);
     color: #f1f5f9;
   }
 
   .collection-layout {
     display: flex;
-    align-items: flex-start;
+    align-items: stretch;
     gap: 1.15rem;
+    height: 100%;
   }
 
   .collection-sidebar {
     width: 248px;
     flex-shrink: 0;
+    height: 100%;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-right: 4px;
+    padding-bottom: 5rem;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
   }
 
   .collection-main {
     flex: 1;
     min-width: 0;
+    height: 100%;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-right: 6px;
+    padding-bottom: 2.5rem;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(148, 163, 184, 0.35) transparent;
+  }
+
+  .collection-sidebar::-webkit-scrollbar,
+  .collection-main::-webkit-scrollbar {
+    width: 6px;
+  }
+
+  .collection-sidebar::-webkit-scrollbar-thumb,
+  .collection-main::-webkit-scrollbar-thumb {
+    background: rgba(148, 163, 184, 0.32);
+    border-radius: 999px;
+  }
+
+  .collection-sidebar::-webkit-scrollbar-track,
+  .collection-main::-webkit-scrollbar-track {
+    background: transparent;
   }
 
   @media (max-width: 768px) {
-    .collection-layout {
-      flex-direction: column;
+    .collection-page {
+      height: auto;
+      overflow: visible;
+      padding-bottom: 2rem;
     }
 
-    .collection-sidebar {
+    .collection-layout {
+      flex-direction: column;
+      height: auto;
+    }
+
+    .collection-sidebar,
+    .collection-main {
       width: 100%;
+      height: auto;
+      overflow-y: visible;
+      padding-right: 0;
     }
   }
 
