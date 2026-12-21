@@ -7,6 +7,7 @@
       "request": "launch",
       "mode": "auto",
       "program": "${workspaceFolder}",
+      "output": "${workspaceFolder}/__debug_bin_xbvr.exe",
       "cwd": "${workspaceFolder}",
       "buildFlags": "-tags=json1",
       "env": {
@@ -29,6 +30,7 @@
       "request": "launch",
       "mode": "auto",
       "program": "${workspaceFolder}/pkg/tray",
+      "output": "${workspaceFolder}/__debug_bin_xbvr_tray.exe",
       "cwd": "${workspaceFolder}",
       "buildFlags": "-tags=json1",
       "env": {
@@ -51,6 +53,7 @@
       "request": "launch",
       "mode": "auto",
       "program": "${workspaceFolder}",
+      "output": "${workspaceFolder}/__debug_bin_xbvr.exe",
       "cwd": "${workspaceFolder}",
       "buildFlags": "-tags=json1",
       "env": {
