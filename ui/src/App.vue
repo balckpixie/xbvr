@@ -10,9 +10,9 @@
     </div>
 
     <Details v-if="showOverlay"/>
-    <EditScene v-if="showEdit" />
     <ActorDetails v-if="showActorDetails"/>
     <ActorCollectionDetails v-if="showActorCollection"/>
+    <EditScene v-if="showEdit" />
     <EditActor v-if="showActorEdit" />
     <!-- Custom Black -->
     <EditActorImage v-if="showActorEditImage" />
