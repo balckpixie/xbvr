@@ -26,6 +26,11 @@ const state = {
     show: false,
     actor: null
   },
+  actorcollection: {
+    show: false,
+    actor: null,
+    actors: null
+  },
   actoredit: {
     show: false,
     actor: null
@@ -94,6 +99,29 @@ const mutations = {
   hideActorDetails (state, payload) {
     state.actordetails.actor = null
     state.actordetails.show = false
+  },
+  showActorCollection (state, payload) {
+    state.actorcollection.actor = payload.actor
+    if (payload.actors !== undefined) {
+      state.actorcollection.actors = payload.actors
+    }
+    state.actorcollection.show = true
+  },
+  hideActorCollection (state) {
+    state.actorcollection.actor = null
+    state.actorcollection.actors = null
+    state.actorcollection.show = false
+  },
+  updateActorCollectionActor (state, payload) {
+    if (!payload || !payload.id) return
+    if (state.actorcollection.actor && state.actorcollection.actor.id === payload.id) {
+      state.actorcollection.actor = Object.assign({}, state.actorcollection.actor, payload)
+    }
+    if (Array.isArray(state.actorcollection.actors)) {
+      state.actorcollection.actors = state.actorcollection.actors.map(a =>
+        a && a.id === payload.id ? Object.assign({}, a, payload) : a
+      )
+    }
   },
   editActorDetails (state, payload) {
     state.actoredit.actor = payload.actor

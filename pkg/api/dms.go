@@ -80,6 +80,9 @@ func (i DMSResource) getFile(req *restful.Request, resp *restful.Response) {
 		// Track current session
 		setDeoPlayerHost(req)
 		session.TrackSessionFromFile(f, doNotTrack)
+		if req.Request.Method == http.MethodGet && f.ID > 0 {
+			recordHeresphereLastPlayedFile(req, f.ID)
+		}
 
 		if err == gorm.ErrRecordNotFound {
 			resp.WriteHeader(http.StatusNotFound)

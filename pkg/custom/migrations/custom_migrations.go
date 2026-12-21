@@ -152,5 +152,144 @@ func CustomMigrations() []*gormigrate.Migration {
 				return nil
 			},
 		},
+
+		// No.8 Actor テーブルに詳細評価・ジャンルタグカラムを追加
+		{
+			ID: "bp_0008-actor-add-detailed-ratings-and-genre-tags",
+			Migrate: func(tx *gorm.DB) error {
+				type Actor struct {
+					RatingFace  float64 `json:"rating_face"`
+					RatingStyle float64 `json:"rating_style"`
+					RatingBust  float64 `json:"rating_bust"`
+					RatingVibe  float64 `json:"rating_vibe"`
+					GenreTags   string  `json:"genre_tags" sql:"type:text;"`
+				}
+				return tx.AutoMigrate(Actor{}).Error
+			},
+		},
+
+		// No.9 Scene テーブルに画質・演出評価カラムを追加
+		{
+			ID: "bp_0009-scene-add-detailed-ratings",
+			Migrate: func(tx *gorm.DB) error {
+				type Scene struct {
+					RatingVideoQuality float64 `json:"rating_video_quality"`
+					RatingDirection    float64 `json:"rating_direction"`
+				}
+				return tx.AutoMigrate(Scene{}).Error
+			},
+		},
+
+		// No.10 Scene テーブルにプレイ・抜け感評価カラムを追加
+		{
+			ID: "bp_0010-scene-add-play-and-appeal-ratings",
+			Migrate: func(tx *gorm.DB) error {
+				type Scene struct {
+					RatingPlay   float64 `json:"rating_play"`
+					RatingAppeal float64 `json:"rating_appeal"`
+				}
+				return tx.AutoMigrate(Scene{}).Error
+			},
+		},
+
+		// No.11 Scene テーブルにジャンルタグカラムを追加
+		{
+			ID: "bp_0011-scene-add-genre-tags",
+			Migrate: func(tx *gorm.DB) error {
+				type Scene struct {
+					GenreTags string `json:"genre_tags" sql:"type:text;"`
+				}
+				return tx.AutoMigrate(Scene{}).Error
+			},
+		},
+
+		// No.12 既存 Actor の cup_size を正規化 ("DD", "DDカップ", "Eカップ" -> "E" 等)
+		{
+			ID: "bp_0012-actor-normalize-cup-size",
+			Migrate: func(tx *gorm.DB) error {
+				var actors []models.Actor
+				if err := tx.Where("cup_size IS NOT NULL AND cup_size <> ''").Find(&actors).Error; err != nil {
+					return err
+				}
+				for _, actor := range actors {
+					normalized := models.NormalizeCupSize(actor.CupSize)
+					if normalized != actor.CupSize {
+						if err := tx.Model(&models.Actor{}).Where("id = ?", actor.ID).Update("cup_size", normalized).Error; err != nil {
+							return err
+						}
+					}
+				}
+				return nil
+			},
+		},
+
+		// No.13 Actor テーブルに好み評価カラムを追加
+		{
+			ID: "bp_0013-actor-add-rating-preference",
+			Migrate: func(tx *gorm.DB) error {
+				type Actor struct {
+					RatingPreference float64 `json:"rating_preference"`
+				}
+				return tx.AutoMigrate(Actor{}).Error
+			},
+		},
+
+		// No.14 Actor テーブルにエロさ評価カラムを追加
+		{
+			ID: "bp_0014-actor-add-rating-erotic",
+			Migrate: func(tx *gorm.DB) error {
+				type Actor struct {
+					RatingErotic float64 `json:"rating_erotic"`
+				}
+				return tx.AutoMigrate(Actor{}).Error
+			},
+		},
+
+		// No.15 Scene のジャンルタグ「ソープ・エステ」を「ソープ」「エステ」に分割
+		{
+			ID: "bp_0015-scene-split-soap-esthe-genre-tag",
+			Migrate: func(tx *gorm.DB) error {
+				var scenes []models.Scene
+				if err := tx.Where("genre_tags LIKE ?", "%ソープ・エステ%").Find(&scenes).Error; err != nil {
+					return err
+				}
+				for _, scene := range scenes {
+					var tags []string
+					if err := json.Unmarshal([]byte(scene.GenreTags), &tags); err != nil {
+						continue
+					}
+					hasSoapEsthe := false
+					next := make([]string, 0, len(tags)+1)
+					seen := make(map[string]bool, len(tags)+2)
+					for _, t := range tags {
+						if t == "ソープ・エステ" {
+							hasSoapEsthe = true
+							continue
+						}
+						if t != "" && !seen[t] {
+							seen[t] = true
+							next = append(next, t)
+						}
+					}
+					if !hasSoapEsthe {
+						continue
+					}
+					for _, addTag := range []string{"ソープ", "エステ"} {
+						if !seen[addTag] {
+							seen[addTag] = true
+							next = append(next, addTag)
+						}
+					}
+					raw, err := json.Marshal(next)
+					if err != nil {
+						return err
+					}
+					if err := tx.Model(&models.Scene{}).Where("id = ?", scene.ID).Update("genre_tags", string(raw)).Error; err != nil {
+						return err
+					}
+				}
+				return nil
+			},
+		},
 	}
 }

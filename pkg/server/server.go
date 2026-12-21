@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -59,17 +60,17 @@ func StartServer(version, commit, branch, date string) {
 	// Remove old locks
 	models.RemoveAllLocks()
 
-	// Run migrations in background
+	// Run migrations, site init, and volume check sequentially in background
+	// to avoid SQLite lock contention and blocking HTTP server startup
 	go func() {
 		config.State.Migration.IsRunning = true
 		migrations.Migrate()
 		config.CompleteMigration()
+		models.InitSites()
+		models.CheckVolumes()
 	}()
 
 	go tasks.CheckDependencies()
-	models.CheckVolumes()
-
-	models.InitSites()
 
 	restful.DefaultContainer.EnableContentEncoding(true)
 
@@ -101,6 +102,8 @@ func StartServer(version, commit, branch, date string) {
 	restful.Add(customapi.ThumbnailResource{}.WebService())
 	restful.Add(customapi.ImagesResource{}.WebService())
 	restful.Add(customapi.ActorResource{}.WebService())
+	restful.Add(customapi.SceneResource{}.WebService())
+	restful.Add(customapi.ServerResource{}.WebService())
 	// Custom END
 
 	restConfig := restfulspec.Config{
@@ -143,7 +146,9 @@ func StartServer(version, commit, branch, date string) {
 	}
 	restful.Add(restfulspec.NewOpenAPIService(restConfig))
 
-	// Static files
+	// Static files (.mjs / .wasm の MIME Type を Windows 環境でも確実に解決)
+	_ = mime.AddExtensionType(".mjs", "application/javascript")
+	_ = mime.AddExtensionType(".wasm", "application/wasm")
 	authHandle("/ui/", common.IsUIAuthEnabled(), common.GetUISecret, http.FileServer(ui.GetFileSystem(common.EnvConfig.Debug)))
 
 	// Imageproxy

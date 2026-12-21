@@ -117,6 +117,7 @@
           <hr/>
               <b-field grouped>
                 <b-button type="is-primary" @click="saveSettings" style="margin-right:1em">Save settings</b-button>
+                <b-button type="is-info" :loading="isGeneratingThumbnails" :disabled="isGeneratingThumbnails" @click="generateThumbnailsNow">サムネイル作成を即時開始</b-button>
               </b-field>
           </section>
           <hr/>
@@ -140,6 +141,7 @@ export default {
   data () {
     return {
       isLoading: true,
+      isGeneratingThumbnails: false,
       activeTab: 0,
       
       thumbnailEnabled: false,
@@ -173,6 +175,33 @@ export default {
   computed: {
   },
   methods: {
+    async generateThumbnailsNow () {
+      if (this.isGeneratingThumbnails) return
+      this.isGeneratingThumbnails = true
+      try {
+        const res = await ky.get('/api_custom/task/preview/generate').json()
+        if (res && res.started) {
+          this.$buefy.toast.open({
+            message: 'サムネイル作成処理をバックグラウンドで開始しました',
+            type: 'is-success',
+            duration: 4000
+          })
+        } else {
+          this.$buefy.toast.open({
+            message: (res && res.message) || 'サムネイル作成処理は既に実行中です',
+            type: 'is-info'
+          })
+        }
+      } catch (err) {
+        console.error('Thumbnail generate API error:', err)
+        this.$buefy.toast.open({
+          message: 'サムネイル作成の開始に失敗しました',
+          type: 'is-danger'
+        })
+      } finally {
+        this.isGeneratingThumbnails = false
+      }
+    },
     async cleanThumbnails() {
       await ky.post('/api_custom/thumbnail/cleanup', {
         json: { 

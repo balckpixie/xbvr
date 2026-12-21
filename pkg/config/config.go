@@ -26,9 +26,13 @@ type CronSchedule struct {
 type ObjectConfig struct {
 	// Custom Black
 	Custom struct {
-		DmmAPIKey	  		customconfig.DmmAPIKey		  	`json:"dmmapikey"`
-		ThumbnailSchedule	customconfig.ThumbnailSchedule	`json:"thumbnailSchedule"`
-		ThumbnailParams     customconfig.ThumbnailParams 	`json:"thumbnailParams"`
+		DmmAPIKey          customconfig.DmmAPIKey          `json:"dmmapikey"`
+		GoogleAPIKey       customconfig.GoogleAPIKey       `json:"googleapikey"`
+		ThumbnailSchedule  customconfig.ThumbnailSchedule  `json:"thumbnailSchedule"`
+		ThumbnailParams    customconfig.ThumbnailParams    `json:"thumbnailParams"`
+		ActorRatingWeights customconfig.ActorRatingWeights `json:"actorRatingWeights"`
+		ActorRatingEnabled customconfig.ActorRatingEnabled `json:"actorRatingEnabled"`
+		ServerControl      customconfig.ServerControl      `json:"serverControl"`
 	} `json:"custom"`
 	// Custom END
 	Server struct {
@@ -203,7 +207,14 @@ var (
 	RecentIPAddresses        []string
 	ForbiddenVideoExtensions = []string{".funscript", ".cmscript", ".hsp", ".srt", ".ssa", ".ass"}
 	DefaultVideoExtensions   = []string{".mp4", ".avi", ".wmv", ".mpeg4", ".mov", ".mkv"}
+	OnConfigUpdated          func()
 )
+
+func notifyConfigUpdated() {
+	if OnConfigUpdated != nil {
+		OnConfigUpdated()
+	}
+}
 
 func LoadConfig() {
 	db, _ := models.GetDB()
@@ -215,10 +226,36 @@ func LoadConfig() {
 		if err := json.Unmarshal([]byte(obj.Value), &Config); err != nil {
 			common.Log.Error("Failed to load config from database")
 		}
+		w := &Config.Custom.ActorRatingWeights
+		if w.Face+w.Style+w.Bust+w.Vibe+w.Preference+w.Erotic <= 0 {
+			w.Face = 20
+			w.Style = 20
+			w.Bust = 15
+			w.Vibe = 15
+			w.Preference = 15
+			w.Erotic = 15
+		}
+		e := &Config.Custom.ActorRatingEnabled
+		if !e.Face && !e.Style && !e.Bust && !e.Vibe && !e.Preference && !e.Erotic {
+			e.Face = true
+			e.Style = true
+			e.Bust = true
+			e.Vibe = true
+			e.Preference = true
+			e.Erotic = true
+		}
+		sc := &Config.Custom.ServerControl
+		if sc.WolPort <= 0 {
+			sc.WolPort = 9
+		}
+		if sc.BroadcastAddress == "" {
+			sc.BroadcastAddress = "255.255.255.255"
+		}
 		if common.WebPort != 0 && common.WebPort != Config.Server.Port {
 			Config.Server.Port = common.WebPort
 			SaveConfig()
 		}
+		notifyConfigUpdated()
 	}
 }
 
@@ -228,6 +265,7 @@ func SaveConfig() {
 		obj := models.KV{Key: "config", Value: string(data)}
 		obj.Save()
 		common.Log.Info("Saved config")
+		notifyConfigUpdated()
 	}
 }
 

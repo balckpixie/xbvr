@@ -39,6 +39,7 @@ type RequestFileList struct {
 	Framerates  []optional.String `json:"framerates"`
 	Bitrates    []optional.String `json:"bitrates"`
 	Filename    optional.String   `json:"filename"`
+	VideoOnly   optional.Bool     `json:"videoOnly"`
 }
 
 type FilesResource struct{}
@@ -56,6 +57,20 @@ func (i FilesResource) WebService() *restful.WebService {
 		Metadata(restfulspec.KeyOpenAPITags, tags))
 
 	ws.Route(ws.POST("/match").To(i.matchFile).
+		Metadata(restfulspec.KeyOpenAPITags, tags))
+
+	ws.Route(ws.GET("/heresphere_delete_requests").To(i.getHeresphereDeleteRequests).
+		Metadata(restfulspec.KeyOpenAPITags, tags))
+
+	ws.Route(ws.POST("/heresphere_delete_requests/dismiss/{file-id}").To(i.dismissHeresphereDeleteRequest).
+		Consumes("*/*").
+		Metadata(restfulspec.KeyOpenAPITags, tags))
+
+	ws.Route(ws.DELETE("/heresphere_delete_requests/{file-id}").To(i.executeHeresphereDeleteRequest).
+		Metadata(restfulspec.KeyOpenAPITags, tags))
+
+	ws.Route(ws.POST("/heresphere_delete_requests/execute_all").To(i.executeAllHeresphereDeleteRequests).
+		Consumes("*/*").
 		Metadata(restfulspec.KeyOpenAPITags, tags))
 
 	ws.Route(ws.POST("/unmatch").To(i.unmatchFile).
@@ -106,6 +121,10 @@ func (i FilesResource) listFiles(req *restful.Request, resp *restful.Response) {
 		tx = tx.Where("files.scene_id != 0")
 	case "unmatched":
 		tx = tx.Where("files.scene_id = 0")
+	}
+
+	if r.VideoOnly.OrElse(false) {
+		tx = tx.Where("files.type = ?", "video")
 	}
 
 	// Resolution
@@ -344,66 +363,154 @@ func (i FilesResource) unmatchFile(req *restful.Request, resp *restful.Response)
 func (i FilesResource) removeFile(req *restful.Request, resp *restful.Response) {
 	fileId, err := strconv.Atoi(req.PathParameter("file-id"))
 	if err != nil {
+		resp.WriteErrorString(http.StatusBadRequest, "invalid file id")
+		return
+	}
+	scene, err := removeFileByFileIdWithErr(uint(fileId))
+	if err != nil {
+		resp.WriteError(http.StatusInternalServerError, err)
+		return
+	}
+	removeHeresphereDeleteRequest(uint(fileId))
+	resp.WriteHeaderAndEntity(http.StatusOK, scene)
+}
+
+func (i FilesResource) getHeresphereDeleteRequests(req *restful.Request, resp *restful.Response) {
+	heresphereDeleteRequestsMu.Lock()
+	defer heresphereDeleteRequestsMu.Unlock()
+
+	db, _ := models.GetDB()
+	defer db.Close()
+
+	items := loadHeresphereDeleteRequestsLocked(db)
+	validItems := make([]HeresphereDeleteRequestItem, 0, len(items))
+	changed := false
+	for _, it := range items {
+		var f models.File
+		if err := db.Where("id = ?", it.FileID).First(&f).Error; err == nil && f.ID > 0 {
+			validItems = append(validItems, it)
+		} else {
+			changed = true
+		}
+	}
+	if changed {
+		saveHeresphereDeleteRequestsLocked(db, validItems)
+	}
+
+	resp.WriteHeaderAndEntity(http.StatusOK, map[string]interface{}{
+		"items": validItems,
+		"total": len(validItems),
+	})
+}
+
+func (i FilesResource) dismissHeresphereDeleteRequest(req *restful.Request, resp *restful.Response) {
+	fileId, err := strconv.Atoi(req.PathParameter("file-id"))
+	if err != nil || fileId <= 0 {
+		resp.WriteErrorString(http.StatusBadRequest, "invalid file id")
+		return
+	}
+	removeHeresphereDeleteRequest(uint(fileId))
+	resp.WriteHeaderAndEntity(http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (i FilesResource) executeHeresphereDeleteRequest(req *restful.Request, resp *restful.Response) {
+	fileId, err := strconv.Atoi(req.PathParameter("file-id"))
+	if err != nil || fileId <= 0 {
+		resp.WriteErrorString(http.StatusBadRequest, "invalid file id")
 		return
 	}
 	scene := removeFileByFileId(uint(fileId))
+	removeHeresphereDeleteRequest(uint(fileId))
 	resp.WriteHeaderAndEntity(http.StatusOK, scene)
 }
-func removeFileByFileId(fileId uint) models.Scene {
 
+func (i FilesResource) executeAllHeresphereDeleteRequests(req *restful.Request, resp *restful.Response) {
+	heresphereDeleteRequestsMu.Lock()
+	db, _ := models.GetDB()
+	items := loadHeresphereDeleteRequestsLocked(db)
+	db.Close()
+	heresphereDeleteRequestsMu.Unlock()
+
+	deleted := 0
+	for _, it := range items {
+		removeFileByFileId(it.FileID)
+		removeHeresphereDeleteRequest(it.FileID)
+		deleted++
+	}
+	resp.WriteHeaderAndEntity(http.StatusOK, map[string]interface{}{
+		"deleted": deleted,
+	})
+}
+func removeFileByFileId(fileId uint) models.Scene {
+	scene, _ := removeFileByFileIdWithErr(fileId)
+	return scene
+}
+
+func removeFileByFileIdWithErr(fileId uint) (models.Scene, error) {
 	var scene models.Scene
 	var file models.File
 	db, _ := models.GetDB()
 	defer db.Close()
 
 	err := db.Preload("Volume").Where(&models.File{ID: fileId}).First(&file).Error
-	if err == nil {
-
-		log.Infof("Deleting file %s", filepath.Join(file.Path, file.Filename))
-		deleted := false
-		switch file.Volume.Type {
-		case "local":
-			err := os.Remove(filepath.Join(file.Path, file.Filename))
-			if err == nil || errors.Is(err, fs.ErrNotExist) {
-				deleted = true
-			} else {
-				log.Errorf("error deleting file: %v", err)
-			}
-		case "putio":
-			id, err := strconv.ParseInt(file.Path, 10, 64)
-			if err != nil {
-				return scene
-			}
-			client := file.Volume.GetPutIOClient()
-			err = client.Files.Delete(context.Background(), id)
-			if err == nil {
-				deleted = true
-			} else {
-				log.Errorf("error deleting file %v", err)
-			}
-		}
-
-		if deleted {
-			// Custom Black
-			if file.HasThumbnail {
-				thumbFile := filepath.Join(common.VideoThumbnailDir, strconv.FormatUint(uint64(file.ID), 10)+".jpg")
-				err := os.Remove(thumbFile)
-				if err == nil {
-					deleted = true
-				} else {
-					log.Errorf("error deleting thumbnail file: %v", err)
-				}
-			}
-			// Custom END
-
-			db.Delete(&file)
-			if file.SceneID != 0 {
-				scene.GetIfExistByPK(file.SceneID)
-				scene.UpdateStatus()
-			}
-		}
-	} else {
+	if err != nil {
 		log.Errorf("error deleting file %v", err)
+		return scene, err
 	}
-	return scene
+
+	log.Infof("Deleting file %s", filepath.Join(file.Path, file.Filename))
+	deleted := false
+	var deleteErr error
+	switch file.Volume.Type {
+	case "local":
+		err := os.Remove(filepath.Join(file.Path, file.Filename))
+		if err == nil || errors.Is(err, fs.ErrNotExist) {
+			deleted = true
+		} else {
+			deleteErr = err
+			log.Errorf("error deleting file: %v", err)
+		}
+	case "putio":
+		id, err := strconv.ParseInt(file.Path, 10, 64)
+		if err != nil {
+			return scene, err
+		}
+		client := file.Volume.GetPutIOClient()
+		err = client.Files.Delete(context.Background(), id)
+		if err == nil {
+			deleted = true
+		} else {
+			deleteErr = err
+			log.Errorf("error deleting file %v", err)
+		}
+	default:
+		deleteErr = errors.New("unsupported volume type: " + file.Volume.Type)
+		log.Errorf("error deleting file: %v", deleteErr)
+	}
+
+	if !deleted {
+		return scene, deleteErr
+	}
+
+	// Custom Black
+	thumbFile := filepath.Join(common.VideoThumbnailDir, strconv.FormatUint(uint64(file.ID), 10)+".jpg")
+	if err := os.Remove(thumbFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		log.Errorf("error deleting thumbnail file: %v", err)
+	}
+	heatmapFile := filepath.Join(common.ScriptHeatmapDir, "heatmap-"+strconv.FormatUint(uint64(file.ID), 10)+".png")
+	if err := os.Remove(heatmapFile); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		log.Errorf("error deleting heatmap file: %v", err)
+	}
+	// Custom END
+
+	if err := db.Delete(&file).Error; err != nil {
+		log.Errorf("error deleting file record: %v", err)
+		return scene, err
+	}
+	if file.SceneID != 0 {
+		scene.GetIfExistByPK(file.SceneID)
+		scene.UpdateStatus()
+		scene.GetIfExistByPK(file.SceneID)
+	}
+	return scene, nil
 }

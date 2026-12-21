@@ -52,11 +52,11 @@
         <splitpanes class="default-theme"
           style="max-height: 88vh;"
           :gutter-size="10" :min-pane-size="27" :max-pane-size="100" :split="splitDirection"
-          @resize="onResize" ref="splitpanesRef">
+          @resize="onSplitterResized" ref="splitpanesRef">
         <pane min-size="27" max-size="100" :size="splitSize">
-          <div>
+          <div style="height:100%">
         <!-- Custom End -->
-            <b-tabs v-model="activeMedia" position="is-centered" :animated="false">
+            <b-tabs v-model="activeMedia" position="is-centered" :animated="false" style="height:100%">
 
               <b-tab-item label="Gallery">
                 <b-carousel v-model="carouselSlide" @change="scrollToActiveIndicator" :autoplay="false" :indicator-inside="false">
@@ -128,6 +128,16 @@
                 <!-- Custom End -->
               </b-tab-item>
 
+              <b-tab-item label="NewPlayer">
+                <div class="player-container" ref="playerContainer">
+                  <Vr180Player 
+                    v-if="activeMedia === 2" 
+                    ref="vrPlayer" 
+                    :file="currentFile" 
+                    :actor-cup-size="primaryActorCupSize"
+                  />
+                </div>
+              </b-tab-item>
             </b-tabs>
 
           </div>
@@ -169,11 +179,7 @@
                 <div class="columns is-vcentered">
                   <div class="column pt-0">
                     <b-field v-if="!displayingAlternateSource">
-                      <star-rating :key="item.id" v-model="item.star_rating" :rating="item.star_rating" @rating-selected="setRating"
-                                   :increment="0.5" :star-size="20" :show-rating="false" />
-                      <b-tooltip :label="$t('Reset Rating')" position="is-right" :delay="250">
-                        <b-icon pack="mdi" icon="autorenew" size="is-small" @click.native="setRating(0)" style="padding-left: 1em;padding-top: .5em;"/>
-                      </b-tooltip>
+                      <SceneRatings :item="item" :star-size="18" show-overall />
                     </b-field>
                     <b-field v-if="displayingAlternateSource">
                       <strong>Linked scene, Not an XBVR Scene</strong>
@@ -567,13 +573,18 @@ import 'videojs-thumbnail-sprite-custom';
 import { Splitpanes, Pane } from 'splitpanes'
 import 'splitpanes/dist/splitpanes.css'
 import ThumbnailTab from '../../components/ThumbnailTab.vue'
+import { calculateTileHeight, parseThumbnailParams } from '../../utils/thumbnailSprite'
 import DeleteButton from '../../components/DeleteButton.vue'
 import { vi } from 'date-fns/locale'; // スプライト用？
+
+// VRPlayer用
+import Vr180Player from '../../components/Vr180Player';
+import SceneRatings from '../../components/SceneRatings.vue';
 
 export default {
   name: 'Details',
   components: { VueLoadImage, GlobalEvents, StarRating, WatchlistButton, FavouriteButton, LinkStashdbButton, WishlistButton, WatchedButton, EditButton, RefreshButton, RescrapeButton, TrailerlistButton, HiddenButton
-    , ThumbnailTab, DeleteButton, Splitpanes, Pane 
+    , ThumbnailTab, DeleteButton, Splitpanes, Pane, Vr180Player, SceneRatings
    },
 // Custom End
   data () {
@@ -629,6 +640,12 @@ export default {
       return `aspect-${value}`;
     },
     // Custom END
+    primaryActorCupSize() {
+      const scene = this.$store.state.overlay.details.scene;
+      if (!scene || !Array.isArray(scene.cast)) return '';
+      const withCup = scene.cast.find(c => c && c.cup_size);
+      return withCup ? String(withCup.cup_size) : '';
+    },
     item () {
       const item = this.$store.state.overlay.details.scene
       if (this.$store.state.optionsWeb.web.tagSort === 'alphabetically') {
@@ -826,6 +843,10 @@ export default {
         }
       })
     // Custom END
+
+    // Custom Black for VR Player
+    // this.initVRPlayer()
+    // Custom END
   },
   
   watch:{
@@ -853,6 +874,7 @@ export default {
         });
       }
    },
+
    // Custom END
 
   quickFindOverlayState(newVal, oldVal){
@@ -904,6 +926,14 @@ export default {
 
   methods: {
     // Custom Black （諸々の処理関数群を追加）
+    onSplitterResized() {
+      this.$nextTick(() => {
+        if (this.$refs.vrPlayer) {
+          this.$refs.playerContainer.height = 700;
+          this.$refs.vrPlayer.handleResize();
+        }
+      });
+    },
     onHideClick() {
       this.hidePane2 = !this.hidePane2
       if (this.hidePane2){
@@ -1017,15 +1047,8 @@ export default {
 
     spriteParams(file) {
       const thumbnailUrl = '/api_custom/thumbnail/image/' + file.id
-      // thumbnail_parameters が文字列かオブジェクトかを安全に処理
-      const parsed = (typeof file.thumbnail_parameters === 'string')
-        ? JSON.parse(file.thumbnail_parameters)
-        : file.thumbnail_parameters
-
-      let tileHeight = parsed.resolution
-      if (file.projection === 'flat') {
-        tileHeight = (file.video_height / file.video_width) * parsed.resolution
-      }
+      const parsed = parseThumbnailParams(file.thumbnail_parameters)
+      const tileHeight = calculateTileHeight(file, parsed.resolution)
 
       return {
         url: thumbnailUrl,
@@ -1082,8 +1105,17 @@ export default {
       }
     },
     onThumbnailClicked(duration) {
+    // 既存プレイヤー
+      if ( this.activeMedia=== 1) {
           this.setCurrentTime(duration)
+      } else if (this.activeMedia === 2) {
+        // VRプレイヤー
+        if (this.$refs.vrPlayer) {
+          this.$refs.vrPlayer.seekTo(duration)
+        }
+      }
     },
+
 // Custom END
 
     setupPlayer()
@@ -1257,13 +1289,29 @@ export default {
       this.player.play()
     },
     playFile (file) {
-      this.activeMedia = 1
-      this.updatePlayer('/api/dms/file/' + file.id + '?dnt=true', (file.projection == 'flat' ? 'NONE' : '180'))
-      
-// Custom Black（サムネイルスプライト設定）
-      this.setupSprite(file)
-// Custom END
-      this.player.play()
+      if (this.activeMedia === 0) {
+        this.activeMedia = 2
+      }
+  
+      // 既存プレイヤー
+      if ( this.activeMedia=== 1) {
+        this.updatePlayer('/api/dms/file/' + file.id + '?dnt=true', (file.projection == 'flat' ? 'NONE' : '180'))
+  // Custom Black（サムネイルスプライト設定）
+        this.setupSprite(file)
+  // Custom END
+        this.player.play()
+      }
+
+      // NewPlayer (Three.js)
+      // if (this.activeMedia === 2) {
+      //   if (this.$refs.vrVideo) {
+      //     const videoUrl = '/api/dms/file/' + file.id + '?dnt=true';
+      //     this.$refs.vrVideo.src = videoUrl;
+      //     this.$refs.vrVideo.load();
+      //     this.$refs.vrVideo.play();
+      //   }
+      // }
+
 // Custom Black（サムネイルタブ設定）
       if (this.currentFile != file) {
         this.currentFile = file
@@ -1765,12 +1813,15 @@ export default {
     format,
     parseISO,
     prettyBytes,
-    formatDistance
+    formatDistance,
   }
 }
 </script>
 
 <style lang="less" scoped>
+.tab-content{
+  height: 100% !important;
+}
 .bbox {
   flex: 1 0 calc(25%);
   display: flex;
@@ -2087,5 +2138,40 @@ input[type="range"]::-moz-range-track {
   border-radius: 3px;
 }
 
+.vr-container{
+width:100%;
+height:500px;
+background:#000;
+position:relative;
+}
+
+.vr-container canvas{
+width:100%;
+height:100%;
+display:block;
+}
+
+.vr-video{
+display:none;
+}
+
+/* コンテナが潰れないように高さを確保 */
+.player-container {
+  width: 100%;
+  height: 100%;
+  max-height: 83vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.tab-item{
+  height: 100%;
+}
+.b-tabs{
+  height: 100%;
+}
+:deep(section.tab-content) {
+    height: 100% !important;
+}
 // Custom END
 </style>

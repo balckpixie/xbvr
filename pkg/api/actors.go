@@ -10,8 +10,10 @@ import (
 
 	restfulspec "github.com/emicklei/go-restful-openapi/v2"
 	"github.com/emicklei/go-restful/v3"
+	customapi "github.com/xbapps/xbvr/pkg/custom/api"
 	"github.com/xbapps/xbvr/pkg/models"
 	"github.com/xbapps/xbvr/pkg/scrape"
+	"github.com/xbapps/xbvr/pkg/tasks"
 )
 
 type ResponseGetActors struct {
@@ -136,6 +138,7 @@ func (i ActorResource) getFilters(req *restful.Request, resp *restful.Response) 
 		Result string
 	}
 	var results []Results
+	var outCupSizes []string
 	db.Table("actors").
 		Where("cup_size <> ''").
 		Select("distinct cup_size as result").
@@ -143,6 +146,10 @@ func (i ActorResource) getFilters(req *restful.Request, resp *restful.Response) 
 		Find(&results)
 	for _, r := range results {
 		outAttributes = append(outAttributes, "Cup Size "+r.Result)
+		cup := strings.ToUpper(strings.TrimSpace(r.Result))
+		if cup != "" {
+			outCupSizes = append(outCupSizes, cup)
+		}
 	}
 
 	db.Table("actors").
@@ -208,6 +215,7 @@ func (i ActorResource) getFilters(req *restful.Request, resp *restful.Response) 
 		Attributes: outAttributes,
 		Cast:       outCast,
 		Sites:      outSites,
+		CupSizes:   outCupSizes,
 	})
 }
 
@@ -319,6 +327,7 @@ type ResponseGetActorFilters struct {
 	Cast       []string `json:"cast"`
 	Sites      []string `json:"sites"`
 	Attributes []string `json:"attributes"`
+	CupSizes   []string `json:"cup_sizes"`
 }
 
 func (i ActorResource) toggleList(req *restful.Request, resp *restful.Response) {
@@ -412,6 +421,7 @@ func (i ActorResource) editActor(req *restful.Request, resp *restful.Response) {
 	r.HipSize = r.HipSize * 254 / 100
 
 	checkIntFieldChanged("band_size", &r.BandSize, &actor.BandSize, actor.ID)
+	r.CupSize = models.NormalizeCupSize(r.CupSize)
 	checkStringFieldChanged("cup_size", &r.CupSize, &actor.CupSize, actor.ID)
 	checkIntFieldChanged("waist_size", &r.WaistSize, &actor.WaistSize, actor.ID)
 	checkIntFieldChanged("hip_size", &r.HipSize, &actor.HipSize, actor.ID)
@@ -434,21 +444,106 @@ func (i ActorResource) editActor(req *restful.Request, resp *restful.Response) {
 
 func (i ActorResource) deleteActor(req *restful.Request, resp *restful.Response) {
 	id, err := strconv.Atoi(req.PathParameter("id"))
-	if err != nil {
+	if err != nil || id <= 0 {
 		log.Error(err)
+		resp.WriteErrorString(http.StatusBadRequest, "invalid actor id")
 		return
+	}
+
+	mode := req.QueryParameter("mode")
+	if mode == "" {
+		if req.QueryParameter("delete_scenes") == "true" {
+			mode = "with_scenes"
+		} else {
+			mode = "actor_only"
+		}
 	}
 
 	var actor models.Actor
 	db, _ := models.GetDB()
 	defer db.Close()
 
-	db.Exec(`delete from actor_akas where actor_id=?`, id)
-	db.Where("actor_id = ?", uint(id)).Delete(&models.ActionActor{})
-	db.Where("internal_table = 'actors' and internal_db_id = ?", uint(id)).Delete(&models.ExternalReferenceLink{})
-	db.Where("id = ?", uint(id)).Delete(&models.Actor{})
+	db.First(&actor, uint(id))
 
-	resp.WriteHeaderAndEntity(http.StatusOK, actor)
+	deletedScenes := 0
+	skippedScenes := 0
+	deletedFiles := 0
+	failedFiles := 0
+
+	if mode == "with_scenes" || mode == "files_only" {
+		var scenes []models.Scene
+		db.Joins("JOIN scene_cast sc ON sc.scene_id = scenes.id").
+			Where("sc.actor_id = ?", uint(id)).
+			Find(&scenes)
+
+		var deletedSceneList []models.Scene
+		for _, scene := range scenes {
+			var otherActorCount int
+			db.Table("scene_cast sc").
+				Joins("JOIN actors a ON a.id = sc.actor_id").
+				Where("sc.scene_id = ? AND sc.actor_id <> ? AND a.name NOT LIKE 'aka:%'", scene.ID, uint(id)).
+				Count(&otherActorCount)
+
+			if otherActorCount > 0 {
+				skippedScenes++
+				continue
+			}
+
+			files, _ := scene.GetFiles()
+			fileDeleteFailed := false
+			for _, file := range files {
+				var delErr error
+				for attempt := 0; attempt < 3; attempt++ {
+					if _, delErr = removeFileByFileIdWithErr(file.ID); delErr == nil {
+						break
+					}
+					time.Sleep(200 * time.Millisecond)
+				}
+				if delErr != nil {
+					log.Errorf("deleteActor: failed to delete file %d for scene %d: %v", file.ID, scene.ID, delErr)
+					fileDeleteFailed = true
+					failedFiles++
+					continue
+				}
+				removeHeresphereDeleteRequest(file.ID)
+				deletedFiles++
+			}
+
+			if mode == "with_scenes" && !fileDeleteFailed {
+				cleanupSceneArtifactsAndRelations(db, &scene)
+				db.Delete(&scene)
+				deletedSceneList = append(deletedSceneList, scene)
+				deletedScenes++
+			}
+		}
+
+		if len(deletedSceneList) > 0 {
+			tasks.DeleteIndexScenes(&deletedSceneList)
+		}
+		if deletedFiles > 0 || deletedScenes > 0 {
+			actor.CountActorTags()
+		}
+	}
+
+	if mode != "files_only" {
+		db.Exec(`delete from scene_cast where actor_id=?`, id)
+		db.Exec(`delete from actor_akas where actor_id=?`, id)
+		db.Where("aka_actor_id = ?", uint(id)).Delete(&models.Aka{})
+		db.Where("actor_id = ?", uint(id)).Delete(&models.ActionActor{})
+		db.Where("internal_table = 'actors' and internal_db_id = ?", uint(id)).Delete(&models.ExternalReferenceLink{})
+		db.Where("id = ?", uint(id)).Delete(&models.Actor{})
+		customapi.RemoveRecentCollectionActorID(uint(id))
+	} else {
+		_ = actor.GetIfExistByPKWithSceneAvg(uint(id))
+	}
+
+	resp.WriteHeaderAndEntity(http.StatusOK, map[string]interface{}{
+		"actor":          actor,
+		"deleted_scenes": deletedScenes,
+		"skipped_scenes": skippedScenes,
+		"deleted_files":  deletedFiles,
+		"failed_files":   failedFiles,
+	})
 }
 
 func checkStringFieldChanged(field_name string, newValue *string, actorField *string, actorId uint) {

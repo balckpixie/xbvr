@@ -2,6 +2,9 @@ package models
 
 import (
 	"encoding/json"
+	"math"
+	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -59,8 +62,15 @@ type Actor struct {
 	AkaGroups          []Aka  `gorm:"many2many:actor_akas;" json:"aka_groups" xbvrbackup:"-"`
 
 	// Custom black（データ項目追加）
-	FaceImageUrl string `json:"face_image_url" xbvrbackup:"face_image_url"`
-	Furigana     string `json:"furigana" xbvrbackup:"furigana"`
+	FaceImageUrl string  `json:"face_image_url" xbvrbackup:"face_image_url"`
+	Furigana     string  `json:"furigana" xbvrbackup:"furigana"`
+	RatingFace       float64 `json:"rating_face" xbvrbackup:"rating_face"`
+	RatingStyle      float64 `json:"rating_style" xbvrbackup:"rating_style"`
+	RatingBust       float64 `json:"rating_bust" xbvrbackup:"rating_bust"`
+	RatingVibe       float64 `json:"rating_vibe" xbvrbackup:"rating_vibe"`
+	RatingPreference float64 `json:"rating_preference" xbvrbackup:"rating_preference"`
+	RatingErotic     float64 `json:"rating_erotic" xbvrbackup:"rating_erotic"`
+	GenreTags        string  `json:"genre_tags" sql:"type:text;" xbvrbackup:"genre_tags"`
 	// Custom END
 }
 
@@ -71,7 +81,11 @@ type RequestActorList struct {
 	Lists          []optional.String `json:"lists"`
 	Cast           []optional.String `json:"cast"`
 	Sites          []optional.String `json:"sites"`
-	Tags           []optional.String `json:"tags"`
+	Tags                []optional.String `json:"tags"`
+	SceneTags           []optional.String `json:"scene_tags"`
+	SceneTitle          optional.String   `json:"scene_title"`
+	SceneID             optional.String   `json:"scene_id"`
+	CupSizes            []optional.String `json:"cup_sizes"`
 	Attributes     []optional.String `json:"attributes"`
 	JumpTo         optional.String   `json:"jumpTo"`
 	MinAge         optional.Int      `json:"min_age"`
@@ -86,9 +100,11 @@ type RequestActorList struct {
 	MaxAvail       optional.Int      `json:"max_avail"`
 	MinRating      optional.Float64  `json:"min_rating"`
 	MaxRating      optional.Float64  `json:"max_rating"`
-	MinSceneRating optional.Float64  `json:"min_scene_rating"`
-	MaxSceneRating optional.Float64  `json:"max_scene_rating"`
-	Sort           optional.String   `json:"sort"`
+	MinSceneRating      optional.Float64  `json:"min_scene_rating"`
+	MaxSceneRating      optional.Float64  `json:"max_scene_rating"`
+	RatingFilters       map[string][]int  `json:"rating_filters"`
+	RatingFilterEnabled map[string]bool   `json:"rating_filter_enabled"`
+	Sort                optional.String   `json:"sort"`
 }
 type ResponseActorList struct {
 	Results            int     `json:"results"`
@@ -101,12 +117,91 @@ type ResponseActorList struct {
 	Offset             int     `json:"offset"`
 }
 
+type RatingDistributionItem struct {
+	Key        string  `json:"key"`
+	Buckets    [6]int  `json:"buckets"`
+	RatedCount int     `json:"rated_count"`
+	Avg        float64 `json:"avg"`
+}
+
+type CupDistributionItem struct {
+	Cup   string `json:"cup"`
+	Count int    `json:"count"`
+}
+
+type ResponseActorDistribution struct {
+	Total         int                      `json:"total"`
+	Ratings       []RatingDistributionItem `json:"ratings"`
+	Cups          []CupDistributionItem    `json:"cups"`
+	CupSetCount   int                      `json:"cup_set_count"`
+	CupUnsetCount int                      `json:"cup_unset_count"`
+}
+
 type ActorLink struct {
 	Url  string `json:"url"`
 	Type string `json:"type"`
 }
 
+var cupSizeAlphaRe = regexp.MustCompile(`^[A-Z]+$`)
+
+// NormalizeCupSize normalizes cup size strings (e.g. "DDカップ", "E cup", "dd")
+// into standard single-letter cup notation ("E", "F", etc.).
+func NormalizeCupSize(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if r >= 'Ａ' && r <= 'Ｚ' {
+			b.WriteRune(r - 'Ａ' + 'A')
+		} else if r >= 'ａ' && r <= 'ｚ' {
+			b.WriteRune(r - 'ａ' + 'a')
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	s = strings.ToUpper(b.String())
+	s = strings.ReplaceAll(s, "カップ", "")
+	s = strings.ReplaceAll(s, "CUPS", "")
+	s = strings.ReplaceAll(s, "CUP", "")
+	s = strings.TrimSpace(s)
+	s = strings.Trim(s, "-_./()[]")
+	s = strings.TrimSpace(s)
+
+	if s == "" || s == "NA" || s == "N/A" || s == "NONE" || s == "UNKNOWN" {
+		return ""
+	}
+
+	switch s {
+	case "AA":
+		return "A"
+	case "DD":
+		return "E"
+	case "DDD", "EE":
+		return "F"
+	case "DDDD", "FF":
+		return "G"
+	case "GG":
+		return "H"
+	case "HH":
+		return "I"
+	case "II":
+		return "J"
+	case "JJ":
+		return "K"
+	case "KK":
+		return "L"
+	}
+
+	if cupSizeAlphaRe.MatchString(s) && len(s) <= 2 {
+		return s
+	}
+	return ""
+}
+
 func (i *Actor) Save() error {
+	i.CupSize = NormalizeCupSize(i.CupSize)
 	commonDb, _ := GetCommonDB()
 
 	var err error = retry.Do(
@@ -186,17 +281,7 @@ func QueryActorFull(r RequestActorList) ResponseActorList {
 	return q
 }
 
-func QueryActors(r RequestActorList, enablePreload bool) ResponseActorList {
-	limit := r.Limit.OrElse(100)
-	offset := r.Offset.OrElse(0)
-
-	commonDb, _ := GetCommonDB()
-
-	var actors []Actor
-	tx := commonDb.Model(&actors)
-
-	var out ResponseActorList
-
+func applyActorListFilters(tx *gorm.DB, r RequestActorList) *gorm.DB {
 	for _, i := range r.Lists {
 		if i.OrElse("") == "watchlist" {
 			tx = tx.Where("actors.watchlist = ?", true)
@@ -405,6 +490,65 @@ func QueryActors(r RequestActorList, enablePreload bool) ResponseActorList {
 	if r.MaxSceneRating.OrElse(5) < 5 {
 		tx = tx.Where("(select AVG(s.star_rating) from scene_cast sc join scenes s on s.id=sc.scene_id where sc.actor_id =actors.id and s.star_rating > 0 and is_hidden=0) <= ?", r.MaxSceneRating.OrElse(50))
 	}
+	if len(r.RatingFilters) > 0 {
+		ratingExprs := map[string]string{
+			"star_rating":       "IFNULL(actors.star_rating, 0)",
+			"scene_rating":      "IFNULL((select AVG(s.star_rating) from scene_cast sc join scenes s on s.id=sc.scene_id where sc.actor_id = actors.id and s.star_rating > 0 and s.is_hidden = 0 and s.deleted_at is null), 0)",
+			"rating_face":       "IFNULL(actors.rating_face, 0)",
+			"rating_bust":       "IFNULL(actors.rating_bust, 0)",
+			"rating_style":      "IFNULL(actors.rating_style, 0)",
+			"rating_vibe":       "IFNULL(actors.rating_vibe, 0)",
+			"rating_erotic":     "IFNULL(actors.rating_erotic, 0)",
+			"rating_preference": "IFNULL(actors.rating_preference, 0)",
+		}
+		for key, vals := range r.RatingFilters {
+			if r.RatingFilterEnabled != nil {
+				if enabled, exists := r.RatingFilterEnabled[key]; exists && !enabled {
+					continue
+				}
+			}
+			expr, ok := ratingExprs[key]
+			if !ok {
+				continue
+			}
+			selected := make(map[int]bool)
+			for _, v := range vals {
+				if v >= 0 && v <= 5 {
+					selected[v] = true
+				}
+			}
+			if len(selected) == 6 {
+				continue
+			}
+			if len(selected) == 0 {
+				tx = tx.Where("1 = 0")
+				continue
+			}
+			var clauses []string
+			for v := 0; v <= 5; v++ {
+				if !selected[v] {
+					continue
+				}
+				switch v {
+				case 0:
+					clauses = append(clauses, "("+expr+" <= 0)")
+				case 1:
+					clauses = append(clauses, "("+expr+" > 0 AND "+expr+" < 2)")
+				case 2:
+					clauses = append(clauses, "("+expr+" >= 2 AND "+expr+" < 3)")
+				case 3:
+					clauses = append(clauses, "("+expr+" >= 3 AND "+expr+" < 4)")
+				case 4:
+					clauses = append(clauses, "("+expr+" >= 4 AND "+expr+" < 5)")
+				case 5:
+					clauses = append(clauses, "("+expr+" = 5)")
+				}
+			}
+			if len(clauses) > 0 {
+				tx = tx.Where("(" + strings.Join(clauses, " OR ") + ")")
+			}
+		}
+	}
 	var sites []string
 	var mustHaveSites []string
 	var excludedSites []string
@@ -436,6 +580,228 @@ func QueryActors(r RequestActorList, enablePreload bool) ResponseActorList {
 		tx = tx.Where("(select count(*) from scene_cast sc join scenes s on s.id=sc.scene_id join sites on sites.id = s.scraper_id where sc.actor_id=actors.id and sites.name IN (?)) = 0", excludedSites)
 	}
 
+	// Custom Black（女優ジャンルタグ検索）
+	bustTypeTags := []string{"爆乳", "美乳", "やわ乳", "乳首", "美乳輪"}
+	for _, t := range r.Tags {
+		tag := strings.TrimSpace(t.OrElse(""))
+		if tag == "" {
+			continue
+		}
+		if tag == "__UNSET_BUST__" {
+			var notLikeClauses []string
+			var args []interface{}
+			for _, bt := range bustTypeTags {
+				notLikeClauses = append(notLikeClauses, "actors.genre_tags NOT LIKE ?")
+				args = append(args, "%\""+bt+"\"%")
+			}
+			tx = tx.Where("(actors.genre_tags IS NULL OR TRIM(actors.genre_tags) = '' OR ("+strings.Join(notLikeClauses, " AND ")+"))", args...)
+			continue
+		}
+		if strings.HasPrefix(tag, "!") {
+			exTag := strings.TrimPrefix(tag, "!")
+			tx = tx.Where("(actors.genre_tags IS NULL OR actors.genre_tags NOT LIKE ?)", "%\""+exTag+"\"%")
+		} else {
+			inTag := strings.TrimPrefix(tag, "&")
+			tx = tx.Where("actors.genre_tags LIKE ?", "%\""+inTag+"\"%")
+		}
+	}
+	// Custom END
+
+	// Custom Black（作品ジャンルタグ検索）
+	for _, t := range r.SceneTags {
+		tag := strings.TrimSpace(t.OrElse(""))
+		if tag == "" {
+			continue
+		}
+		if strings.HasPrefix(tag, "!") {
+			exTag := strings.TrimPrefix(tag, "!")
+			tx = tx.Where("NOT EXISTS (SELECT 1 FROM scene_cast sc JOIN scenes s ON s.id = sc.scene_id WHERE sc.actor_id = actors.id AND s.deleted_at IS NULL AND s.genre_tags LIKE ?)", "%\""+exTag+"\"%")
+		} else {
+			inTag := strings.TrimPrefix(tag, "&")
+			tx = tx.Where("EXISTS (SELECT 1 FROM scene_cast sc JOIN scenes s ON s.id = sc.scene_id WHERE sc.actor_id = actors.id AND s.deleted_at IS NULL AND s.genre_tags LIKE ?)", "%\""+inTag+"\"%")
+		}
+	}
+	if sceneTitle := strings.TrimSpace(r.SceneTitle.OrElse("")); sceneTitle != "" {
+		tx = tx.Where("EXISTS (SELECT 1 FROM scene_cast sc JOIN scenes s ON s.id = sc.scene_id WHERE sc.actor_id = actors.id AND s.deleted_at IS NULL AND LOWER(s.title) LIKE ?)", "%"+strings.ToLower(sceneTitle)+"%")
+	}
+	if sceneID := strings.TrimSpace(r.SceneID.OrElse("")); sceneID != "" {
+		tx = tx.Where("EXISTS (SELECT 1 FROM scene_cast sc JOIN scenes s ON s.id = sc.scene_id WHERE sc.actor_id = actors.id AND s.deleted_at IS NULL AND LOWER(s.scene_id) LIKE ?)", "%"+strings.ToLower(sceneID)+"%")
+	}
+	// Custom END
+
+	// Custom Black（カップサイズ複数選択フィルタ）
+	var cupSizes []string
+	includeUnsetCup := false
+	for _, c := range r.CupSizes {
+		cup := strings.ToUpper(strings.TrimSpace(c.OrElse("")))
+		if cup == "__UNSET__" {
+			includeUnsetCup = true
+		} else if cup != "" {
+			cupSizes = append(cupSizes, cup)
+		}
+	}
+	if includeUnsetCup && len(cupSizes) > 0 {
+		tx = tx.Where("(actors.cup_size IS NULL OR TRIM(actors.cup_size) = '' OR UPPER(TRIM(actors.cup_size)) IN (?))", cupSizes)
+	} else if includeUnsetCup {
+		tx = tx.Where("(actors.cup_size IS NULL OR TRIM(actors.cup_size) = '')")
+	} else if len(cupSizes) > 0 {
+		tx = tx.Where("UPPER(TRIM(actors.cup_size)) IN (?)", cupSizes)
+	}
+	// Custom END
+
+	return tx
+}
+
+func ratingBucketIndex(val float64) int {
+	if val <= 0 {
+		return 0
+	}
+	if val < 2 {
+		return 1
+	}
+	if val < 3 {
+		return 2
+	}
+	if val < 4 {
+		return 3
+	}
+	if val < 5 {
+		return 4
+	}
+	return 5
+}
+
+func QueryActorDistribution(r RequestActorList) ResponseActorDistribution {
+	commonDb, _ := GetCommonDB()
+
+	type distRow struct {
+		CupSize          string  `gorm:"column:cup_size"`
+		StarRating       float64 `gorm:"column:star_rating"`
+		SceneRating      float64 `gorm:"column:scene_rating"`
+		RatingFace       float64 `gorm:"column:rating_face"`
+		RatingBust       float64 `gorm:"column:rating_bust"`
+		RatingStyle      float64 `gorm:"column:rating_style"`
+		RatingVibe       float64 `gorm:"column:rating_vibe"`
+		RatingErotic     float64 `gorm:"column:rating_erotic"`
+		RatingPreference float64 `gorm:"column:rating_preference"`
+	}
+
+	tx := commonDb.Table("actors")
+	tx = applyActorListFilters(tx, r)
+
+	var rows []distRow
+	tx.Select(`
+		IFNULL(actors.cup_size, '') AS cup_size,
+		IFNULL(actors.star_rating, 0) AS star_rating,
+		IFNULL((SELECT AVG(s.star_rating) FROM scene_cast sc JOIN scenes s ON s.id = sc.scene_id WHERE sc.actor_id = actors.id AND s.star_rating > 0 AND s.is_hidden = 0 AND s.deleted_at IS NULL), 0) AS scene_rating,
+		IFNULL(actors.rating_face, 0) AS rating_face,
+		IFNULL(actors.rating_bust, 0) AS rating_bust,
+		IFNULL(actors.rating_style, 0) AS rating_style,
+		IFNULL(actors.rating_vibe, 0) AS rating_vibe,
+		IFNULL(actors.rating_erotic, 0) AS rating_erotic,
+		IFNULL(actors.rating_preference, 0) AS rating_preference
+	`).Scan(&rows)
+
+	ratingKeys := []string{
+		"star_rating",
+		"scene_rating",
+		"rating_face",
+		"rating_bust",
+		"rating_style",
+		"rating_vibe",
+		"rating_erotic",
+		"rating_preference",
+	}
+	items := make([]RatingDistributionItem, len(ratingKeys))
+	sums := make([]float64, len(ratingKeys))
+	for i, k := range ratingKeys {
+		items[i] = RatingDistributionItem{Key: k}
+	}
+
+	cupCounts := make(map[string]int)
+	cupSetCount := 0
+	cupUnsetCount := 0
+
+	for _, row := range rows {
+		vals := [8]float64{
+			row.StarRating,
+			row.SceneRating,
+			row.RatingFace,
+			row.RatingBust,
+			row.RatingStyle,
+			row.RatingVibe,
+			row.RatingErotic,
+			row.RatingPreference,
+		}
+		for i, v := range vals {
+			b := ratingBucketIndex(v)
+			items[i].Buckets[b]++
+			if b > 0 {
+				items[i].RatedCount++
+				sums[i] += v
+			}
+		}
+
+		cup := strings.ToUpper(strings.TrimSpace(row.CupSize))
+		if cup == "" {
+			cupUnsetCount++
+		} else {
+			cupSetCount++
+			cupCounts[cup]++
+		}
+	}
+
+	for i := range items {
+		if items[i].RatedCount > 0 {
+			items[i].Avg = math.Round((sums[i]/float64(items[i].RatedCount))*100) / 100
+		}
+	}
+
+	cupNames := make([]string, 0, len(cupCounts))
+	for k := range cupCounts {
+		cupNames = append(cupNames, k)
+	}
+	sort.Slice(cupNames, func(i, j int) bool {
+		if len(cupNames[i]) != len(cupNames[j]) {
+			return len(cupNames[i]) < len(cupNames[j])
+		}
+		return cupNames[i] < cupNames[j]
+	})
+
+	cups := make([]CupDistributionItem, 0, len(cupNames)+1)
+	for _, c := range cupNames {
+		cups = append(cups, CupDistributionItem{Cup: c, Count: cupCounts[c]})
+	}
+	if cupUnsetCount > 0 {
+		cups = append(cups, CupDistributionItem{Cup: "__UNSET__", Count: cupUnsetCount})
+	}
+
+	return ResponseActorDistribution{
+		Total:         len(rows),
+		Ratings:       items,
+		Cups:          cups,
+		CupSetCount:   cupSetCount,
+		CupUnsetCount: cupUnsetCount,
+	}
+}
+
+func QueryActors(r RequestActorList, enablePreload bool) ResponseActorList {
+	limit := r.Limit.OrElse(100)
+	offset := r.Offset.OrElse(0)
+
+	commonDb, _ := GetCommonDB()
+
+	var actors []Actor
+	tx := commonDb.Model(&actors)
+	tx = applyActorListFilters(tx, r)
+
+	var out ResponseActorList
+
+	castType := "REAL"
+	if dbConn.Driver == "mysql" {
+		castType = "DECIMAL(10,2)"
+	}
+
 	switch r.Sort.OrElse("") {
 	//Custom black（フリガナソートを追加）
 	case "furigana_asc":
@@ -449,12 +815,29 @@ func QueryActors(r RequestActorList, enablePreload bool) ResponseActorList {
 		tx = tx.Order("name desc")
 	case "rating_desc":
 		tx = tx.
-			Where("actors.star_rating > ?", 0).
-			Order("actors.star_rating desc")
+			Order("CAST(IFNULL(actors.star_rating, 0) AS " + castType + ") desc, actors.avail_count desc, actors.`count` desc")
 	case "rating_asc":
 		tx = tx.
-			Where("actors.star_rating > ?", 0).
-			Order("actors.star_rating asc")
+			Where("CAST(IFNULL(actors.star_rating, 0) AS " + castType + ") > 0").
+			Order("CAST(IFNULL(actors.star_rating, 0) AS " + castType + ") asc")
+	case "rating_face_desc":
+		tx = tx.
+			Order("CAST(IFNULL(actors.rating_face, 0) AS " + castType + ") desc, CAST(IFNULL(actors.star_rating, 0) AS " + castType + ") desc, actors.avail_count desc, actors.`count` desc")
+	case "rating_bust_desc":
+		tx = tx.
+			Order("CAST(IFNULL(actors.rating_bust, 0) AS " + castType + ") desc, CAST(IFNULL(actors.star_rating, 0) AS " + castType + ") desc, actors.avail_count desc, actors.`count` desc")
+	case "rating_style_desc":
+		tx = tx.
+			Order("CAST(IFNULL(actors.rating_style, 0) AS " + castType + ") desc, CAST(IFNULL(actors.star_rating, 0) AS " + castType + ") desc, actors.avail_count desc, actors.`count` desc")
+	case "rating_vibe_desc":
+		tx = tx.
+			Order("CAST(IFNULL(actors.rating_vibe, 0) AS " + castType + ") desc, CAST(IFNULL(actors.star_rating, 0) AS " + castType + ") desc, actors.avail_count desc, actors.`count` desc")
+	case "rating_preference_desc":
+		tx = tx.
+			Order("CAST(IFNULL(actors.rating_preference, 0) AS " + castType + ") desc, CAST(IFNULL(actors.star_rating, 0) AS " + castType + ") desc, actors.avail_count desc, actors.`count` desc")
+	case "rating_erotic_desc":
+		tx = tx.
+			Order("CAST(IFNULL(actors.rating_erotic, 0) AS " + castType + ") desc, CAST(IFNULL(actors.star_rating, 0) AS " + castType + ") desc, actors.avail_count desc, actors.`count` desc")
 	case "scene_rating_desc":
 		tx = tx.
 			Order("(select AVG(s.star_rating) from scene_cast sc join scenes s on s.id=sc.scene_id where sc.actor_id =actors.id and s.star_rating > 0  and is_hidden=0) desc, (select count(*) from scene_cast sc join scenes s on s.id=sc.scene_id where sc.actor_id =actors.id and s.star_rating > 0 and is_hidden=0) desc, (select count(*) from scene_cast sc join scenes s on s.id=sc.scene_id where sc.actor_id =actors.id) desc")
