@@ -108,8 +108,11 @@
             :key="`live-face-${idx}`"
             type="button"
             class="person-lock-btn"
-            :class="{ 'is-active': opt.isLocked }"
-            :title="`検出人物 ${idx + 1} を追従ロック`"
+            :class="{
+              'is-active': opt.isLocked && !opt.isCastMatched,
+              'is-cast-match': opt.isCastMatched
+            }"
+            :title="opt.isCastMatched ? `検出人物 ${idx + 1}（指定出演者と一致）` : `検出人物 ${idx + 1} を追従ロック`"
             @click.stop="selectLiveFaceTarget(opt)"
           >
             <img :src="opt.dataUrl" :alt="`Person ${idx + 1}`" />
@@ -123,7 +126,7 @@
             v-for="ca in castActors"
             :key="`cast-lock-${ca.id}`"
             type="button"
-            class="person-lock-btn"
+            class="person-lock-btn is-cast"
             :class="{ 'is-active': lockedCastActorId === ca.id, 'is-loading': castLockLoading && lockedCastActorId === ca.id }"
             :title="`${ca.name} の顔写真で追従対象を指定`"
             @click.stop="lockTargetByCastActor(ca)"
@@ -2783,7 +2786,8 @@ export default {
       }
 
       this.liveFaceThumbs = this.liveFaceThumbs.map(it => Object.assign({}, it, {
-        isLocked: it === opt
+        isLocked: it === opt,
+        isCastMatched: false
       }));
       this.needsUpdate = true;
 
@@ -2895,6 +2899,10 @@ export default {
             if (liveEmb) {
               rt.lockedFaceEmbeddings = [emb, liveEmb];
             }
+            this.liveFaceThumbs = this.liveFaceThumbs.map((it, idx) => Object.assign({}, it, {
+              isLocked: idx === bestIdx,
+              isCastMatched: idx === bestIdx
+            }));
           }
         }
         this.needsUpdate = true;
@@ -2915,7 +2923,10 @@ export default {
         rt.lockedPersonSide = null;
         rt.pendingCastLock = false;
       });
-      this.liveFaceThumbs = this.liveFaceThumbs.map(it => Object.assign({}, it, { isLocked: false }));
+      this.liveFaceThumbs = this.liveFaceThumbs.map(it => Object.assign({}, it, {
+        isLocked: false,
+        isCastMatched: false
+      }));
     },
     updateDetectedPersonsForPane(pane, face, sourceCam, now) {
       const cfg = this.paneTrack[pane];
@@ -2981,7 +2992,8 @@ export default {
               candidate: c,
               pane,
               side,
-              isLocked: i === bestIdx
+              isLocked: i === bestIdx,
+              isCastMatched: this.lockedCastActorId !== null && i === bestIdx
             });
           }
           if (thumbs.length >= 2) {
@@ -6864,6 +6876,11 @@ export default {
   transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
 }
 
+.person-lock-btn.is-cast {
+  width: 45px;
+  height: 45px;
+}
+
 .person-lock-btn:hover {
   transform: scale(1.12);
   border-color: #38bdf8;
@@ -6872,6 +6889,12 @@ export default {
 .person-lock-btn.is-active {
   border-color: #f43f5e;
   box-shadow: 0 0 0 2px rgba(244, 63, 94, 0.45);
+}
+
+.person-lock-btn.is-cast.is-active,
+.person-lock-btn.is-cast-match {
+  border-color: #22c55e;
+  box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.5);
 }
 
 .person-lock-btn.is-loading {
