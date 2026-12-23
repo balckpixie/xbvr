@@ -2735,6 +2735,16 @@ export default {
                 if (isSameAsCurrent) {
                   return { confirmed: true, sim: temporal.bestEmaSim };
                 }
+              } else if (
+                !isSameAsCurrent &&
+                temporal.currentEmaSim >= 0 &&
+                temporal.currentEmaSim < 0.16 &&
+                temporal.bestEmaSim >= 0.08 &&
+                (temporal.secondBestEmaSim <= -1 || emaMargin >= 0.05) &&
+                temporal.bestWinStreak >= 2
+              ) {
+                // 極端なアングル等で全体スコアが低い場合の救済切替（明確な相対差 +5% 以上が2回連続）
+                return { matchedCandidate: temporal.bestCand, sim: temporal.bestEmaSim, fromCastLock: true };
               }
             }
 
