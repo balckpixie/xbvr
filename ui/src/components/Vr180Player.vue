@@ -2454,13 +2454,30 @@ export default {
       rt.lastOnnxVzoneBox = null;
       rt.lastOnnxVzoneBoxAt = 0;
       rt.detectedPersons = [];
+      rt.lastYuNetFaces = [];
+      rt.lastYuNetFacesAt = 0;
+      rt.personSimTracks = [];
       rt.multiPersonSeenAt = 0;
       rt.multiPersonConfirmCount = 0;
       rt.personWorldPoint = null;
       rt.lockedPersonWorldPoint = null;
       rt.lockedPersonSide = null;
       rt.sideMidWorldPoint = null;
-      rt.lockedFaceEmbeddings = [];
+      // 出演者指定モード中はモード切替(顔↔バストアップ↔上半身)でも宣材写真ベクトルを維持して自動再照合する
+      if (this.lockedCastActorId === null) {
+        rt.lockedFaceEmbeddings = [];
+        rt.pendingCastLock = false;
+      } else if (Array.isArray(rt.lockedFaceEmbeddings) && rt.lockedFaceEmbeddings.length > 0) {
+        rt.pendingCastLock = true;
+      }
+      if (pane === (this.selectedTrackPane || 'left') && Array.isArray(this.liveFaceThumbs)) {
+        this.liveFaceThumbs = this.liveFaceThumbs.map(it => Object.assign({}, it, {
+          isLocked: false,
+          isCastMatched: false,
+          similarity: null,
+          rawSimilarity: null
+        }));
+      }
       rt.lastEmbedderAt = 0;
       rt.lastFaceSampleAt = 0;
       rt.lockLostAt = 0;
