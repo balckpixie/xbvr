@@ -1,6 +1,3 @@
-import * as ort from 'onnxruntime-web'
-
-const MODEL_URL = '/ui/onnx/w600k_mbf.onnx'
 const FACE_SIZE = 112
 
 // ArcFace 標準テンプレートの両目座標 (112x112 内)
@@ -13,32 +10,58 @@ const ARCFACE_EYE_DIST = Math.hypot(
   ARCFACE_RIGHT_EYE.y - ARCFACE_LEFT_EYE.y
 )
 
-let sessionPromise = null
+let worker = null
+let workerFailed = false
+let workerSeq = 0
+const workerPending = new Map()
 let isInferring = false
 let alignCanvas = null
 let alignCtx = null
-let inputBuffer = null
 const actorEmbeddingCache = new Map()
 
-async function getFaceRecSession () {
-  if (sessionPromise) return sessionPromise
-  sessionPromise = (async () => {
-    ort.env.wasm.wasmPaths = '/ui/onnx/'
-    ort.env.wasm.numThreads = 1
-    ort.env.wasm.proxy = false
+function ensureWorker () {
+  if (worker) return worker
+  if (workerFailed || typeof Worker === 'undefined') return null
+  try {
+    worker = new Worker(new URL('./faceRec.worker.js', import.meta.url), { type: 'module' })
+    worker.onmessage = (event) => {
+      const { id, ok, embedding, error } = event.data || {}
+      const pending = workerPending.get(id)
+      if (!pending) return
+      workerPending.delete(id)
+      if (ok) {
+        pending.resolve(embedding || null)
+      } else {
+        pending.reject(new Error(error || 'worker inference failed'))
+      }
+    }
+    worker.onerror = (err) => {
+      console.warn('[faceRecognizer] Worker error, disabling worker:', err)
+      workerFailed = true
+      workerPending.forEach(p => p.reject(new Error('worker crashed')))
+      workerPending.clear()
+      worker = null
+    }
+    return worker
+  } catch (err) {
+    console.warn('[faceRecognizer] Worker unavailable:', err)
+    workerFailed = true
+    return null
+  }
+}
 
-    // Three.js / MediaPipe / NudeNet の WebGL/WebGPU と競合してハングするのを防ぐため WASM を使用
-    const session = await ort.InferenceSession.create(MODEL_URL, {
-      executionProviders: ['wasm']
-    })
-    console.info('[faceRecognizer] w600k_mbf.onnx initialized with WASM')
-    return session
-  })().catch(err => {
-    console.error('[faceRecognizer] Failed to initialize ONNX session:', err)
-    sessionPromise = null
-    throw err
+function callWorker (type, inputBuffer = null) {
+  const w = ensureWorker()
+  if (!w) return Promise.reject(new Error('worker unavailable'))
+  const id = ++workerSeq
+  return new Promise((resolve, reject) => {
+    workerPending.set(id, { resolve, reject })
+    if (inputBuffer) {
+      w.postMessage({ id, type, inputBuffer }, [inputBuffer.buffer])
+    } else {
+      w.postMessage({ id, type })
+    }
   })
-  return sessionPromise
 }
 
 function ensureAlignCanvas () {
@@ -126,45 +149,20 @@ function drawAlignedFace (canvas, candidate) {
   return true
 }
 
-function l2Normalize (vec) {
-  let sumSq = 0
-  for (let i = 0; i < vec.length; i++) {
-    sumSq += vec[i] * vec[i]
-  }
-  const norm = Math.sqrt(sumSq)
-  if (!Number.isFinite(norm) || norm <= 1e-8) return null
-  const out = new Float32Array(vec.length)
-  const inv = 1 / norm
-  for (let i = 0; i < vec.length; i++) {
-    out[i] = vec[i] * inv
-  }
-  return out
-}
-
 async function runEmbeddingFromAlignCanvas () {
   if (isInferring) return null
   isInferring = true
   try {
-    const session = await getFaceRecSession()
     const imgData = alignCtx.getImageData(0, 0, FACE_SIZE, FACE_SIZE).data
     const planeSize = FACE_SIZE * FACE_SIZE
-    if (!inputBuffer) {
-      inputBuffer = new Float32Array(3 * planeSize)
-    }
+    const buf = new Float32Array(3 * planeSize)
     for (let i = 0; i < planeSize; i++) {
       const off = i * 4
-      inputBuffer[i] = (imgData[off] - 127.5) / 127.5
-      inputBuffer[planeSize + i] = (imgData[off + 1] - 127.5) / 127.5
-      inputBuffer[planeSize * 2 + i] = (imgData[off + 2] - 127.5) / 127.5
+      buf[i] = (imgData[off] - 127.5) / 127.5
+      buf[planeSize + i] = (imgData[off + 1] - 127.5) / 127.5
+      buf[planeSize * 2 + i] = (imgData[off + 2] - 127.5) / 127.5
     }
-
-    const inputName = session.inputNames[0]
-    const outputName = session.outputNames[0]
-    const tensor = new ort.Tensor('float32', inputBuffer, [1, 3, FACE_SIZE, FACE_SIZE])
-    const results = await session.run({ [inputName]: tensor })
-    const raw = results[outputName] && results[outputName].data
-    if (!raw || raw.length === 0) return null
-    return l2Normalize(raw)
+    return await callWorker('embed', buf)
   } finally {
     isInferring = false
   }
@@ -230,7 +228,7 @@ export function setCachedActorFaceEmbeddings (actorId, embeddings) {
 
 export async function warmupFaceRecognizer () {
   try {
-    await getFaceRecSession()
+    await callWorker('warmup')
   } catch (e) {
     // ignore warmup failure
   }
