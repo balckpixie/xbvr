@@ -1,5 +1,5 @@
-const INPUT_W = 480
-const INPUT_H = 480
+const INPUT_W = 640
+const INPUT_H = 640
 
 let worker = null
 let workerFailed = false
