@@ -2954,7 +2954,7 @@ export default {
         ...filtered.filter(c => c !== primaryCand).sort((a, b) => (b.score || 0) - (a.score || 0))
       ];
       const kept = [];
-      const calcBoxIoU = (a, b) => {
+      const calcBoxOverlapMetrics = (a, b) => {
         const aw = Math.max(0.02, a.width || 0.1);
         const ah = Math.max(0.02, a.height || 0.1);
         const bw = Math.max(0.02, b.width || 0.1);
@@ -2970,8 +2970,13 @@ export default {
         const interW = Math.max(0, Math.min(ax2, bx2) - Math.max(ax1, bx1));
         const interH = Math.max(0, Math.min(ay2, by2) - Math.max(ay1, by1));
         const inter = interW * interH;
-        if (inter <= 0) return 0;
-        return inter / (aw * ah + bw * bh - inter + 1e-6);
+        if (inter <= 0) return { iou: 0, containment: 0 };
+        const areaA = aw * ah;
+        const areaB = bw * bh;
+        return {
+          iou: inter / (areaA + areaB - inter + 1e-6),
+          containment: inter / (Math.min(areaA, areaB) + 1e-6)
+        };
       };
 
       for (let i = 0; i < ordered.length; i++) {
@@ -2981,11 +2986,13 @@ export default {
           const prev = kept[j];
           const refW = Math.max(cand.width || 0.08, prev.width || 0.08, 0.08);
           const refH = Math.max(cand.height || 0.08, prev.height || 0.08, 0.08);
-          const iou = calcBoxIoU(cand, prev);
+          const { iou, containment } = calcBoxOverlapMetrics(cand, prev);
           const dupIouThreshold = targetType === 'torso' ? 0.52 : 0.38;
           const dupCenterFactor = targetType === 'torso' ? 0.38 : 0.45;
           const closeSame = Math.abs(cand.cx - prev.cx) < refW * dupCenterFactor && Math.abs(cand.cy - prev.cy) < refH * dupCenterFactor;
-          if (iou >= dupIouThreshold || closeSame) {
+          // 大きなバストアップ/上半身枠の内側に同じ人物の顔枠が内包されている場合も同一人物として除外する
+          const isNestedSamePerson = containment >= 0.70 && Math.abs(cand.cx - prev.cx) < refW * 0.35;
+          if (iou >= dupIouThreshold || closeSame || isNestedSamePerson) {
             isDup = true;
             break;
           }
