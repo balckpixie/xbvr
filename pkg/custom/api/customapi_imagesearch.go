@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -362,20 +363,39 @@ func getImageURLsFromFanza(actor models.Actor, keyword string, soloOnly bool) ([
 				} `json:"iteminfo"`
 			}, 0, len(itemResp.Result.Items))
 			actorNameLower := strings.ToLower(strings.TrimSpace(actor.Name))
+			idToString := func(v interface{}) string {
+				switch val := v.(type) {
+				case string:
+					return strings.TrimSpace(val)
+				case float64:
+					return strconv.FormatFloat(val, 'f', 0, 64)
+				case json.Number:
+					return strings.TrimSpace(val.String())
+				case int:
+					return strconv.Itoa(val)
+				case int64:
+					return strconv.FormatInt(val, 10)
+				default:
+					return strings.TrimSpace(fmt.Sprint(val))
+				}
+			}
 			for _, it := range itemResp.Result.Items {
 				if len(it.ItemInfo.Actress) != 1 {
 					continue
 				}
 				a := it.ItemInfo.Actress[0]
+				idMatch := matchedActressID != "" && idToString(a.ID) == matchedActressID
+				nameMatch := actorNameLower != "" && strings.EqualFold(strings.TrimSpace(a.Name), actorNameLower)
 				if matchedActressID != "" {
-					if fmt.Sprint(a.ID) != matchedActressID {
+					if !idMatch && !nameMatch {
 						continue
 					}
-				} else if actorNameLower != "" && !strings.EqualFold(strings.TrimSpace(a.Name), actorNameLower) {
+				} else if actorNameLower != "" && !nameMatch {
 					continue
 				}
 				solo = append(solo, it)
 			}
+			log.Infof("getImageURLsFromFanza solo filter: actor=%d floor=%s actressID=%s total=%d solo=%d", actor.ID, floor, matchedActressID, len(itemResp.Result.Items), len(solo))
 			filteredItems = solo
 		}
 
