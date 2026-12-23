@@ -1,4 +1,5 @@
 import { FilesetResolver, FaceDetector, PoseLandmarker, ImageEmbedder } from '@mediapipe/tasks-vision'
+import { detectFacesWithYuNet } from '@/utils/yunetDetector'
 
 let visionPromise = null
 let detectorPromise = null
@@ -32,8 +33,8 @@ export async function getFaceDetector () {
           delegate: 'GPU'
         },
         runningMode: 'IMAGE',
-        minDetectionConfidence: 0.38,
-        minSuppressionThreshold: 0.55
+        minDetectionConfidence: 0.30,
+        minSuppressionThreshold: 0.50
       })
     } catch (e) {
       return await FaceDetector.createFromOptions(vision, {
@@ -42,8 +43,8 @@ export async function getFaceDetector () {
           delegate: 'CPU'
         },
         runningMode: 'IMAGE',
-        minDetectionConfidence: 0.38,
-        minSuppressionThreshold: 0.55
+        minDetectionConfidence: 0.30,
+        minSuppressionThreshold: 0.50
       })
     }
   })().catch(err => {
@@ -346,9 +347,14 @@ function pickBestCandidate (entries, avoidCenter = null, preferredCenter = null,
 
 async function selectBestFaceDetection (canvas, lastCenter = null, avoidCenter = null, preferredCenter = null, sideConstraint = null) {
   if (!canvas || canvas.width === 0 || canvas.height === 0) return null
-  const detector = await getFaceDetector()
-  const result = detector.detect(canvas)
-  const detections = result && Array.isArray(result.detections) ? result.detections : []
+
+  // YuNet（遠距離・小顔・下向き・複数人に強い）を優先使用し、利用不可時のみ BlazeFace へフォールバック
+  let detections = await detectFacesWithYuNet(canvas, 0.45, 0.35)
+  if (!Array.isArray(detections) || detections.length === 0) {
+    const detector = await getFaceDetector()
+    const result = detector.detect(canvas)
+    detections = result && Array.isArray(result.detections) ? result.detections : []
+  }
   if (detections.length === 0) return null
 
   const w = canvas.width
@@ -375,7 +381,7 @@ async function selectBestFaceDetection (canvas, lastCenter = null, avoidCenter =
 
     entries.push({
       rank,
-      item: { det, box, nw, nh, cx, cy, score, source: 'face' }
+      item: { det, box, nw, nh, cx, cy, score, source: 'face', landmarks: det.keypoints || null }
     })
   }
 
@@ -391,6 +397,7 @@ export async function detectBestFace (canvas, lastCenter = null, avoidCenter = n
     width: best.nw,
     height: best.nh,
     score: best.score,
+    landmarks: best.landmarks || null,
     candidates: best.candidates,
     source: 'face'
   }

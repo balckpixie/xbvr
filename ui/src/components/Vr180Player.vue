@@ -2668,12 +2668,12 @@ export default {
         }
       }
       const secondaryMinScore = (targetType === 'face' || targetType === 'mouth')
-        ? 0.48
+        ? 0.35
         : ((targetType === 'bust' || targetType === 'vzone' || targetType === 'torso') ? 0.30 : 0.35);
 
       const filtered = candidates.filter((c, idx) => {
         if (idx === primaryIdx) return true;
-        const cMin = c.source === 'face' ? 0.48 : secondaryMinScore;
+        const cMin = c.source === 'face' ? 0.35 : secondaryMinScore;
         return (typeof c.score === 'number' ? c.score : 0.5) >= cMin;
       });
 
