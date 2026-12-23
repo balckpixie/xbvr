@@ -603,10 +603,12 @@
                           class="scene-cast-face-btn"
                           :class="{ 'is-current': actor && castActor.id === actor.id }"
                           :title="castActor.name"
+                          @mouseenter="showCastHoverPreview($event, castActor)"
+                          @mouseleave="hideCastHoverPreview"
                           @click="openCastActor(castActor)"
                         >
                           <img
-                            :src="getImageURL(castActor.face_image_url || castActor.image_url, '120,fit')"
+                            :src="getImageURL(castActor.face_image_url || castActor.image_url, '200,fit')"
                             :alt="castActor.name"
                             class="scene-cast-face-img"
                             loading="lazy"
@@ -876,6 +878,18 @@
       </aside>
     </div>
 
+    <div
+      v-if="castHoverPreview && castHoverPreview.actor"
+      class="scene-cast-hover-preview"
+      :style="{ left: `${castHoverPreview.left}px`, top: `${castHoverPreview.top}px` }"
+    >
+      <img
+        :src="getImageURL(castHoverPreview.actor.face_image_url || castHoverPreview.actor.image_url, '320,fit')"
+        :alt="castHoverPreview.actor.name"
+      />
+      <div class="scene-cast-hover-name">{{ castHoverPreview.actor.name }}</div>
+    </div>
+
     <div v-if="showDeleteActorModal" class="modal is-active delete-actor-modal">
       <div class="modal-background" @click="closeDeleteActorModal"></div>
       <div class="modal-card delete-actor-card">
@@ -1061,7 +1075,8 @@ export default {
       deleteActorMode: 'actor_only',
       deletingActor: false,
       showMergeModal: false,
-      galleryActionBusy: false
+      galleryActionBusy: false,
+      castHoverPreview: null
     }
   },
   computed: {
@@ -2253,11 +2268,32 @@ export default {
         }
       })
     },
+    showCastHoverPreview (ev, castActor) {
+      if (!castActor || !ev || !ev.currentTarget) return
+      const rect = ev.currentTarget.getBoundingClientRect()
+      const previewW = 168
+      const previewH = 200
+      let left = rect.left + rect.width / 2 - previewW / 2
+      left = Math.max(8, Math.min(window.innerWidth - previewW - 8, left))
+      let top = rect.top - previewH - 10
+      if (top < 8) {
+        top = rect.bottom + 10
+      }
+      this.castHoverPreview = {
+        actor: castActor,
+        left,
+        top
+      }
+    },
+    hideCastHoverPreview () {
+      this.castHoverPreview = null
+    },
     getSceneCastActors (scene) {
       if (!scene || !Array.isArray(scene.cast)) return []
       return scene.cast.filter(c => c && !(c.name || '').startsWith('aka:'))
     },
     async openCastActor (castActor) {
+      this.castHoverPreview = null
       if (!castActor || !castActor.id) return
       if (this.actor && castActor.id === this.actor.id) return
       try {
@@ -3695,13 +3731,13 @@ export default {
 .scene-cast-faces {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
-  margin-top: 6px;
+  gap: 6px;
+  margin-top: 8px;
 }
 
 .scene-cast-face-btn {
-  width: 30px;
-  height: 30px;
+  width: 44px;
+  height: 44px;
   padding: 0;
   border: 2px solid #3c4355;
   border-radius: 999px;
@@ -3712,8 +3748,9 @@ export default {
 }
 
 .scene-cast-face-btn:hover {
-  transform: scale(1.1);
+  transform: scale(1.08);
   border-color: #818cf8;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
 }
 
 .scene-cast-face-btn.is-current {
@@ -3727,5 +3764,38 @@ export default {
   height: 100%;
   object-fit: cover;
   object-position: center top;
+}
+
+.scene-cast-hover-preview {
+  position: fixed;
+  z-index: 90;
+  width: 168px;
+  padding: 6px;
+  border-radius: 10px;
+  background: rgba(17, 21, 30, 0.96);
+  border: 1px solid rgba(129, 140, 248, 0.65);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+}
+
+.scene-cast-hover-preview img {
+  display: block;
+  width: 100%;
+  height: 160px;
+  object-fit: cover;
+  object-position: center top;
+  border-radius: 7px;
+  background: #11151e;
+}
+
+.scene-cast-hover-name {
+  margin-top: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #f8fafc;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 </style>
