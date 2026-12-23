@@ -3305,6 +3305,15 @@ export default {
         rawSimilarity: null
       }));
     },
+    getPoseHeadAnchor(face) {
+      if (!face) return null;
+      const lm = face.landmarks;
+      // MediaPipe Pose 33点ランドマークがある場合は nose(0) を頭部基準にする（体中心との上下ズレ防止）
+      if (Array.isArray(lm) && lm.length >= 11 && lm[0] && typeof lm[0].x === 'number' && typeof lm[0].y === 'number') {
+        return { cx: lm[0].x, cy: lm[0].y };
+      }
+      return { cx: face.cx, cy: face.cy };
+    },
     async refreshLiveFaceThumbsFromYuNet(pane, sourceCam, activeFace) {
       const srcCanvas = (this.faceEmbedCanvas && this.faceEmbedCanvas.width > (this.faceTrackCanvas ? this.faceTrackCanvas.width : 0))
         ? this.faceEmbedCanvas
@@ -3339,11 +3348,14 @@ export default {
           })
           .sort((a, b) => a.cx - b.cx);
 
+        const headAnchor = this.getPoseHeadAnchor(activeFace);
         let bestIdx = 0;
         let minDist = Infinity;
-        if (activeFace) {
+        if (headAnchor) {
           for (let i = 0; i < mapped.length; i++) {
-            const d = Math.hypot(mapped[i].cx - activeFace.cx, mapped[i].cy - activeFace.cy);
+            const dx = mapped[i].cx - headAnchor.cx;
+            const dy = (mapped[i].cy - headAnchor.cy) * 0.7;
+            const d = Math.hypot(dx, dy);
             if (d < minDist) {
               minDist = d;
               bestIdx = i;
@@ -3403,13 +3415,15 @@ export default {
               if (temporal && temporal.emaScored.length > 0) {
                 this.updateLiveFaceThumbSimilarities(temporal.emaScored);
               }
-              if (temporal && temporal.bestCand && activeFace) {
+              if (temporal && temporal.bestCand && headAnchor) {
                 const mc = temporal.bestCand;
-                const isSameAsCurrent = Math.hypot(mc.cx - activeFace.cx, mc.cy - activeFace.cy) <= 0.12;
+                const chosenIdx = mapped.indexOf(mc);
+                const isSameAsCurrent = chosenIdx === bestIdx || Math.hypot(mc.cx - headAnchor.cx, (mc.cy - headAnchor.cy) * 0.75) <= 0.14;
                 const emaMargin = temporal.secondBestEmaSim > -1 ? (temporal.bestEmaSim - temporal.secondBestEmaSim) : temporal.bestEmaSim;
                 const rawDiffFromCur = temporal.currentRawSim > -1 ? (temporal.bestRawSim - temporal.currentRawSim) : temporal.bestRawSim;
                 const shouldFastSwitch = !isSameAsCurrent && temporal.bestRawSim >= 0.40 && rawDiffFromCur >= 0.18 && temporal.bestFrontality >= 0.45;
-                const shouldNormalSwitch = !isSameAsCurrent && temporal.bestWinStreak >= 2 && (
+                // 本人類似度が 35% 以上で安定している間は通常切替を発火させず、別人物への誤ジャンプを防ぐ
+                const shouldNormalSwitch = !isSameAsCurrent && temporal.currentEmaSim < 0.35 && temporal.bestWinStreak >= 2 && (
                   (temporal.bestEmaSim >= 0.16 && (temporal.secondBestEmaSim <= -1 || emaMargin >= 0.03)) ||
                   (temporal.currentEmaSim >= 0 && temporal.currentEmaSim < 0.16 && temporal.bestEmaSim >= 0.08 && (temporal.secondBestEmaSim <= -1 || emaMargin >= 0.05))
                 );
@@ -3417,7 +3431,6 @@ export default {
                   if (temporal.bestEmaSim >= 0.32) {
                     rt.pendingCastLock = false;
                   }
-                  const chosenIdx = mapped.indexOf(mc);
                   if (chosenIdx >= 0) {
                     cfg.selectedPersonIdx = chosenIdx;
                   }
