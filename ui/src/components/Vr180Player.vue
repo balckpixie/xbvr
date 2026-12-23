@@ -116,7 +116,7 @@
                 'is-cast-match': opt.isCastMatched
               }"
               :title="opt.isCastMatched ? `検出人物 ${idx + 1}（指定出演者と一致）` : `検出人物 ${idx + 1} を追従ロック`"
-              @mouseenter="showPersonLockPreview($event, opt.dataUrl, formatLiveFacePreviewLabel(opt, idx))"
+              @mouseenter="showPersonLockPreview($event, opt.dataUrl, formatLiveFacePreviewLabel(opt))"
               @mouseleave="personLockPreview = null"
               @click.stop="selectLiveFaceTarget(opt)"
             >
@@ -2939,7 +2939,7 @@ export default {
       const previewW = 148;
       let left = rect.left + rect.width * 0.5 - previewW * 0.5;
       left = Math.max(8, Math.min(window.innerWidth - previewW - 8, left));
-      const top = rect.bottom + 8;
+      const top = rect.bottom + (this.lockedCastActorId !== null ? 20 : 8);
       this.personLockPreview = { src, label: label || '', left, top };
     },
     formatCastImageURL(u, size = '200,fit') {
@@ -3163,17 +3163,24 @@ export default {
         this.castLockLoading = false;
       }
     },
-    formatLiveFacePreviewLabel(opt, idx) {
-      const base = opt.isCastMatched ? `検出人物 ${idx + 1}（一致）` : `検出人物 ${idx + 1}`;
-      if (this.lockedCastActorId !== null && opt.similarity != null) {
-        const emaPct = Math.round(opt.similarity * 100);
-        if (opt.rawSimilarity != null) {
-          const rawPct = Math.round(opt.rawSimilarity * 100);
-          return `${base} ${emaPct}% (瞬${rawPct}%)`;
+    formatLiveFacePreviewLabel(opt) {
+      if (this.lockedCastActorId !== null) {
+        const status = opt.isCastMatched ? '一致' : '候補';
+        if (opt.similarity != null) {
+          const emaPct = Math.round(opt.similarity * 100);
+          if (opt.rawSimilarity != null) {
+            const rawPct = Math.round(opt.rawSimilarity * 100);
+            return `${status} ${emaPct}% (瞬${rawPct}%)`;
+          }
+          return `${status} ${emaPct}%`;
         }
-        return `${base} ${emaPct}%`;
+        return `${status} --%`;
       }
-      return base;
+      const status = opt.isLocked ? '追従中' : '候補';
+      if (opt.candidate && opt.candidate.score != null) {
+        return `${status} (検${Math.round(opt.candidate.score * 100)}%)`;
+      }
+      return status;
     },
     findPreviousThumbSimilarity(candidate) {
       if (this.lockedCastActorId === null || !candidate || !Array.isArray(this.liveFaceThumbs)) return null;
