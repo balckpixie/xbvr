@@ -2544,6 +2544,7 @@ export default {
           let bestCand = null;
           let bestSim = -1;
           let currentSim = -1;
+          const pendingScores = [];
           for (let i = 0; i < candidates.length; i++) {
             // 候補ごとのWASM推論の合間にメインスレッドを譲り、映像フレーム描画のカクつきを防ぐ
             if (i > 0) {
@@ -2555,6 +2556,9 @@ export default {
             if (!emb) continue;
             const sim = compareFaceRecEmbeddings(emb, rt.lockedFaceEmbeddings);
             if (sim == null) continue;
+            if (rt.pendingCastLock) {
+              pendingScores.push({ idx: i, cx: Number(c.cx.toFixed(2)), cy: Number(c.cy.toFixed(2)), sim: Number(sim.toFixed(3)), isCur: i === currentCandIdx });
+            }
             if (i === currentCandIdx) {
               currentSim = sim;
             }
@@ -2566,14 +2570,7 @@ export default {
 
           // 出演者顔写真ロック直後の初回マッチング（YuNetアライメント済みArcFace基準）
           if (rt.pendingCastLock) {
-            let secondBest = -1;
-            for (let i = 0; i < candidates.length; i++) {
-              // bestCand 以外のスコアはログ側で比較できるよう簡易マージン判定
-              if (i !== currentCandIdx && currentSim > secondBest) {
-                secondBest = currentSim;
-              }
-            }
-            console.info('[Vr180Player][ArcFace][castLock] pending match:', 'bestSim=', bestSim.toFixed(3), 'currentSim=', currentSim.toFixed(3));
+            console.info('[Vr180Player][ArcFace][castLock] pending match:', pendingScores, 'bestSim=', bestSim.toFixed(3), 'currentSim=', currentSim.toFixed(3));
             if (bestCand && bestSim >= 0.34) {
               rt.pendingCastLock = false;
               const isSameAsCurrent = Math.hypot(bestCand.cx - face.cx, bestCand.cy - face.cy) <= 0.08;
@@ -2847,34 +2844,17 @@ export default {
       this.lockedCastActorId = castActor.id;
       this.selectedLiveFaceSide = null;
       try {
-        // キャッシュ済みなら 0ms で利用、なければ face_image_url + image_arr 上位から複数ベクトルを抽出
+        // キャッシュ済みなら 0ms で利用。集合写真による誤照合を防ぐため face_image_url（なければ image_url）を単一基準に使う
         let refEmbeddings = getCachedActorFaceEmbeddings(castActor.id);
         if (!refEmbeddings || refEmbeddings.length === 0) {
-          const seenUrls = new Set();
-          const candidateUrls = [];
-          const pushUrl = u => {
-            if (!u || seenUrls.has(u)) return;
-            seenUrls.add(u);
-            candidateUrls.push(u);
-          };
-          pushUrl(castActor.face_image_url);
-          pushUrl(castActor.image_url);
-          if (castActor.image_arr) {
-            try {
-              const arr = JSON.parse(castActor.image_arr);
-              if (Array.isArray(arr)) {
-                arr.slice(0, 3).forEach(pushUrl);
-              }
-            } catch (e) {
-              // ignore
-            }
-          }
+          const primaryUrl = castActor.face_image_url || castActor.image_url;
           refEmbeddings = [];
-          for (let i = 0; i < Math.min(candidateUrls.length, 4); i++) {
-            const img = await this.loadCrossOriginImage(this.formatCastImageURL(candidateUrls[i]));
-            if (!img) continue;
-            const emb = await extractFaceRecEmbeddingFromImage(img);
-            if (emb) refEmbeddings.push(emb);
+          if (primaryUrl) {
+            const img = await this.loadCrossOriginImage(this.formatCastImageURL(primaryUrl));
+            if (img) {
+              const emb = await extractFaceRecEmbeddingFromImage(img);
+              if (emb) refEmbeddings.push(emb);
+            }
           }
           if (refEmbeddings.length > 0) {
             setCachedActorFaceEmbeddings(castActor.id, refEmbeddings);

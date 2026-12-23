@@ -16,7 +16,7 @@ let worker = null
 let workerFailed = false
 let workerSeq = 0
 const workerPending = new Map()
-let isInferring = false
+let inferQueue = Promise.resolve()
 let alignCanvas = null
 let alignCtx = null
 const actorEmbeddingCache = new Map()
@@ -151,23 +151,21 @@ function drawAlignedFace (canvas, candidate) {
   return true
 }
 
-async function runEmbeddingFromAlignCanvas () {
-  if (isInferring) return null
-  isInferring = true
-  try {
-    const imgData = alignCtx.getImageData(0, 0, FACE_SIZE, FACE_SIZE).data
-    const planeSize = FACE_SIZE * FACE_SIZE
-    const buf = new Float32Array(3 * planeSize)
-    for (let i = 0; i < planeSize; i++) {
-      const off = i * 4
-      buf[i] = (imgData[off] - 127.5) / 127.5
-      buf[planeSize + i] = (imgData[off + 1] - 127.5) / 127.5
-      buf[planeSize * 2 + i] = (imgData[off + 2] - 127.5) / 127.5
-    }
-    return await callWorker('embed', buf)
-  } finally {
-    isInferring = false
+function runEmbeddingFromAlignCanvas () {
+  // 画像バッファを先にコピーしてキューに積むことで、複数候補の同時要求が null で落ちないようにする
+  const imgData = alignCtx.getImageData(0, 0, FACE_SIZE, FACE_SIZE).data
+  const planeSize = FACE_SIZE * FACE_SIZE
+  const buf = new Float32Array(3 * planeSize)
+  for (let i = 0; i < planeSize; i++) {
+    const off = i * 4
+    buf[i] = (imgData[off] - 127.5) / 127.5
+    buf[planeSize + i] = (imgData[off + 1] - 127.5) / 127.5
+    buf[planeSize * 2 + i] = (imgData[off + 2] - 127.5) / 127.5
   }
+
+  const job = inferQueue.then(() => callWorker('embed', buf))
+  inferQueue = job.catch(() => {})
+  return job
 }
 
 export async function extractFaceRecEmbedding (canvas, candidate) {
