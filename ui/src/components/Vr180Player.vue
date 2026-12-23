@@ -89,62 +89,62 @@
           <span>{{ getBadgeLabelForPane(paneKey) }}{{ doubleAngle ? (paneKey === 'right' ? ' (右)' : ' (左)') : '' }}</span>
           <span v-if="faceTrackAutoZoom" class="face-track-badge-ratio">{{ Math.round(paneTrack[paneKey].targetRatio * 100) }}%</span>
         </button>
+      </div>
 
-        <!-- 複数人追従ターゲット選択バー（方法A: 検出顔 / 方法B: 出演女優顔写真） -->
-        <div
-          v-if="liveFaceThumbs.length >= 2 || castActors.length > 1"
-          class="person-lock-bar"
-          @mousedown.stop
-          @mouseup.stop
-          @pointerdown.stop
-          @pointerup.stop
-          @wheel.stop
-        >
-          <template v-if="liveFaceThumbs.length >= 2">
-            <span class="person-lock-label">検出</span>
-            <button
-              v-for="(opt, idx) in liveFaceThumbs"
-              :key="`live-face-${idx}`"
-              type="button"
-              class="person-lock-btn"
-              :class="{ 'is-active': opt.isLocked }"
-              :title="`検出人物 ${idx + 1} を追従ロック`"
-              @click.stop="selectLiveFaceTarget(opt)"
-            >
-              <img :src="opt.dataUrl" :alt="`Person ${idx + 1}`" />
-            </button>
-          </template>
-
-          <template v-if="castActors.length > 1">
-            <span v-if="liveFaceThumbs.length >= 2" class="person-lock-sep"></span>
-            <span class="person-lock-label">出演</span>
-            <button
-              v-for="ca in castActors"
-              :key="`cast-lock-${ca.id}`"
-              type="button"
-              class="person-lock-btn"
-              :class="{ 'is-active': lockedCastActorId === ca.id, 'is-loading': castLockLoading && lockedCastActorId === ca.id }"
-              :title="`${ca.name} の顔写真で追従対象を指定`"
-              @click.stop="lockTargetByCastActor(ca)"
-            >
-              <img
-                :src="formatCastImageURL(ca.face_image_url || ca.image_url)"
-                :alt="ca.name"
-                @error="$event.target.src = '/ui/images/blank_female_profile.png'"
-              />
-            </button>
-          </template>
-
+      <!-- 複数人追従ターゲット選択バー（右上: 方法A 検出顔 / 方法B 出演女優顔写真） -->
+      <div
+        v-if="viewMode === 'vr' && isAnyPaneTracking && (liveFaceThumbs.length >= 2 || castActors.length > 1)"
+        class="person-lock-bar"
+        @mousedown.stop
+        @mouseup.stop
+        @pointerdown.stop
+        @pointerup.stop
+        @wheel.stop
+      >
+        <template v-if="liveFaceThumbs.length >= 2">
+          <span class="person-lock-label">検出</span>
           <button
-            v-if="lockedCastActorId !== null || selectedLiveFaceSide !== null"
+            v-for="(opt, idx) in liveFaceThumbs"
+            :key="`live-face-${idx}`"
             type="button"
-            class="person-lock-clear"
-            title="顔ロックを解除"
-            @click.stop="clearPersonFaceLock()"
+            class="person-lock-btn"
+            :class="{ 'is-active': opt.isLocked }"
+            :title="`検出人物 ${idx + 1} を追従ロック`"
+            @click.stop="selectLiveFaceTarget(opt)"
           >
-            ×
+            <img :src="opt.dataUrl" :alt="`Person ${idx + 1}`" />
           </button>
-        </div>
+        </template>
+
+        <template v-if="castActors.length > 1">
+          <span v-if="liveFaceThumbs.length >= 2" class="person-lock-sep"></span>
+          <span class="person-lock-label">出演</span>
+          <button
+            v-for="ca in castActors"
+            :key="`cast-lock-${ca.id}`"
+            type="button"
+            class="person-lock-btn"
+            :class="{ 'is-active': lockedCastActorId === ca.id, 'is-loading': castLockLoading && lockedCastActorId === ca.id }"
+            :title="`${ca.name} の顔写真で追従対象を指定`"
+            @click.stop="lockTargetByCastActor(ca)"
+          >
+            <img
+              :src="formatCastImageURL(ca.face_image_url || ca.image_url)"
+              :alt="ca.name"
+              @error="$event.target.src = '/ui/images/blank_female_profile.png'"
+            />
+          </button>
+        </template>
+
+        <button
+          v-if="lockedCastActorId !== null || selectedLiveFaceSide !== null"
+          type="button"
+          class="person-lock-clear"
+          title="顔ロックを解除"
+          @click.stop="clearPersonFaceLock()"
+        >
+          ×
+        </button>
       </div>
 
       <!-- 拡大縮小率チューニングHUD -->
@@ -6820,13 +6820,16 @@ export default {
 }
 
 .person-lock-bar {
-  position: relative;
+  position: absolute;
+  top: 10px;
+  right: 10px;
   z-index: 1500;
   display: inline-flex;
   align-items: center;
+  justify-content: flex-end;
   flex-wrap: wrap;
   gap: 5px;
-  margin-top: 0;
+  max-width: calc(100% - 180px);
   padding: 4px 7px;
   border-radius: 999px;
   background: rgba(15, 23, 42, 0.85);
