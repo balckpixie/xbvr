@@ -2592,7 +2592,7 @@ export default {
       if (!Number.isFinite(len) || len <= 1e-6) return null;
       return { x: wp.x / len, y: wp.y / len, z: wp.z / len };
     },
-    isSamePersonTrackPos(a, b, maxAngleDeg = 18, maxDist2D = 0.14) {
+    isSamePersonTrackPos(a, b, maxAngleDeg = 12, maxDist2D = 0.10) {
       if (!a || !b) return { ok: false, score: Infinity };
       const da = this.getTrackWorldDirection(a.worldPoint);
       const db = this.getTrackWorldDirection(b.worldPoint);
@@ -2623,12 +2623,12 @@ export default {
         const cWorld = c.worldPoint || (sourceCam ? this.screenToSpherePoint(c.cx, c.cy, sourceCam) : null);
         const cPos = { cx: c.cx, cy: c.cy, worldPoint: cWorld };
         const frontalWeight = this.computeFaceFrontality(c);
-        const effAlpha = alpha * frontalWeight;
+        let effAlpha = alpha * frontalWeight;
         let bestTIdx = -1;
         let bestMatchScore = 1.0001;
         for (let t = 0; t < activeTracks.length; t++) {
           if (usedTrackIdx.has(t)) continue;
-          const m = this.isSamePersonTrackPos(activeTracks[t], cPos, 18, 0.14);
+          const m = this.isSamePersonTrackPos(activeTracks[t], cPos, 12, 0.10);
           if (m.ok && m.score < bestMatchScore) {
             bestMatchScore = m.score;
             bestTIdx = t;
@@ -2638,6 +2638,10 @@ export default {
         if (bestTIdx >= 0) {
           usedTrackIdx.add(bestTIdx);
           track = activeTracks[bestTIdx];
+          // 非対称EMA: 正面寄りで従来より高い類似度が出た時は素早く引き上げ、低い時は慎重に下げる
+          if (rawSim > track.emaSim && frontalWeight >= 0.55) {
+            effAlpha = Math.max(effAlpha, 0.65);
+          }
           track.cx = c.cx;
           track.cy = c.cy;
           if (cWorld) track.worldPoint = cWorld.clone ? cWorld.clone() : { x: cWorld.x, y: cWorld.y, z: cWorld.z };
@@ -3253,7 +3257,7 @@ export default {
       for (let i = 0; i < this.liveFaceThumbs.length; i++) {
         const it = this.liveFaceThumbs[i];
         if (!it || !it.candidate || it.similarity == null) continue;
-        const m = this.isSamePersonTrackPos(it.candidate, candidate, 18, 0.14);
+        const m = this.isSamePersonTrackPos(it.candidate, candidate, 12, 0.10);
         if (m.ok && m.score < bestScore) {
           bestScore = m.score;
           bestItem = it;
@@ -3270,7 +3274,7 @@ export default {
         for (let i = 0; i < scoredList.length; i++) {
           const s = scoredList[i];
           if (!s || s.sim == null) continue;
-          const m = this.isSamePersonTrackPos(s, it.candidate, 18, 0.14);
+          const m = this.isSamePersonTrackPos(s, it.candidate, 12, 0.10);
           if (m.ok && m.score < bestScore) {
             bestScore = m.score;
             matched = s;
