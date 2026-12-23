@@ -1,13 +1,18 @@
 package api
 
 import (
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"regexp"
+	"strings"
+	"time"
 
 	restfulspec "github.com/emicklei/go-restful-openapi/v2"
 	"github.com/emicklei/go-restful/v3"
+	"github.com/xbapps/xbvr/pkg/config"
 	"github.com/xbapps/xbvr/pkg/models"
 
 	"github.com/gocolly/colly/v2"
@@ -41,7 +46,8 @@ type ImagesResource struct{}
 type SiteType string
 
 const (
-	SiteBing SiteType = "Bing"
+	SiteBing  SiteType = "Bing"
+	SiteFanza SiteType = "FANZA"
 )
 
 type SiteConfig struct {
@@ -105,6 +111,8 @@ func (i ImagesResource) searchActorImage(req *restful.Request, resp *restful.Res
 	switch r.Site {
 	case SiteBing:
 		imageURLs, err = getImageURLsFromBing(query)
+	case SiteFanza:
+		imageURLs, err = getImageURLsFromFanza(actor, r.Keyword)
 	default:
 		log.Errorf("invalid site value: %s", r.Site)
 		resp.WriteErrorString(http.StatusBadRequest, "Invalid site parameter")
@@ -138,6 +146,198 @@ func (i ImagesResource) searchActorImage(req *restful.Request, resp *restful.Res
 		Results: len(images),
 		Images:  images,
 	})
+}
+
+func getImageURLsFromFanza(actor models.Actor, keyword string) ([]string, error) {
+	apiID := strings.TrimSpace(config.Config.Custom.DmmAPIKey.DmmApiId)
+	affID := strings.TrimSpace(config.Config.Custom.DmmAPIKey.DmmAffiliateId)
+	if apiID == "" || affID == "" {
+		return nil, fmt.Errorf("FANZA(DMM) API キーが設定されていません")
+	}
+
+	const maxImages = 60
+	seen := make(map[string]bool)
+	imageURLs := make([]string, 0, 32)
+	addURL := func(u string) {
+		if len(imageURLs) >= maxImages {
+			return
+		}
+		u = strings.TrimSpace(u)
+		if u == "" || seen[u] {
+			return
+		}
+		seen[u] = true
+		imageURLs = append(imageURLs, u)
+	}
+
+	client := &http.Client{Timeout: 12 * time.Second}
+
+	// 1. actor.URLs から actress_id を抽出（あれば最優先で検索）
+	var actressID string
+	if actor.URLs != "" {
+		reActressID := regexp.MustCompile(`actress_id=(\d+)`)
+		if m := reActressID.FindStringSubmatch(actor.URLs); len(m) == 2 {
+			actressID = m[1]
+		}
+	}
+
+	// ActressSearch クエリ候補を組み立て
+	queries := make([]string, 0, 4)
+	if actressID != "" {
+		queries = append(queries, "actress_id:"+actressID)
+	}
+	if strings.TrimSpace(actor.Name) != "" {
+		queries = append(queries, strings.TrimSpace(actor.Name))
+	}
+	if actor.Furigana != "" {
+		furi := strings.TrimSpace(actor.Furigana)
+		if strings.HasPrefix(furi, "[") {
+			var arr []string
+			if err := json.Unmarshal([]byte(furi), &arr); err == nil && len(arr) > 0 && strings.TrimSpace(arr[0]) != "" {
+				queries = append(queries, strings.TrimSpace(arr[0]))
+			}
+		} else {
+			queries = append(queries, furi)
+		}
+	}
+	if kw := strings.TrimSpace(keyword); kw != "" {
+		queries = append(queries, kw)
+	}
+
+	type fanzaActressResp struct {
+		Result struct {
+			Actress []struct {
+				ID       string `json:"id"`
+				Name     string `json:"name"`
+				ImageURL struct {
+					Small string `json:"small"`
+					Large string `json:"large"`
+				} `json:"imageURL"`
+			} `json:"actress"`
+		} `json:"result"`
+	}
+
+	var matchedActressID string
+	for _, kw := range queries {
+		params := url.Values{}
+		params.Set("api_id", apiID)
+		params.Set("affiliate_id", affID)
+		params.Set("output", "json")
+		if strings.HasPrefix(kw, "actress_id:") {
+			params.Set("actress_id", strings.TrimPrefix(kw, "actress_id:"))
+		} else {
+			params.Set("keyword", kw)
+		}
+
+		res, err := client.Get("https://api.dmm.com/affiliate/v3/ActressSearch?" + params.Encode())
+		if err != nil {
+			log.Warnf("getImageURLsFromFanza ActressSearch error: actor=%d query=%q err=%v", actor.ID, kw, err)
+			continue
+		}
+		body, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		if err != nil || res.StatusCode != http.StatusOK {
+			log.Warnf("getImageURLsFromFanza ActressSearch bad status: actor=%d query=%q status=%d err=%v", actor.ID, kw, res.StatusCode, err)
+			continue
+		}
+
+		var dmmResp fanzaActressResp
+		if err := json.Unmarshal(body, &dmmResp); err != nil || len(dmmResp.Result.Actress) == 0 {
+			continue
+		}
+
+		for _, item := range dmmResp.Result.Actress {
+			if strings.EqualFold(strings.TrimSpace(item.Name), strings.TrimSpace(actor.Name)) || len(dmmResp.Result.Actress) == 1 || strings.HasPrefix(kw, "actress_id:") {
+				if item.ImageURL.Large != "" {
+					addURL(item.ImageURL.Large)
+				} else if item.ImageURL.Small != "" {
+					addURL(item.ImageURL.Small)
+				}
+				if matchedActressID == "" && item.ID != "" {
+					matchedActressID = item.ID
+				}
+			}
+		}
+		if matchedActressID != "" {
+			break
+		}
+	}
+
+	// 2. ItemList から出演作のパッケージ画像・サンプル画像を追加取得
+	type fanzaItemResp struct {
+		Result struct {
+			Items []struct {
+				ImageURL struct {
+					Large string `json:"large"`
+					Small string `json:"small"`
+				} `json:"imageURL"`
+				SampleImageURL struct {
+					SampleL struct {
+						Image []string `json:"image"`
+					} `json:"sample_l"`
+					SampleS struct {
+						Image []string `json:"image"`
+					} `json:"sample_s"`
+				} `json:"sampleImageURL"`
+			} `json:"items"`
+		} `json:"result"`
+	}
+
+	floors := []string{"videoa", "videovr"}
+	for _, floor := range floors {
+		if len(imageURLs) >= maxImages {
+			break
+		}
+		params := url.Values{}
+		params.Set("api_id", apiID)
+		params.Set("affiliate_id", affID)
+		params.Set("site", "FANZA")
+		params.Set("service", "digital")
+		params.Set("floor", floor)
+		params.Set("hits", "15")
+		params.Set("sort", "date")
+		params.Set("output", "json")
+		if matchedActressID != "" {
+			params.Set("article", "actress")
+			params.Set("article_id", matchedActressID)
+		} else if strings.TrimSpace(actor.Name) != "" {
+			params.Set("keyword", strings.TrimSpace(actor.Name))
+		} else {
+			break
+		}
+
+		res, err := client.Get("https://api.dmm.com/affiliate/v3/ItemList?" + params.Encode())
+		if err != nil {
+			log.Warnf("getImageURLsFromFanza ItemList error: actor=%d floor=%s err=%v", actor.ID, floor, err)
+			continue
+		}
+		body, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		if err != nil || res.StatusCode != http.StatusOK {
+			log.Warnf("getImageURLsFromFanza ItemList bad status: actor=%d floor=%s status=%d err=%v", actor.ID, floor, res.StatusCode, err)
+			continue
+		}
+
+		var itemResp fanzaItemResp
+		if err := json.Unmarshal(body, &itemResp); err != nil {
+			continue
+		}
+
+		// 先にパッケージ画像（large）を追加
+		for _, it := range itemResp.Result.Items {
+			if it.ImageURL.Large != "" {
+				addURL(it.ImageURL.Large)
+			}
+		}
+		// 続けて高解像度サンプル画像を追加
+		for _, it := range itemResp.Result.Items {
+			for _, u := range it.SampleImageURL.SampleL.Image {
+				addURL(u)
+			}
+		}
+	}
+
+	return imageURLs, nil
 }
 
 func getImageURLsFromBing(query string) ([]string, error) {

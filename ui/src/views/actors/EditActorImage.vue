@@ -758,7 +758,8 @@ import { extractFaceCropsFromImage, extractBodyCropsFromImage } from '../../util
 import { classifySearchImage } from '../../utils/imageClassifier'
 
 const SiteEnum = Object.freeze({
-  BING: 'Bing'
+  BING: 'Bing',
+  FANZA: 'FANZA'
 })
 
 export default {
@@ -1780,15 +1781,36 @@ export default {
           url: '',
           keyword: val,
           site: site
-        }
+        },
+        timeout: 30000
       }).json().then(data => {
         const imgs = (data && Array.isArray(data.images)) ? data.images : []
         this.getImages = imgs
         if (imgs.length > 0) {
           this.analyzeSearchResults(imgs)
+        } else {
+          this.$buefy.toast.open({
+            message: `${site} から画像が見つかりませんでした`,
+            type: 'is-warning',
+            duration: 3000
+          })
         }
-      }).catch(() => {
+      }).catch(async err => {
         this.getImages = []
+        let msg = `${site} からの画像取得に失敗しました`
+        if (err && err.response) {
+          try {
+            const text = await err.response.text()
+            if (text && text.trim()) msg = text.trim()
+          } catch (e) {
+            // ignore
+          }
+        }
+        this.$buefy.toast.open({
+          message: msg,
+          type: 'is-danger',
+          duration: 4500
+        })
       }).finally(() => {
         this.isSearching = false
       })
