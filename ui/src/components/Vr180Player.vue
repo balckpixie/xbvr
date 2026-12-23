@@ -6321,10 +6321,17 @@ export default {
   position: absolute;
   top: 10px;
   left: 10px;
-  z-index: 120;
+  z-index: 1500;
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
+  align-items: flex-start;
   gap: 6px;
+  max-width: calc(100% - 76px);
+  pointer-events: none;
+}
+
+.face-track-badges > button {
+  pointer-events: auto;
 }
 
 .track-edge-stack {
@@ -6681,15 +6688,17 @@ export default {
 }
 
 .person-lock-bar {
+  position: relative;
+  z-index: 1500;
   display: inline-flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 5px;
-  margin-top: 4px;
+  margin-top: 0;
   padding: 4px 7px;
   border-radius: 999px;
-  background: rgba(15, 23, 42, 0.78);
-  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.45);
   backdrop-filter: blur(6px);
   pointer-events: auto;
 }
