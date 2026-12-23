@@ -4919,6 +4919,54 @@ export default {
             rt.stableDetectStreak = 0;
           }
 
+          // 出演者指定モード中(Pose系): 密着等で本人の骨格が欠落し別人の骨格が返った場合は破棄し、YuNet顔座標から上半身ボックスを合成して追従を維持する
+          const isPoseTarget = (
+            requestedType === 'upper' || requestedType === 'upper2' ||
+            requestedType === 'busttop' || requestedType === 'bustup2' ||
+            requestedType === 'torso' || requestedType === 'body'
+          );
+          if (isPoseTarget && this.lockedCastActorId !== null && lastPreferredCenter && !result.useRealCam && !result.isFaceFallback) {
+            const poseHead = this.getPoseHeadAnchor(face);
+            const dxHead = poseHead ? Math.abs(poseHead.cx - lastPreferredCenter.cx) : 0;
+            const dHead = poseHead ? Math.hypot(poseHead.cx - lastPreferredCenter.cx, (poseHead.cy - lastPreferredCenter.cy) * 0.7) : 0;
+            if (dxHead > 0.14 || dHead > 0.18) {
+              let fallbackYuNet = null;
+              if (Array.isArray(rt.lastYuNetFaces) && (resultNow - (rt.lastYuNetFacesAt || 0) <= 4500)) {
+                let bestD = 0.16;
+                for (let i = 0; i < rt.lastYuNetFaces.length; i++) {
+                  const yf = rt.lastYuNetFaces[i];
+                  if (!yf) continue;
+                  const yd = Math.hypot(yf.cx - lastPreferredCenter.cx, (yf.cy - lastPreferredCenter.cy) * 0.7);
+                  if (yd < bestD) {
+                    bestD = yd;
+                    fallbackYuNet = yf;
+                  }
+                }
+              }
+              if (fallbackYuNet) {
+                const fw = Math.max(0.06, fallbackYuNet.width || 0.12);
+                const fh = Math.max(0.06, fallbackYuNet.height || 0.14);
+                const yShift = (requestedType === 'busttop' || requestedType === 'bustup2') ? fh * 0.55 : fh * 0.95;
+                const hMul = (requestedType === 'busttop' || requestedType === 'bustup2') ? 2.4 : 3.6;
+                const wMul = (requestedType === 'busttop' || requestedType === 'bustup2') ? 2.2 : 2.8;
+                face = {
+                  cx: fallbackYuNet.cx,
+                  cy: Math.min(0.95, fallbackYuNet.cy + yShift),
+                  width: Math.min(0.92, fw * wMul),
+                  height: Math.min(0.95, fh * hMul),
+                  score: fallbackYuNet.score || 0.6,
+                  source: 'face-pose-fallback',
+                  landmarks: fallbackYuNet.landmarks || null,
+                  candidates: rt.lastYuNetFaces
+                };
+              } else {
+                // 本人のYuNet顔も一時的に取れない場合は別人骨格へ飛ばず現在位置を保持
+                cfg.detected = true;
+                return;
+              }
+            }
+          }
+
           const embedSrcCanvas = hasHighResFrame && this.faceEmbedCanvas ? this.faceEmbedCanvas : this.faceTrackCanvas;
           // 顔特徴ベクトル (ImageEmbedder) による本人照合・フォーカス移動防止
           const distFromLockBase = lastPreferredCenter
@@ -4963,7 +5011,7 @@ export default {
 
           // 複数人環境/左右別人物追従中: ロック中人物を見失った瞬間に別の人物へ飛び移るのを防ぐ
           // ※ ArcFace 本人照合で明示的に切り替え先が確定したフレームはスキップする
-          if (!switchedByEmbedding && !result.useRealCam && !result.isFaceFallback && lastPreferredCenter) {
+          if (!switchedByEmbedding && face.source !== 'face-pose-fallback' && !result.useRealCam && !result.isFaceFallback && lastPreferredCenter) {
             const distFromLock = Math.hypot(face.cx - lastPreferredCenter.cx, face.cy - lastPreferredCenter.cy);
             const nearAvoid = Boolean(lastAvoidCenter && Math.hypot(face.cx - lastAvoidCenter.cx, face.cy - lastAvoidCenter.cy) < 0.22);
             const hasMultiHistory = resultNow - rt.multiPersonSeenAt <= 3500;
