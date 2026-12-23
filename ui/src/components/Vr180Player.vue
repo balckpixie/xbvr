@@ -3056,7 +3056,7 @@ export default {
         const thumbs = [];
         for (let i = 0; i < mapped.length; i++) {
           const c = mapped[i];
-          const url = cropCandidateThumbnail(srcCanvas, c, 56);
+          const url = cropCandidateThumbnail(srcCanvas, c, 160);
           if (!url) continue;
           const side = i === 0 ? 'left' : (i === mapped.length - 1 ? 'right' : null);
           thumbs.push({
@@ -3141,10 +3141,13 @@ export default {
         // 方法A: 複数人検出時に顔サムネイルを低頻度(1800ms)で生成し、メインスレッド負荷を抑える
         if (!isPoseMode && this.faceTrackCanvas && pane === (this.selectedTrackPane || 'left') && (now - this.lastFaceThumbAt >= 1800)) {
           this.lastFaceThumbAt = now;
+          const thumbSrc = (this.faceEmbedCanvas && this.faceEmbedCanvas.width > this.faceTrackCanvas.width)
+            ? this.faceEmbedCanvas
+            : this.faceTrackCanvas;
           const thumbs = [];
           for (let i = 0; i < list.length; i++) {
             const c = list[i];
-            const url = cropCandidateThumbnail(this.faceTrackCanvas, c, 56);
+            const url = cropCandidateThumbnail(thumbSrc, c, 160);
             if (!url) continue;
             const side = i === 0 ? 'left' : (i === list.length - 1 ? 'right' : null);
             thumbs.push({

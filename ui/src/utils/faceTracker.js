@@ -246,7 +246,7 @@ export async function extractFaceEmbeddingFromImage (imgEl) {
 let thumbCropCanvas = null
 let thumbCropCtx = null
 
-export function cropCandidateThumbnail (canvas, candidate, size = 72) {
+export function cropCandidateThumbnail (canvas, candidate, size = 160) {
   if (!canvas || canvas.width === 0 || canvas.height === 0 || !candidate) return ''
   const rect = getFaceCropRectForCandidate(candidate)
   if (!rect) return ''
@@ -276,7 +276,7 @@ export function cropCandidateThumbnail (canvas, candidate, size = 72) {
   thumbCropCtx.clearRect(0, 0, size, size)
   thumbCropCtx.drawImage(canvas, sqX, sqY, sq, sq, 0, 0, size, size)
   try {
-    return thumbCropCanvas.toDataURL('image/jpeg', 0.62)
+    return thumbCropCanvas.toDataURL('image/jpeg', 0.85)
   } catch (e) {
     return ''
   }
