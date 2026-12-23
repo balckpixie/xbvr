@@ -156,11 +156,12 @@ function runEmbeddingFromAlignCanvas () {
   const imgData = alignCtx.getImageData(0, 0, FACE_SIZE, FACE_SIZE).data
   const planeSize = FACE_SIZE * FACE_SIZE
   const buf = new Float32Array(3 * planeSize)
+  // InsightFace w600k_mbf.onnx (ArcFace) は OpenCV 準拠の BGR 順・[-1, 1] 正規化を期待する
   for (let i = 0; i < planeSize; i++) {
     const off = i * 4
-    buf[i] = (imgData[off] - 127.5) / 127.5
+    buf[i] = (imgData[off + 2] - 127.5) / 127.5
     buf[planeSize + i] = (imgData[off + 1] - 127.5) / 127.5
-    buf[planeSize * 2 + i] = (imgData[off + 2] - 127.5) / 127.5
+    buf[planeSize * 2 + i] = (imgData[off] - 127.5) / 127.5
   }
 
   const job = inferQueue.then(() => callWorker('embed', buf))
@@ -218,11 +219,13 @@ export async function extractFaceRecEmbeddingFromImage (imgEl) {
         landmarks: best.keypoints || null
       }
       if (drawAlignedFace(tmpCanvas, candidate)) {
+        console.info('[faceRecognizer] cast photo aligned via YuNet:', { tw, th, detCount: dets.length })
         return await runEmbeddingFromAlignCanvas()
       }
     }
 
     // YuNet で顔が取れなかった場合のみ従来の中央上部正方形クロップにフォールバック
+    console.info('[faceRecognizer] cast photo fell back to center crop:', { nw, nh })
     ensureAlignCanvas()
     const side = Math.min(nw, nh)
     const sx = Math.max(0, Math.floor((nw - side) * 0.5))
