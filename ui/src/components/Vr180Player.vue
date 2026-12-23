@@ -1156,7 +1156,8 @@
 <script>
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
-import { detectBestFace, detectBestMouth, detectBackOfHeadByPose, detectBustByPose, detectBustTopByPose, detectUpperBodyByPose, detectTorsoByPose, detectBodyByPose, detectVzoneByPose, getForwardLeanCupMultiplier, mergeHeadAndBustBoxes, mergeHeadAndVzoneBoxes, extractFaceEmbedding, extractFaceEmbeddingFromImage, cropCandidateThumbnail, compareFaceEmbeddings, warmupFaceTrackerModels, setPoseConfidenceThreshold } from '@/utils/faceTracker';
+import { detectBestFace, detectBestMouth, detectBackOfHeadByPose, detectBustByPose, detectBustTopByPose, detectUpperBodyByPose, detectTorsoByPose, detectBodyByPose, detectVzoneByPose, getForwardLeanCupMultiplier, mergeHeadAndBustBoxes, mergeHeadAndVzoneBoxes, cropCandidateThumbnail, warmupFaceTrackerModels, setPoseConfidenceThreshold } from '@/utils/faceTracker';
+import { extractFaceRecEmbedding, extractFaceRecEmbeddingFromImage, compareFaceRecEmbeddings, getCachedActorFaceEmbeddings, setCachedActorFaceEmbeddings } from '@/utils/faceRecognizer';
 import { detectBestBust, detectBestVzone, detectBestBustAndVzone, buildTorsoFromOnnx, warmupBustTrackerModel } from '@/utils/bustTracker';
 import { VisualRoiTracker } from '@/utils/roiTracker';
 import { calculateTileHeight, parseThumbnailParams } from '@/utils/thumbnailSprite';
@@ -2539,9 +2540,9 @@ export default {
           let currentSim = -1;
           for (let i = 0; i < candidates.length; i++) {
             const c = candidates[i];
-            const emb = await extractFaceEmbedding(srcCanvas, c);
+            const emb = await extractFaceRecEmbedding(srcCanvas, c);
             if (!emb) continue;
-            const sim = compareFaceEmbeddings(emb, rt.lockedFaceEmbeddings);
+            const sim = compareFaceRecEmbeddings(emb, rt.lockedFaceEmbeddings);
             if (sim == null) continue;
             if (i === currentCandIdx) {
               currentSim = sim;
@@ -2552,10 +2553,10 @@ export default {
             }
           }
 
-          // 出演者顔写真ロック直後の初回マッチングは、同一ドメイン外のスコア低下を考慮して最高類似度候補を採用
+          // 出演者顔写真ロック直後の初回マッチング（ArcFace/MobileFaceNet 基準）
           if (rt.pendingCastLock) {
-            console.info('[Vr180Player][castLock] pending match scores:', candidates.map((c, idx) => ({ idx, cx: Number(c.cx.toFixed(2)), cy: Number(c.cy.toFixed(2)) })), 'bestSim=', bestSim.toFixed(3), 'currentSim=', currentSim.toFixed(3));
-            if (bestCand && bestSim >= 0.30) {
+            console.info('[Vr180Player][ArcFace][castLock] pending match:', 'bestSim=', bestSim.toFixed(3), 'currentSim=', currentSim.toFixed(3));
+            if (bestCand && bestSim >= 0.26) {
               rt.pendingCastLock = false;
               const isSameAsCurrent = Math.hypot(bestCand.cx - face.cx, bestCand.cy - face.cy) <= 0.08;
               if (!isSameAsCurrent) {
@@ -2565,25 +2566,25 @@ export default {
             }
           }
 
-          // ロック位置の人物が本人として一致している限り（ロストしていない限り）絶対に別候補へ切り替えない
-          if (distFromLock <= 0.14 && currentSim >= 0.65) {
+          // ロック位置の人物が本人として一致している限り（ロストしていない限り）別候補へ切り替えない
+          if (distFromLock <= 0.14 && currentSim >= 0.34) {
             return { confirmed: true, sim: currentSim };
           }
-          if (bestCand && bestSim >= 0.74) {
+          if (bestCand && bestSim >= 0.38) {
             const isSameAsCurrent = Math.hypot(bestCand.cx - face.cx, bestCand.cy - face.cy) <= 0.08;
-            if (!isSameAsCurrent && currentSim < 0.65 && bestSim >= currentSim + 0.08) {
+            if (!isSameAsCurrent && currentSim < 0.30 && bestSim >= currentSim + 0.08) {
               return { matchedCandidate: bestCand, sim: bestSim };
             }
             return { confirmed: true, sim: bestSim };
           }
-          if (bestSim >= 0 && bestSim < 0.68 && distFromLock > 0.14) {
+          if (bestSim >= 0 && bestSim < 0.24 && distFromLock > 0.14) {
             return { isMismatch: true, sim: bestSim };
           }
         } else {
-          const emb = await extractFaceEmbedding(srcCanvas, face);
+          const emb = await extractFaceRecEmbedding(srcCanvas, face);
           if (emb) {
-            const sim = compareFaceEmbeddings(emb, rt.lockedFaceEmbeddings);
-            if (sim != null && sim < 0.68 && distFromLock > 0.14) {
+            const sim = compareFaceRecEmbeddings(emb, rt.lockedFaceEmbeddings);
+            if (sim != null && sim < 0.24 && distFromLock > 0.14) {
               return { isMismatch: true, sim };
             }
           }
@@ -2603,7 +2604,7 @@ export default {
       if (refs.length > 0 && now - rt.lastFaceSampleAt < 500) return;
       rt.lastFaceSampleAt = now;
       const isMultiActive = (now - rt.multiPersonSeenAt <= 3000) || (this.doubleAngle && this.doubleAngleSeparatePersons);
-      extractFaceEmbedding(srcCanvas, face)
+      extractFaceRecEmbedding(srcCanvas, face)
         .then(emb => {
           if (!emb || this._isDestroyed) return;
           const existing = rt.lockedFaceEmbeddings;
@@ -2611,10 +2612,10 @@ export default {
             existing.push(emb);
             return;
           }
-          const sim = compareFaceEmbeddings(emb, existing);
-          const minLearnSim = isMultiActive ? 0.78 : 0.74;
-          if (sim != null && sim >= minLearnSim && sim < 0.94) {
-            if (existing.length >= 4) {
+          const sim = compareFaceRecEmbeddings(emb, existing);
+          const minLearnSim = isMultiActive ? 0.44 : 0.38;
+          if (sim != null && sim >= minLearnSim && sim < 0.92) {
+            if (existing.length >= 6) {
               existing.shift();
             }
             existing.push(emb);
@@ -2791,10 +2792,10 @@ export default {
       }));
       this.needsUpdate = true;
 
-      // クリックした顔の特徴ベクトルをロック対象として登録
+      // クリックした顔の特徴ベクトルを ArcFace/MobileFaceNet で抽出してロック
       if (this.faceTrackCanvas) {
         try {
-          const emb = await extractFaceEmbedding(this.faceTrackCanvas, target);
+          const emb = await extractFaceRecEmbedding(this.faceTrackCanvas, target);
           if (emb && this.selectedLiveFaceSide === (opt.side || 'custom')) {
             rt.lockedFaceEmbeddings = [emb];
             rt.lastEmbedderAt = 0;
@@ -2822,26 +2823,50 @@ export default {
       const targetPane = this.selectedTrackPane || 'left';
       const rt = this.paneRuntime[targetPane];
       if (!rt) return;
-      const rawUrl = castActor.face_image_url || castActor.image_url;
-      if (!rawUrl) return;
-      const src = this.formatCastImageURL(rawUrl);
+
       this.castLockLoading = true;
       this.lockedCastActorId = castActor.id;
       this.selectedLiveFaceSide = null;
       try {
-        const img = await this.loadCrossOriginImage(src);
-        if (!img) {
-          console.warn('[Vr180Player][castLock] failed to load cast image:', src);
+        // キャッシュ済みなら 0ms で利用、なければ face_image_url + image_arr 上位から複数ベクトルを抽出
+        let refEmbeddings = getCachedActorFaceEmbeddings(castActor.id);
+        if (!refEmbeddings || refEmbeddings.length === 0) {
+          const seenUrls = new Set();
+          const candidateUrls = [];
+          const pushUrl = u => {
+            if (!u || seenUrls.has(u)) return;
+            seenUrls.add(u);
+            candidateUrls.push(u);
+          };
+          pushUrl(castActor.face_image_url);
+          pushUrl(castActor.image_url);
+          if (castActor.image_arr) {
+            try {
+              const arr = JSON.parse(castActor.image_arr);
+              if (Array.isArray(arr)) {
+                arr.slice(0, 3).forEach(pushUrl);
+              }
+            } catch (e) {
+              // ignore
+            }
+          }
+          refEmbeddings = [];
+          for (let i = 0; i < Math.min(candidateUrls.length, 4); i++) {
+            const img = await this.loadCrossOriginImage(this.formatCastImageURL(candidateUrls[i]));
+            if (!img) continue;
+            const emb = await extractFaceRecEmbeddingFromImage(img);
+            if (emb) refEmbeddings.push(emb);
+          }
+          if (refEmbeddings.length > 0) {
+            setCachedActorFaceEmbeddings(castActor.id, refEmbeddings);
+          }
+        }
+        if (!refEmbeddings || refEmbeddings.length === 0) {
+          console.warn('[Vr180Player][ArcFace][castLock] failed to extract embeddings for:', castActor.name);
           this.lockedCastActorId = null;
           return;
         }
-        const emb = await extractFaceEmbeddingFromImage(img);
-        if (!emb) {
-          console.warn('[Vr180Player][castLock] failed to extract embedding from cast image:', src);
-          this.lockedCastActorId = null;
-          return;
-        }
-        rt.lockedFaceEmbeddings = [emb];
+        rt.lockedFaceEmbeddings = [...refEmbeddings];
         rt.lockedPersonSide = null;
         rt.lockedPersonWorldPoint = null;
         rt.switchAvoidWorldPoint = null;
@@ -2852,7 +2877,7 @@ export default {
         if (rt.roiTracker) rt.roiTracker.reset();
         rt.roiWorldPoint = null;
 
-        // 既に複数人検出されている場合は、その場で全候補と比較して最高類似度人物へ即切り替え
+        // 既に複数人検出されている場合は、その場で全候補と ArcFace 比較して最高類似度人物へ即切り替え
         const persons = Array.isArray(rt.detectedPersons) ? rt.detectedPersons : [];
         if (persons.length >= 2 && this.faceTrackCanvas) {
           let bestIdx = -1;
@@ -2860,16 +2885,16 @@ export default {
           const scoreLog = [];
           for (let i = 0; i < persons.length; i++) {
             const p = persons[i];
-            const pEmb = await extractFaceEmbedding(this.faceTrackCanvas, p);
-            const sim = pEmb ? compareFaceEmbeddings(pEmb, [emb]) : null;
+            const pEmb = await extractFaceRecEmbedding(this.faceTrackCanvas, p);
+            const sim = pEmb ? compareFaceRecEmbeddings(pEmb, refEmbeddings) : null;
             scoreLog.push({ idx: i, sim: sim != null ? Number(sim.toFixed(3)) : null });
             if (sim != null && sim > bestSim) {
               bestSim = sim;
               bestIdx = i;
             }
           }
-          console.info(`[Vr180Player][castLock] "${castActor.name}" scores:`, scoreLog);
-          if (bestIdx >= 0) {
+          console.info(`[Vr180Player][ArcFace][castLock] "${castActor.name}" (refs=${refEmbeddings.length}) scores:`, scoreLog);
+          if (bestIdx >= 0 && bestSim >= 0.20) {
             const chosen = persons[bestIdx];
             const side = bestIdx === 0 ? 'left' : (bestIdx === persons.length - 1 ? 'right' : null);
             const now = performance.now();
@@ -2895,9 +2920,9 @@ export default {
               }
             }
             // 一致したライブ顔のEmbeddingも取り込んで以降の同一映像内ロック精度を高める
-            const liveEmb = await extractFaceEmbedding(this.faceTrackCanvas, chosen);
+            const liveEmb = await extractFaceRecEmbedding(this.faceTrackCanvas, chosen);
             if (liveEmb) {
-              rt.lockedFaceEmbeddings = [emb, liveEmb];
+              rt.lockedFaceEmbeddings = [...refEmbeddings, liveEmb];
             }
             this.liveFaceThumbs = this.liveFaceThumbs.map((it, idx) => Object.assign({}, it, {
               isLocked: idx === bestIdx,
@@ -2907,7 +2932,7 @@ export default {
         }
         this.needsUpdate = true;
       } catch (e) {
-        console.warn('[Vr180Player][castLock] error:', e);
+        console.warn('[Vr180Player][ArcFace][castLock] error:', e);
         this.lockedCastActorId = null;
       } finally {
         this.castLockLoading = false;
