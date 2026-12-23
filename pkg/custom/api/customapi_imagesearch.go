@@ -36,11 +36,12 @@ type SearchImageResponse struct {
 }
 
 type RequestSearchImages struct {
-	ActorID  uint     `json:"actor_id"`
-	Url      string   `json:"url"`
-	Keyword  string   `json:"keyword"`
-	Site     SiteType `json:"site"`
-	SoloOnly *bool    `json:"solo_only,omitempty"`
+	ActorID       uint     `json:"actor_id"`
+	Url           string   `json:"url"`
+	Keyword       string   `json:"keyword"`
+	Site          SiteType `json:"site"`
+	SoloOnly      *bool    `json:"solo_only,omitempty"`
+	ExcludeJacket *bool    `json:"exclude_jacket,omitempty"`
 }
 
 type ImagesResource struct{}
@@ -118,7 +119,11 @@ func (i ImagesResource) searchActorImage(req *restful.Request, resp *restful.Res
 		if r.SoloOnly != nil {
 			soloOnly = *r.SoloOnly
 		}
-		imageURLs, err = getImageURLsFromFanza(actor, r.Keyword, soloOnly)
+		excludeJacket := false
+		if r.ExcludeJacket != nil {
+			excludeJacket = *r.ExcludeJacket
+		}
+		imageURLs, err = getImageURLsFromFanza(actor, r.Keyword, soloOnly, excludeJacket)
 	default:
 		log.Errorf("invalid site value: %s", r.Site)
 		resp.WriteErrorString(http.StatusBadRequest, "Invalid site parameter")
@@ -154,14 +159,14 @@ func (i ImagesResource) searchActorImage(req *restful.Request, resp *restful.Res
 	})
 }
 
-func getImageURLsFromFanza(actor models.Actor, keyword string, soloOnly bool) ([]string, error) {
+func getImageURLsFromFanza(actor models.Actor, keyword string, soloOnly bool, excludeJacket bool) ([]string, error) {
 	apiID := strings.TrimSpace(config.Config.Custom.DmmAPIKey.DmmApiId)
 	affID := strings.TrimSpace(config.Config.Custom.DmmAPIKey.DmmAffiliateId)
 	if apiID == "" || affID == "" {
 		return nil, fmt.Errorf("FANZA(DMM) API キーが設定されていません")
 	}
 
-	const maxImages = 60
+	const maxImages = 100
 	seen := make(map[string]bool)
 	imageURLs := make([]string, 0, 32)
 	addURL := func(u string) {
@@ -399,10 +404,12 @@ func getImageURLsFromFanza(actor models.Actor, keyword string, soloOnly bool) ([
 			filteredItems = solo
 		}
 
-		// 先にパッケージ画像（large）を追加
-		for _, it := range filteredItems {
-			if it.ImageURL.Large != "" {
-				addURL(it.ImageURL.Large)
+		// 先にパッケージ画像（large）を追加（ジャケット除外時はスキップ）
+		if !excludeJacket {
+			for _, it := range filteredItems {
+				if it.ImageURL.Large != "" {
+					addURL(it.ImageURL.Large)
+				}
 			}
 		}
 		// 続けて高解像度サンプル画像を追加

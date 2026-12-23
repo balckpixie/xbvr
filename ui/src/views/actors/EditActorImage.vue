@@ -360,6 +360,15 @@
                       <input type="checkbox" v-model="fanzaSoloOnly" />
                       <span>単独出演のみ</span>
                     </label>
+                    <label
+                      v-if="selectedSite === SiteEnum.FANZA"
+                      class="site-pill fanza-solo-pill"
+                      :class="{ 'is-active': fanzaExcludeJacket }"
+                      title="ONにすると作品ジャケット（パッケージ）画像を除外し、プロフィール・サンプル画像のみ取得します"
+                    >
+                      <input type="checkbox" v-model="fanzaExcludeJacket" />
+                      <span>ジャケット除外</span>
+                    </label>
                   </div>
                   <div class="keyword-add-group">
                     <input
@@ -803,6 +812,7 @@ export default {
       SiteEnum,
       selectedSite: SiteEnum.BING,
       fanzaSoloOnly: true,
+      fanzaExcludeJacket: false,
       categories: ['AV', 'PORN', 'SEXY', 'ERO', 'NAKED', 'CUTE', 'NIPPLE', 'OPPAI', 'BOOBS', 'BUSTY', 'FACE', 'FANZA', 'GRAVURE', 'FULL BODY', 'CLOSE UP', 'BODY SHOT'],
       selectedKeywords: [],
       newKeyword: '',
@@ -1791,7 +1801,8 @@ export default {
           url: '',
           keyword: val,
           site: site,
-          solo_only: site === SiteEnum.FANZA ? this.fanzaSoloOnly : undefined
+          solo_only: site === SiteEnum.FANZA ? this.fanzaSoloOnly : undefined,
+          exclude_jacket: site === SiteEnum.FANZA ? this.fanzaExcludeJacket : undefined
         },
         timeout: 30000
       }).json().then(data => {
