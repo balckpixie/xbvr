@@ -1264,6 +1264,8 @@ function createPaneRuntime () {
     lastOnnxVzoneBox: null,
     lastOnnxVzoneBoxAt: 0,
     detectedPersons: [],
+    lastYuNetFaces: [],
+    lastYuNetFacesAt: 0,
     multiPersonSeenAt: 0,
     multiPersonConfirmCount: 0,
     personWorldPoint: null,
@@ -2652,7 +2654,17 @@ export default {
         ? (rt.pendingCastLock ? 1500 : 2200)
         : ((rt.lockedPersonSide && rt.stableDetectStreak >= 2 && distFromLock <= 0.12) ? 3000 : 2000);
       if (now - rt.lastEmbedderAt < minEmbedInterval) return null;
-      const candidates = Array.isArray(face.candidates) ? face.candidates : [];
+      const cfg = this.paneTrack[pane];
+      const isPoseMode = Boolean(cfg && cfg.targetType !== 'face' && cfg.targetType !== 'mouth');
+      const useYuNetFaces = Boolean(
+        isPoseMode &&
+        Array.isArray(rt.lastYuNetFaces) &&
+        rt.lastYuNetFaces.length >= 2 &&
+        (now - (rt.lastYuNetFacesAt || 0) <= 3000)
+      );
+      const candidates = useYuNetFaces
+        ? rt.lastYuNetFaces
+        : (Array.isArray(face.candidates) ? face.candidates : []);
       if (candidates.length < 2 && distFromLock <= 0.14) return null;
       // 通常ロック時は安定状態ならスキップするが、出演者指定モード中はカット替わり・入れ替わり検知のため定期再照合する
       if (!isCastLockActive && !rt.pendingCastLock && rt.lockedPersonSide && rt.stableDetectStreak >= 3 && distFromLock <= 0.08) {
@@ -3270,6 +3282,8 @@ export default {
           const cfg = this.paneTrack[pane];
           if (rt && cfg) {
             rt.detectedPersons = mapped;
+            rt.lastYuNetFaces = mapped;
+            rt.lastYuNetFacesAt = performance.now();
             cfg.detectedPersonCount = mapped.length;
           }
         }
