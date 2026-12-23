@@ -6900,8 +6900,8 @@ export default {
 }
 
 .person-lock-btn {
-  width: 30px;
-  height: 30px;
+  width: 45px;
+  height: 45px;
   padding: 0;
   border-radius: 999px;
   border: 2px solid rgba(148, 163, 184, 0.55);
@@ -6909,11 +6909,6 @@ export default {
   background: #0f172a;
   cursor: pointer;
   transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
-}
-
-.person-lock-btn.is-cast {
-  width: 45px;
-  height: 45px;
 }
 
 .person-lock-btn:hover {
