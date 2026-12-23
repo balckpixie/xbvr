@@ -2559,6 +2559,33 @@ export default {
       if (!mid2D) return null;
       return { side: rt.lockedPersonSide, boundaryX: mid2D.cx };
     },
+    computeFaceFrontality(candidate) {
+      if (!candidate || !Array.isArray(candidate.landmarks) || candidate.landmarks.length < 3) return 0.75;
+      const lm = candidate.landmarks;
+      // ランドマーク形式: [eye0, eye1, nose, mouthCenter, mouth0, mouth1] (YuNet) または BlazeFace
+      const e0 = lm[0];
+      const e1 = lm[1];
+      const nose = lm[2];
+      if (!e0 || !e1 || !nose) return 0.75;
+      const eyeDist = Math.hypot(e1.x - e0.x, e1.y - e0.y);
+      if (!Number.isFinite(eyeDist) || eyeDist < 1e-4) return 0.75;
+      const eyeMidX = (e0.x + e1.x) * 0.5;
+      const eyeMidY = (e0.y + e1.y) * 0.5;
+      // 左右の向き(Yaw): 鼻先が両目中点からどれだけズレているか
+      const yawNorm = Math.abs(nose.x - eyeMidX) / eyeDist;
+      const yawPenalty = Math.max(0, Math.min(0.65, (yawNorm - 0.06) * 1.45));
+      // 上下の向き(Pitch): 目〜鼻 と 目〜口 の比率の崩れ
+      let pitchPenalty = 0;
+      const mouth = lm[3];
+      if (mouth) {
+        const eyeToMouth = mouth.y - eyeMidY;
+        if (eyeToMouth > eyeDist * 0.35) {
+          const noseRatio = (nose.y - eyeMidY) / eyeToMouth;
+          pitchPenalty = Math.max(0, Math.min(0.35, Math.abs(noseRatio - 0.52) * 1.25));
+        }
+      }
+      return Math.max(0.2, Math.min(1.0, 1.0 - yawPenalty - pitchPenalty));
+    },
     updatePersonSimTracks(rt, candidates, scoredMap, currentCandIdx, now) {
       if (!rt) return null;
       if (!Array.isArray(rt.personSimTracks)) {
@@ -2575,6 +2602,8 @@ export default {
         const rawSim = scoredMap.get(i);
         if (rawSim == null) continue;
         const c = candidates[i];
+        const frontalWeight = this.computeFaceFrontality(c);
+        const effAlpha = alpha * frontalWeight;
         let bestTIdx = -1;
         let minDist = 0.14;
         for (let t = 0; t < activeTracks.length; t++) {
@@ -2591,8 +2620,9 @@ export default {
           track = activeTracks[bestTIdx];
           track.cx = c.cx;
           track.cy = c.cy;
-          track.emaSim = alpha * rawSim + (1 - alpha) * track.emaSim;
+          track.emaSim = effAlpha * rawSim + (1 - effAlpha) * track.emaSim;
           track.lastRawSim = rawSim;
+          track.lastFrontality = frontalWeight;
           track.lastSeenAt = now;
           track.history.push(rawSim);
           if (track.history.length > 5) track.history.shift();
@@ -2602,6 +2632,7 @@ export default {
             cy: c.cy,
             emaSim: rawSim,
             lastRawSim: rawSim,
+            lastFrontality: frontalWeight,
             history: [rawSim],
             winStreak: 0,
             lastSeenAt: now
@@ -2646,13 +2677,15 @@ export default {
         cx: e.cand.cx,
         cy: e.cand.cy,
         sim: e.track.emaSim,
-        rawSim: e.track.lastRawSim
+        rawSim: e.track.lastRawSim,
+        frontality: e.track.lastFrontality
       }));
 
       return {
         bestCand: bestEntry ? bestEntry.cand : null,
         bestRawSim: bestEntry ? bestEntry.track.lastRawSim : -1,
         bestEmaSim: bestEntry ? bestEntry.track.emaSim : -1,
+        bestFrontality: bestEntry && bestEntry.track.lastFrontality != null ? bestEntry.track.lastFrontality : 0.75,
         secondBestEmaSim,
         bestWinStreak: bestEntry ? (bestEntry.track.winStreak || 0) : 0,
         currentRawSim,
@@ -2673,6 +2706,10 @@ export default {
       if (now - rt.lastEmbedderAt < minEmbedInterval) return null;
       const cfg = this.paneTrack[pane];
       const isPoseMode = Boolean(cfg && cfg.targetType !== 'face' && cfg.targetType !== 'mouth');
+      // バストアップ/上半身等のPoseモードの出演者照合は refreshLiveFaceThumbsFromYuNet 内で同一フレーム実行する（時刻ズレ防止）
+      if (isPoseMode && isCastLockActive && pane === (this.selectedTrackPane || 'left')) {
+        return null;
+      }
       const useYuNetFaces = Boolean(
         isPoseMode &&
         Array.isArray(rt.lastYuNetFaces) &&
@@ -2737,8 +2774,8 @@ export default {
             const emaMargin = temporal.secondBestEmaSim > -1 ? (temporal.bestEmaSim - temporal.secondBestEmaSim) : temporal.bestEmaSim;
             const rawDiffFromCur = temporal.currentRawSim > -1 ? (temporal.bestRawSim - temporal.currentRawSim) : temporal.bestRawSim;
 
-            // 高確信度ショートカット: 瞬間値で圧倒的な差（>= 40% かつ現ターゲット比 +18% 以上）があれば待たずに即切替
-            if (!isSameAsCurrent && temporal.bestRawSim >= 0.40 && rawDiffFromCur >= 0.18) {
+            // 高確信度ショートカット: 正面寄りかつ瞬間値で圧倒的な差（>= 40% かつ現ターゲット比 +18% 以上）があれば待たずに即切替
+            if (!isSameAsCurrent && temporal.bestRawSim >= 0.40 && rawDiffFromCur >= 0.18 && temporal.bestFrontality >= 0.45) {
               if (temporal.bestEmaSim >= 0.32) {
                 rt.pendingCastLock = false;
               }
@@ -3168,8 +3205,12 @@ export default {
         const status = opt.isCastMatched ? '一致' : '候補';
         if (opt.similarity != null) {
           const emaPct = Math.round(opt.similarity * 100);
-          if (opt.rawSimilarity != null) {
-            const rawPct = Math.round(opt.rawSimilarity * 100);
+          const rawPct = opt.rawSimilarity != null ? Math.round(opt.rawSimilarity * 100) : null;
+          const frontPct = opt.frontality != null ? Math.round(opt.frontality * 100) : null;
+          if (rawPct != null && frontPct != null) {
+            return `${status} ${emaPct}% (瞬${rawPct}/正${frontPct})`;
+          }
+          if (rawPct != null) {
             return `${status} ${emaPct}% (瞬${rawPct}%)`;
           }
           return `${status} ${emaPct}%`;
@@ -3214,7 +3255,8 @@ export default {
         }
         return Object.assign({}, it, {
           similarity: matched != null ? matched.sim : it.similarity,
-          rawSimilarity: matched != null ? (matched.rawSim != null ? matched.rawSim : matched.sim) : it.rawSimilarity
+          rawSimilarity: matched != null ? (matched.rawSim != null ? matched.rawSim : matched.sim) : it.rawSimilarity,
+          frontality: matched != null ? (matched.frontality != null ? matched.frontality : it.frontality) : it.frontality
         });
       });
     },
@@ -3297,7 +3339,8 @@ export default {
             isLocked: i === bestIdx,
             isCastMatched: this.lockedCastActorId !== null && i === bestIdx,
             similarity: prevSim ? prevSim.similarity : null,
-            rawSimilarity: prevSim ? prevSim.rawSimilarity : null
+            rawSimilarity: prevSim ? prevSim.rawSimilarity : null,
+            frontality: prevSim ? prevSim.frontality : this.computeFaceFrontality(c)
           });
         }
         if (thumbs.length >= 2) {
@@ -3309,6 +3352,73 @@ export default {
             rt.lastYuNetFaces = mapped;
             rt.lastYuNetFacesAt = performance.now();
             cfg.detectedPersonCount = mapped.length;
+
+            // Poseモード出演者ロック中は、YuNet検出直後の同一フレーム(srcCanvas)・同一座標でArcFace照合し時刻ズレを完全に防ぐ
+            if (
+              this.lockedCastActorId !== null &&
+              Array.isArray(rt.lockedFaceEmbeddings) &&
+              rt.lockedFaceEmbeddings.length > 0 &&
+              pane === (this.selectedTrackPane || 'left')
+            ) {
+              const nowMatch = performance.now();
+              const scoredMap = new Map();
+              for (let i = 0; i < mapped.length; i++) {
+                if (i > 0) {
+                  await new Promise(resolve => setTimeout(resolve, 0));
+                  if (this._isDestroyed) return;
+                }
+                const emb = await extractFaceRecEmbedding(srcCanvas, mapped[i]);
+                if (!emb) continue;
+                const sim = compareFaceRecEmbeddings(emb, rt.lockedFaceEmbeddings);
+                if (sim != null) scoredMap.set(i, sim);
+              }
+              const temporal = this.updatePersonSimTracks(rt, mapped, scoredMap, bestIdx, nowMatch);
+              if (temporal && temporal.emaScored.length > 0) {
+                this.updateLiveFaceThumbSimilarities(temporal.emaScored);
+              }
+              if (temporal && temporal.bestCand && activeFace) {
+                const mc = temporal.bestCand;
+                const isSameAsCurrent = Math.hypot(mc.cx - activeFace.cx, mc.cy - activeFace.cy) <= 0.12;
+                const emaMargin = temporal.secondBestEmaSim > -1 ? (temporal.bestEmaSim - temporal.secondBestEmaSim) : temporal.bestEmaSim;
+                const rawDiffFromCur = temporal.currentRawSim > -1 ? (temporal.bestRawSim - temporal.currentRawSim) : temporal.bestRawSim;
+                const shouldFastSwitch = !isSameAsCurrent && temporal.bestRawSim >= 0.40 && rawDiffFromCur >= 0.18 && temporal.bestFrontality >= 0.45;
+                const shouldNormalSwitch = !isSameAsCurrent && temporal.bestWinStreak >= 2 && (
+                  (temporal.bestEmaSim >= 0.16 && (temporal.secondBestEmaSim <= -1 || emaMargin >= 0.03)) ||
+                  (temporal.currentEmaSim >= 0 && temporal.currentEmaSim < 0.16 && temporal.bestEmaSim >= 0.08 && (temporal.secondBestEmaSim <= -1 || emaMargin >= 0.05))
+                );
+                if (shouldFastSwitch || shouldNormalSwitch) {
+                  if (temporal.bestEmaSim >= 0.32) {
+                    rt.pendingCastLock = false;
+                  }
+                  const chosenIdx = mapped.indexOf(mc);
+                  if (chosenIdx >= 0) {
+                    cfg.selectedPersonIdx = chosenIdx;
+                  }
+                  rt.lockedPersonSide = null;
+                  rt.lockLostAt = 0;
+                  rt.lastCenter = { cx: mc.cx, cy: mc.cy };
+                  if (mc.worldPoint) {
+                    rt.personWorldPoint = mc.worldPoint.clone();
+                    rt.lockedPersonWorldPoint = mc.worldPoint.clone();
+                    const { cam, ctrl } = this.getFaceTrackCameraAndControls(pane);
+                    if (cam && ctrl) {
+                      const orbitRadius = Math.max(10, cam.position.distanceTo(ctrl.target));
+                      const desiredDir = mc.worldPoint.clone().normalize().negate();
+                      const sph = new THREE.Spherical().setFromVector3(desiredDir.multiplyScalar(orbitRadius));
+                      rt.targetAngles = {
+                        theta: sph.theta,
+                        phi: Math.max(0.15, Math.min(Math.PI - 0.15, sph.phi))
+                      };
+                      rt.lastStepAt = nowMatch;
+                    }
+                  }
+                  this.liveFaceThumbs = this.liveFaceThumbs.map((it, idx) => Object.assign({}, it, {
+                    isLocked: idx === chosenIdx,
+                    isCastMatched: idx === chosenIdx
+                  }));
+                }
+              }
+            }
           }
         }
       } catch (e) {
