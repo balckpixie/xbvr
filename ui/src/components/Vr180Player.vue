@@ -2586,7 +2586,25 @@ export default {
       }
       return Math.max(0.2, Math.min(1.0, 1.0 - yawPenalty - pitchPenalty));
     },
-    updatePersonSimTracks(rt, candidates, scoredMap, currentCandIdx, now) {
+    getTrackWorldDirection(wp) {
+      if (!wp || typeof wp.x !== 'number') return null;
+      const len = Math.hypot(wp.x, wp.y, wp.z);
+      if (!Number.isFinite(len) || len <= 1e-6) return null;
+      return { x: wp.x / len, y: wp.y / len, z: wp.z / len };
+    },
+    isSamePersonTrackPos(a, b, maxAngleDeg = 18, maxDist2D = 0.14) {
+      if (!a || !b) return { ok: false, score: Infinity };
+      const da = this.getTrackWorldDirection(a.worldPoint);
+      const db = this.getTrackWorldDirection(b.worldPoint);
+      if (da && db) {
+        const dot = Math.max(-1, Math.min(1, da.x * db.x + da.y * db.y + da.z * db.z));
+        const angleDeg = (Math.acos(dot) * 180) / Math.PI;
+        return { ok: angleDeg <= maxAngleDeg, score: angleDeg / maxAngleDeg };
+      }
+      const d = Math.hypot((a.cx || 0) - (b.cx || 0), (a.cy || 0) - (b.cy || 0));
+      return { ok: d <= maxDist2D, score: d / maxDist2D };
+    },
+    updatePersonSimTracks(rt, candidates, scoredMap, currentCandIdx, now, sourceCam = null) {
       if (!rt) return null;
       if (!Array.isArray(rt.personSimTracks)) {
         rt.personSimTracks = [];
@@ -2602,15 +2620,17 @@ export default {
         const rawSim = scoredMap.get(i);
         if (rawSim == null) continue;
         const c = candidates[i];
+        const cWorld = c.worldPoint || (sourceCam ? this.screenToSpherePoint(c.cx, c.cy, sourceCam) : null);
+        const cPos = { cx: c.cx, cy: c.cy, worldPoint: cWorld };
         const frontalWeight = this.computeFaceFrontality(c);
         const effAlpha = alpha * frontalWeight;
         let bestTIdx = -1;
-        let minDist = 0.14;
+        let bestMatchScore = 1.0001;
         for (let t = 0; t < activeTracks.length; t++) {
           if (usedTrackIdx.has(t)) continue;
-          const d = Math.hypot(activeTracks[t].cx - c.cx, activeTracks[t].cy - c.cy);
-          if (d < minDist) {
-            minDist = d;
+          const m = this.isSamePersonTrackPos(activeTracks[t], cPos, 18, 0.14);
+          if (m.ok && m.score < bestMatchScore) {
+            bestMatchScore = m.score;
             bestTIdx = t;
           }
         }
@@ -2620,6 +2640,7 @@ export default {
           track = activeTracks[bestTIdx];
           track.cx = c.cx;
           track.cy = c.cy;
+          if (cWorld) track.worldPoint = cWorld.clone ? cWorld.clone() : { x: cWorld.x, y: cWorld.y, z: cWorld.z };
           track.emaSim = effAlpha * rawSim + (1 - effAlpha) * track.emaSim;
           track.lastRawSim = rawSim;
           track.lastFrontality = frontalWeight;
@@ -2630,6 +2651,7 @@ export default {
           track = {
             cx: c.cx,
             cy: c.cy,
+            worldPoint: cWorld ? (cWorld.clone ? cWorld.clone() : { x: cWorld.x, y: cWorld.y, z: cWorld.z }) : null,
             emaSim: rawSim,
             lastRawSim: rawSim,
             lastFrontality: frontalWeight,
@@ -2676,6 +2698,7 @@ export default {
       const emaScored = candTracks.map(e => ({
         cx: e.cand.cx,
         cy: e.cand.cy,
+        worldPoint: e.track.worldPoint || null,
         sim: e.track.emaSim,
         rawSim: e.track.lastRawSim,
         frontality: e.track.lastFrontality
@@ -2693,7 +2716,7 @@ export default {
         emaScored
       };
     },
-    async resolveByFaceEmbedding(pane, face, now, distFromLock, preferredCenter = null, embedCanvas = null) {
+    async resolveByFaceEmbedding(pane, face, now, distFromLock, preferredCenter = null, embedCanvas = null, sourceCam = null) {
       const rt = this.paneRuntime[pane];
       const srcCanvas = embedCanvas || this.faceTrackCanvas;
       if (!rt || !face || !srcCanvas || !Array.isArray(rt.lockedFaceEmbeddings) || rt.lockedFaceEmbeddings.length === 0) {
@@ -2764,7 +2787,7 @@ export default {
             }
           }
 
-          const temporal = this.updatePersonSimTracks(rt, candidates, scoredMap, currentCandIdx, now);
+          const temporal = this.updatePersonSimTracks(rt, candidates, scoredMap, currentCandIdx, now, sourceCam);
           if (isCastLockActive && temporal && temporal.emaScored.length > 0 && pane === (this.selectedTrackPane || 'left')) {
             this.updateLiveFaceThumbSimilarities(temporal.emaScored);
           }
@@ -3226,13 +3249,13 @@ export default {
     findPreviousThumbSimilarity(candidate) {
       if (this.lockedCastActorId === null || !candidate || !Array.isArray(this.liveFaceThumbs)) return null;
       let bestItem = null;
-      let minDist = 0.14;
+      let bestScore = 1.0001;
       for (let i = 0; i < this.liveFaceThumbs.length; i++) {
         const it = this.liveFaceThumbs[i];
         if (!it || !it.candidate || it.similarity == null) continue;
-        const d = Math.hypot(it.candidate.cx - candidate.cx, it.candidate.cy - candidate.cy);
-        if (d < minDist) {
-          minDist = d;
+        const m = this.isSamePersonTrackPos(it.candidate, candidate, 18, 0.14);
+        if (m.ok && m.score < bestScore) {
+          bestScore = m.score;
           bestItem = it;
         }
       }
@@ -3243,13 +3266,13 @@ export default {
       this.liveFaceThumbs = this.liveFaceThumbs.map(it => {
         if (!it || !it.candidate) return it;
         let matched = null;
-        let minDist = 0.14;
+        let bestScore = 1.0001;
         for (let i = 0; i < scoredList.length; i++) {
           const s = scoredList[i];
           if (!s || s.sim == null) continue;
-          const d = Math.hypot(s.cx - it.candidate.cx, s.cy - it.candidate.cy);
-          if (d < minDist) {
-            minDist = d;
+          const m = this.isSamePersonTrackPos(s, it.candidate, 18, 0.14);
+          if (m.ok && m.score < bestScore) {
+            bestScore = m.score;
             matched = s;
           }
         }
@@ -4875,7 +4898,7 @@ export default {
             : 0;
           let switchedByEmbedding = false;
           if (!result.useRealCam && !result.isFaceFallback && rt.lockedFaceEmbeddings.length > 0) {
-            const embedMatch = await this.resolveByFaceEmbedding(pane, face, resultNow, distFromLockBase, lastPreferredCenter, embedSrcCanvas);
+            const embedMatch = await this.resolveByFaceEmbedding(pane, face, resultNow, distFromLockBase, lastPreferredCenter, embedSrcCanvas, sourceCam);
             if (!cfg.enabled || cfg.targetType !== requestedType) return;
             if (embedMatch && embedMatch.matchedCandidate) {
               const mc = embedMatch.matchedCandidate;
