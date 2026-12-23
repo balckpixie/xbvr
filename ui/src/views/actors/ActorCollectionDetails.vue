@@ -590,6 +590,29 @@
                           active-color="#f43f5e"
                         />
                       </div>
+
+                      <div
+                        v-if="getSceneCastActors(scene).length > 1"
+                        class="scene-cast-faces"
+                        @click.stop
+                      >
+                        <button
+                          v-for="castActor in getSceneCastActors(scene)"
+                          :key="`${scene.id}-cast-${castActor.id}`"
+                          type="button"
+                          class="scene-cast-face-btn"
+                          :class="{ 'is-current': actor && castActor.id === actor.id }"
+                          :title="castActor.name"
+                          @click="openCastActor(castActor)"
+                        >
+                          <img
+                            :src="getImageURL(castActor.face_image_url || castActor.image_url, '120,fit')"
+                            :alt="castActor.name"
+                            class="scene-cast-face-img"
+                            loading="lazy"
+                          />
+                        </button>
+                      </div>
                     </div>
 
                     <div class="scene-header-right-col">
@@ -2230,6 +2253,24 @@ export default {
         }
       })
     },
+    getSceneCastActors (scene) {
+      if (!scene || !Array.isArray(scene.cast)) return []
+      return scene.cast.filter(c => c && !(c.name || '').startsWith('aka:'))
+    },
+    async openCastActor (castActor) {
+      if (!castActor || !castActor.id) return
+      if (this.actor && castActor.id === this.actor.id) return
+      try {
+        const fresh = await ky.get(`/api/actor/${castActor.id}`).json()
+        if (fresh && fresh.id) {
+          this.$store.commit('overlay/showActorCollection', { actor: fresh })
+          return
+        }
+      } catch (e) {
+        // fallback to existing cast object
+      }
+      this.$store.commit('overlay/showActorCollection', { actor: castActor })
+    },
     selectActorFromRail (targetActor) {
       if (!targetActor || (this.actor && targetActor.id === this.actor.id)) return
       this.$store.commit('overlay/showActorCollection', { actor: targetActor })
@@ -3649,5 +3690,42 @@ export default {
   margin-left: auto;
   font-size: 12px;
   color: #94a3b8;
+}
+
+.scene-cast-faces {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.scene-cast-face-btn {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 2px solid #3c4355;
+  border-radius: 999px;
+  overflow: hidden;
+  background: #171a22;
+  cursor: pointer;
+  transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.scene-cast-face-btn:hover {
+  transform: scale(1.1);
+  border-color: #818cf8;
+}
+
+.scene-cast-face-btn.is-current {
+  border-color: #f43f5e;
+  box-shadow: 0 0 0 1px rgba(244, 63, 94, 0.55);
+}
+
+.scene-cast-face-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center top;
 }
 </style>
