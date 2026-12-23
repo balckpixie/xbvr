@@ -1,0 +1,133 @@
+import * as ort from 'onnxruntime-web'
+
+const YUNET_MODEL_URL = '/ui/onnx/face_detection_yunet_2023mar.onnx'
+const STRIDES = [8, 16, 32]
+
+let sessionPromise = null
+
+async function getSession () {
+  if (sessionPromise) return sessionPromise
+  sessionPromise = (async () => {
+    ort.env.wasm.wasmPaths = '/ui/onnx/'
+    ort.env.wasm.numThreads = 1
+    ort.env.wasm.proxy = false
+    return ort.InferenceSession.create(YUNET_MODEL_URL, {
+      executionProviders: ['wasm']
+    })
+  })().catch(err => {
+    sessionPromise = null
+    throw err
+  })
+  return sessionPromise
+}
+
+function calcIoU (a, b) {
+  const ix1 = Math.max(a.x1, b.x1)
+  const iy1 = Math.max(a.y1, b.y1)
+  const ix2 = Math.min(a.x2, b.x2)
+  const iy2 = Math.min(a.y2, b.y2)
+  const iw = Math.max(0, ix2 - ix1)
+  const ih = Math.max(0, iy2 - iy1)
+  const inter = iw * ih
+  if (inter <= 0) return 0
+  const areaA = Math.max(0, a.x2 - a.x1) * Math.max(0, a.y2 - a.y1)
+  const areaB = Math.max(0, b.x2 - b.x1) * Math.max(0, b.y2 - b.y1)
+  return inter / (areaA + areaB - inter + 1e-6)
+}
+
+function applyNMS (boxes, iouThreshold) {
+  boxes.sort((a, b) => b.score - a.score)
+  const kept = []
+  for (let i = 0; i < boxes.length; i++) {
+    const cur = boxes[i]
+    let suppress = false
+    for (let j = 0; j < kept.length; j++) {
+      if (calcIoU(cur, kept[j]) > iouThreshold) {
+        suppress = true
+        break
+      }
+    }
+    if (!suppress) kept.push(cur)
+  }
+  return kept
+}
+
+self.onmessage = async (event) => {
+  const { id, inputBuffer, inputW, inputH, srcW, srcH, scale, scoreThreshold, nmsThreshold } = event.data || {}
+  try {
+    const session = await getSession()
+    const inputName = session.inputNames[0] || 'input'
+    const tensor = new ort.Tensor('float32', inputBuffer, [1, 3, inputH, inputW])
+    const outputs = await session.run({ [inputName]: tensor })
+
+    const rawBoxes = []
+    for (let sIdx = 0; sIdx < STRIDES.length; sIdx++) {
+      const stride = STRIDES[sIdx]
+      const clsData = outputs[`cls_${stride}`] && outputs[`cls_${stride}`].data
+      const objData = outputs[`obj_${stride}`] && outputs[`obj_${stride}`].data
+      const bboxData = outputs[`bbox_${stride}`] && outputs[`bbox_${stride}`].data
+      const kpsData = outputs[`kps_${stride}`] && outputs[`kps_${stride}`].data
+      if (!clsData || !objData || !bboxData || !kpsData) continue
+
+      const cols = Math.floor(inputW / stride)
+      const rows = Math.floor(inputH / stride)
+
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < cols; c++) {
+          const idx = r * cols + c
+          const clsScore = Math.max(0, Math.min(1, clsData[idx]))
+          const objScore = Math.max(0, Math.min(1, objData[idx]))
+          const score = Math.sqrt(clsScore * objScore)
+          if (score < scoreThreshold) continue
+
+          const cx = (c + bboxData[idx * 4 + 0]) * stride
+          const cy = (r + bboxData[idx * 4 + 1]) * stride
+          const bw = Math.exp(bboxData[idx * 4 + 2]) * stride
+          const bh = Math.exp(bboxData[idx * 4 + 3]) * stride
+
+          const x1 = Math.max(0, Math.min(srcW, (cx - bw * 0.5) / scale))
+          const y1 = Math.max(0, Math.min(srcH, (cy - bh * 0.5) / scale))
+          const x2 = Math.max(0, Math.min(srcW, (cx + bw * 0.5) / scale))
+          const y2 = Math.max(0, Math.min(srcH, (cy + bh * 0.5) / scale))
+          if (x2 - x1 < 8 || y2 - y1 < 8) continue
+
+          const kps = []
+          for (let k = 0; k < 5; k++) {
+            const kx = ((c + kpsData[idx * 10 + k * 2]) * stride) / scale
+            const ky = ((r + kpsData[idx * 10 + k * 2 + 1]) * stride) / scale
+            kps.push({ x: kx / srcW, y: ky / srcH })
+          }
+          const mouthCenter = {
+            x: (kps[3].x + kps[4].x) * 0.5,
+            y: (kps[3].y + kps[4].y) * 0.5
+          }
+
+          rawBoxes.push({
+            x1,
+            y1,
+            x2,
+            y2,
+            score,
+            keypoints: [kps[0], kps[1], kps[2], mouthCenter, kps[3], kps[4]]
+          })
+        }
+      }
+    }
+
+    const kept = applyNMS(rawBoxes, nmsThreshold)
+    const detections = kept.map(b => ({
+      boundingBox: {
+        originX: b.x1,
+        originY: b.y1,
+        width: b.x2 - b.x1,
+        height: b.y2 - b.y1
+      },
+      categories: [{ score: b.score }],
+      keypoints: b.keypoints
+    }))
+
+    self.postMessage({ id, ok: true, detections })
+  } catch (err) {
+    self.postMessage({ id, ok: false, error: err && err.message ? err.message : String(err) })
+  }
+}
