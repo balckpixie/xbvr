@@ -351,6 +351,15 @@
                       <input type="radio" :value="label" v-model="selectedSite" />
                       <span>{{ label }}</span>
                     </label>
+                    <label
+                      v-if="selectedSite === SiteEnum.FANZA"
+                      class="site-pill fanza-solo-pill"
+                      :class="{ 'is-active': fanzaSoloOnly }"
+                      title="ONにすると複数女優の共演作・ベスト盤を除外し、単独出演作の画像のみ取得します"
+                    >
+                      <input type="checkbox" v-model="fanzaSoloOnly" />
+                      <span>単独出演のみ</span>
+                    </label>
                   </div>
                   <div class="keyword-add-group">
                     <input
@@ -793,6 +802,7 @@ export default {
       SelectMultipleImage: [],
       SiteEnum,
       selectedSite: SiteEnum.BING,
+      fanzaSoloOnly: true,
       categories: ['AV', 'PORN', 'SEXY', 'ERO', 'NAKED', 'CUTE', 'NIPPLE', 'OPPAI', 'BOOBS', 'BUSTY', 'FACE', 'FANZA', 'GRAVURE', 'FULL BODY', 'CLOSE UP', 'BODY SHOT'],
       selectedKeywords: [],
       newKeyword: '',
@@ -1780,7 +1790,8 @@ export default {
           actor_id: this.actor.id,
           url: '',
           keyword: val,
-          site: site
+          site: site,
+          solo_only: site === SiteEnum.FANZA ? this.fanzaSoloOnly : undefined
         },
         timeout: 30000
       }).json().then(data => {

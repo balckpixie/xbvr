@@ -35,10 +35,11 @@ type SearchImageResponse struct {
 }
 
 type RequestSearchImages struct {
-	ActorID uint     `json:"actor_id"`
-	Url     string   `json:"url"`
-	Keyword string   `json:"keyword"`
-	Site    SiteType `json:"site"`
+	ActorID  uint     `json:"actor_id"`
+	Url      string   `json:"url"`
+	Keyword  string   `json:"keyword"`
+	Site     SiteType `json:"site"`
+	SoloOnly *bool    `json:"solo_only,omitempty"`
 }
 
 type ImagesResource struct{}
@@ -112,7 +113,11 @@ func (i ImagesResource) searchActorImage(req *restful.Request, resp *restful.Res
 	case SiteBing:
 		imageURLs, err = getImageURLsFromBing(query)
 	case SiteFanza:
-		imageURLs, err = getImageURLsFromFanza(actor, r.Keyword)
+		soloOnly := true
+		if r.SoloOnly != nil {
+			soloOnly = *r.SoloOnly
+		}
+		imageURLs, err = getImageURLsFromFanza(actor, r.Keyword, soloOnly)
 	default:
 		log.Errorf("invalid site value: %s", r.Site)
 		resp.WriteErrorString(http.StatusBadRequest, "Invalid site parameter")
@@ -148,7 +153,7 @@ func (i ImagesResource) searchActorImage(req *restful.Request, resp *restful.Res
 	})
 }
 
-func getImageURLsFromFanza(actor models.Actor, keyword string) ([]string, error) {
+func getImageURLsFromFanza(actor models.Actor, keyword string, soloOnly bool) ([]string, error) {
 	apiID := strings.TrimSpace(config.Config.Custom.DmmAPIKey.DmmApiId)
 	affID := strings.TrimSpace(config.Config.Custom.DmmAPIKey.DmmAffiliateId)
 	if apiID == "" || affID == "" {
@@ -279,8 +284,19 @@ func getImageURLsFromFanza(actor models.Actor, keyword string) ([]string, error)
 						Image []string `json:"image"`
 					} `json:"sample_s"`
 				} `json:"sampleImageURL"`
+				ItemInfo struct {
+					Actress []struct {
+						ID   interface{} `json:"id"`
+						Name string      `json:"name"`
+					} `json:"actress"`
+				} `json:"iteminfo"`
 			} `json:"items"`
 		} `json:"result"`
+	}
+
+	hits := "20"
+	if soloOnly {
+		hits = "40"
 	}
 
 	floors := []string{"videoa", "videovr"}
@@ -294,7 +310,7 @@ func getImageURLsFromFanza(actor models.Actor, keyword string) ([]string, error)
 		params.Set("site", "FANZA")
 		params.Set("service", "digital")
 		params.Set("floor", floor)
-		params.Set("hits", "15")
+		params.Set("hits", hits)
 		params.Set("sort", "date")
 		params.Set("output", "json")
 		if matchedActressID != "" {
@@ -323,14 +339,54 @@ func getImageURLsFromFanza(actor models.Actor, keyword string) ([]string, error)
 			continue
 		}
 
+		filteredItems := itemResp.Result.Items
+		if soloOnly {
+			solo := make([]struct {
+				ImageURL struct {
+					Large string `json:"large"`
+					Small string `json:"small"`
+				} `json:"imageURL"`
+				SampleImageURL struct {
+					SampleL struct {
+						Image []string `json:"image"`
+					} `json:"sample_l"`
+					SampleS struct {
+						Image []string `json:"image"`
+					} `json:"sample_s"`
+				} `json:"sampleImageURL"`
+				ItemInfo struct {
+					Actress []struct {
+						ID   interface{} `json:"id"`
+						Name string      `json:"name"`
+					} `json:"actress"`
+				} `json:"iteminfo"`
+			}, 0, len(itemResp.Result.Items))
+			actorNameLower := strings.ToLower(strings.TrimSpace(actor.Name))
+			for _, it := range itemResp.Result.Items {
+				if len(it.ItemInfo.Actress) != 1 {
+					continue
+				}
+				a := it.ItemInfo.Actress[0]
+				if matchedActressID != "" {
+					if fmt.Sprint(a.ID) != matchedActressID {
+						continue
+					}
+				} else if actorNameLower != "" && !strings.EqualFold(strings.TrimSpace(a.Name), actorNameLower) {
+					continue
+				}
+				solo = append(solo, it)
+			}
+			filteredItems = solo
+		}
+
 		// 先にパッケージ画像（large）を追加
-		for _, it := range itemResp.Result.Items {
+		for _, it := range filteredItems {
 			if it.ImageURL.Large != "" {
 				addURL(it.ImageURL.Large)
 			}
 		}
 		// 続けて高解像度サンプル画像を追加
-		for _, it := range itemResp.Result.Items {
+		for _, it := range filteredItems {
 			for _, u := range it.SampleImageURL.SampleL.Image {
 				addURL(u)
 			}
