@@ -4039,20 +4039,23 @@ export default {
       const cfg = this.paneTrack[targetPane];
       const rt = this.paneRuntime[targetPane];
       const embedVerifyInterval = (rt && rt.lockedFaceEmbeddings.length >= 4 && rt.lockedPersonSide && rt.stableDetectStreak >= 2) ? 1400 : 320;
-      const isOnnxBodyPartOnly = Boolean(
-        cfg && this.aiUseOnnx && rt && !rt.onnxUnavailable &&
-        (cfg.targetType === 'bust' || cfg.targetType === 'vzone' || cfg.targetType === 'torso') &&
-        cfg.bustMode !== 'pose'
+      const isPoseMode = Boolean(cfg && cfg.targetType !== 'face' && cfg.targetType !== 'mouth');
+      const needThumbHighRes = Boolean(
+        isPoseMode && targetPane === (this.selectedTrackPane || 'left') && (now - this.lastFaceThumbAt >= 1600)
       );
       const needHighResEmbed = Boolean(
-        cfg && cfg.enabled && rt && !isOnnxBodyPartOnly &&
-        ((now - rt.lastEmbedderAt >= embedVerifyInterval && ((now - rt.multiPersonSeenAt <= 3500) || (this.doubleAngle && this.doubleAngleSeparatePersons))) ||
-         (rt.lockedFaceEmbeddings.length < 4 && now - rt.lastFaceSampleAt >= 500))
+        cfg && cfg.enabled && rt &&
+        (needThumbHighRes ||
+         (now - rt.lastEmbedderAt >= embedVerifyInterval && ((now - rt.multiPersonSeenAt <= 3500) || (this.doubleAngle && this.doubleAngleSeparatePersons))) ||
+         (this.lockedCastActorId === null && rt.lockedFaceEmbeddings.length < 4 && now - rt.lastFaceSampleAt >= 500))
       );
       const detW = Math.min(320, w);
       const detH = Math.min(240, h);
-      const renderW = needHighResEmbed ? Math.min(640, w) : detW;
-      const renderH = needHighResEmbed ? Math.min(480, h) : detH;
+      // 広角85°のバストアップ/上半身モードでは顔画素が小さいため、照合・サムネイル更新時のみ960x720で描画
+      const hiResW = isPoseMode ? 960 : 640;
+      const hiResH = isPoseMode ? 720 : 480;
+      const renderW = needHighResEmbed ? Math.min(hiResW, w) : detW;
+      const renderH = needHighResEmbed ? Math.min(hiResH, h) : detH;
       // 顔・口追従時は顔が大きく鮮明に映るよう過剰な広角化(85°)を避け、骨格系のみ85°広角パスを使う
       const minDetectFov = (cfg && (cfg.targetType === 'face' || cfg.targetType === 'mouth')) ? 62 : 85;
       const detectFov = Math.max(cam.fov, minDetectFov);
