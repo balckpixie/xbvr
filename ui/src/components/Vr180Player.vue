@@ -2515,14 +2515,15 @@ export default {
       if (!rt || !face || !srcCanvas || !Array.isArray(rt.lockedFaceEmbeddings) || rt.lockedFaceEmbeddings.length === 0) {
         return null;
       }
-      const minEmbedInterval = (rt.lockedPersonSide && rt.stableDetectStreak >= 2 && distFromLock <= 0.12)
-        ? 3000
-        : 2000;
+      const isCastLockActive = this.lockedCastActorId !== null;
+      const minEmbedInterval = isCastLockActive
+        ? 2200
+        : ((rt.lockedPersonSide && rt.stableDetectStreak >= 2 && distFromLock <= 0.12) ? 3000 : 2000);
       if (now - rt.lastEmbedderAt < minEmbedInterval) return null;
       const candidates = Array.isArray(face.candidates) ? face.candidates : [];
       if (candidates.length < 2 && distFromLock <= 0.14) return null;
-      // ロック位置が安定しており pendingCastLock でもない場合は推論をスキップして描画フレームを守る
-      if (!rt.pendingCastLock && rt.lockedPersonSide && rt.stableDetectStreak >= 3 && distFromLock <= 0.08) {
+      // 通常ロック時は安定状態ならスキップするが、出演者指定モード中はカット替わり・入れ替わり検知のため定期再照合する
+      if (!isCastLockActive && !rt.pendingCastLock && rt.lockedPersonSide && rt.stableDetectStreak >= 3 && distFromLock <= 0.08) {
         return null;
       }
 
@@ -2922,13 +2923,13 @@ export default {
           // 誤った別人ロックを防ぐため、最低類似度(0.32)と次点とのマージン(0.04)を確認
           if (bestIdx >= 0 && bestSim >= 0.32 && (secondBestSim <= -1 || margin >= 0.04)) {
             const chosen = persons[bestIdx];
-            const side = bestIdx === 0 ? 'left' : (bestIdx === persons.length - 1 ? 'right' : null);
             const now = performance.now();
             rt.pendingCastLock = false;
             rt.switchAvoidWorldPoint = rt.personWorldPoint ? rt.personWorldPoint.clone() : null;
             rt.switchAvoidUntil = now + 2600;
             this.paneTrack[targetPane].selectedPersonIdx = bestIdx;
-            rt.lockedPersonSide = side;
+            // 出演者指定モード中は左右位置を固定せず、画面のどこへ移動しても顔一致で追従できるようにする
+            rt.lockedPersonSide = null;
             rt.lastCenter = { cx: chosen.cx, cy: chosen.cy };
             rt.personWorldPoint = chosen.worldPoint ? chosen.worldPoint.clone() : null;
             rt.lockedPersonWorldPoint = chosen.worldPoint ? chosen.worldPoint.clone() : null;
@@ -3100,7 +3101,7 @@ export default {
           }
         }
         cfg.selectedPersonIdx = bestIdx;
-        if (!rt.lockedPersonSide) {
+        if (!rt.lockedPersonSide && this.lockedCastActorId === null) {
           rt.lockedPersonSide = bestIdx === 0 ? 'left' : (bestIdx === list.length - 1 ? 'right' : null);
         }
         const midX = (list[0].cx + list[list.length - 1].cx) * 0.5;
