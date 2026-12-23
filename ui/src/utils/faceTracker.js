@@ -267,7 +267,7 @@ export function cropCandidateThumbnail (canvas, candidate, size = 72) {
   thumbCropCtx.clearRect(0, 0, size, size)
   thumbCropCtx.drawImage(canvas, sx, sy, sw, sh, 0, 0, size, size)
   try {
-    return thumbCropCanvas.toDataURL('image/jpeg', 0.78)
+    return thumbCropCanvas.toDataURL('image/jpeg', 0.62)
   } catch (e) {
     return ''
   }

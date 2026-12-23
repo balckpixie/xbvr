@@ -2514,12 +2514,16 @@ export default {
       if (!rt || !face || !srcCanvas || !Array.isArray(rt.lockedFaceEmbeddings) || rt.lockedFaceEmbeddings.length === 0) {
         return null;
       }
-      const minEmbedInterval = (rt.lockedFaceEmbeddings.length >= 4 && rt.lockedPersonSide && rt.stableDetectStreak >= 2 && distFromLock <= 0.08)
-        ? 2200
-        : 1100;
+      const minEmbedInterval = (rt.lockedPersonSide && rt.stableDetectStreak >= 2 && distFromLock <= 0.12)
+        ? 3000
+        : 2000;
       if (now - rt.lastEmbedderAt < minEmbedInterval) return null;
       const candidates = Array.isArray(face.candidates) ? face.candidates : [];
       if (candidates.length < 2 && distFromLock <= 0.14) return null;
+      // ロック位置が安定しており pendingCastLock でもない場合は推論をスキップして描画フレームを守る
+      if (!rt.pendingCastLock && rt.lockedPersonSide && rt.stableDetectStreak >= 3 && distFromLock <= 0.08) {
+        return null;
+      }
 
       rt.lastEmbedderAt = now;
       try {
@@ -2539,6 +2543,11 @@ export default {
           let bestSim = -1;
           let currentSim = -1;
           for (let i = 0; i < candidates.length; i++) {
+            // 候補ごとのWASM推論の合間にメインスレッドを譲り、映像フレーム描画のカクつきを防ぐ
+            if (i > 0) {
+              await new Promise(resolve => setTimeout(resolve, 0));
+              if (this._isDestroyed) return null;
+            }
             const c = candidates[i];
             const emb = await extractFaceRecEmbedding(srcCanvas, c);
             if (!emb) continue;
@@ -3004,13 +3013,13 @@ export default {
         if (midWorld) {
           rt.sideMidWorldPoint = midWorld;
         }
-        // 方法A: 複数人検出時に顔サムネイルを定期生成してクリック選択できるようにする
-        if (this.faceTrackCanvas && pane === (this.selectedTrackPane || 'left') && (now - this.lastFaceThumbAt >= 650)) {
+        // 方法A: 複数人検出時に顔サムネイルを低頻度(1800ms)で生成し、メインスレッド負荷を抑える
+        if (this.faceTrackCanvas && pane === (this.selectedTrackPane || 'left') && (now - this.lastFaceThumbAt >= 1800)) {
           this.lastFaceThumbAt = now;
           const thumbs = [];
           for (let i = 0; i < list.length; i++) {
             const c = list[i];
-            const url = cropCandidateThumbnail(this.faceTrackCanvas, c, 72);
+            const url = cropCandidateThumbnail(this.faceTrackCanvas, c, 56);
             if (!url) continue;
             const side = i === 0 ? 'left' : (i === list.length - 1 ? 'right' : null);
             thumbs.push({
