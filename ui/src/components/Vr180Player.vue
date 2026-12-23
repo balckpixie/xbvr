@@ -2770,13 +2770,13 @@ export default {
       const top = rect.bottom + 8;
       this.personLockPreview = { src, label: label || '', left, top };
     },
-    formatCastImageURL(u) {
+    formatCastImageURL(u, size = '200,fit') {
       if (!u) return '/ui/images/blank_female_profile.png';
       if (u.startsWith('http://') || u.startsWith('https://')) {
-        return `/img/200,fit/${u.replace('://', ':/')}`;
+        return `/img/${size}/${u.replace('://', ':/')}`;
       }
       if (u.startsWith('//')) {
-        return `/img/200,fit/https:/${u.slice(2)}`;
+        return `/img/${size}/https:/${u.slice(2)}`;
       }
       return u;
     },
@@ -2846,10 +2846,13 @@ export default {
       }));
       this.needsUpdate = true;
 
-      // クリックした顔の特徴ベクトルを ArcFace/MobileFaceNet で抽出してロック
-      if (this.faceTrackCanvas) {
+      // クリックした顔の特徴ベクトルを ArcFace/MobileFaceNet で抽出してロック（高解像度 faceEmbedCanvas 優先）
+      const embedSrc = (this.faceEmbedCanvas && this.faceEmbedCanvas.width > (this.faceTrackCanvas ? this.faceTrackCanvas.width : 0))
+        ? this.faceEmbedCanvas
+        : this.faceTrackCanvas;
+      if (embedSrc) {
         try {
-          const emb = await extractFaceRecEmbedding(this.faceTrackCanvas, target);
+          const emb = await extractFaceRecEmbedding(embedSrc, target);
           if (emb && this.selectedLiveFaceSide === (opt.side || 'custom')) {
             rt.lockedFaceEmbeddings = [emb];
             rt.lastEmbedderAt = 0;
@@ -2888,7 +2891,7 @@ export default {
           const primaryUrl = castActor.face_image_url || castActor.image_url;
           refEmbeddings = [];
           if (primaryUrl) {
-            const img = await this.loadCrossOriginImage(this.formatCastImageURL(primaryUrl));
+            const img = await this.loadCrossOriginImage(this.formatCastImageURL(primaryUrl, '400,fit'));
             if (img) {
               const emb = await extractFaceRecEmbeddingFromImage(img);
               if (emb) refEmbeddings.push(emb);
@@ -2914,16 +2917,19 @@ export default {
         if (rt.roiTracker) rt.roiTracker.reset();
         rt.roiWorldPoint = null;
 
-        // 既に複数人検出されている場合は、その場で全候補と ArcFace 比較して最高類似度人物へ即切り替え
+        // 既に複数人検出されている場合は、その場で全候補と ArcFace 比較して最高類似度人物へ即切り替え（高解像度 faceEmbedCanvas 優先）
         const persons = Array.isArray(rt.detectedPersons) ? rt.detectedPersons : [];
-        if (persons.length >= 2 && this.faceTrackCanvas) {
+        const lockSrcCanvas = (this.faceEmbedCanvas && this.faceEmbedCanvas.width > (this.faceTrackCanvas ? this.faceTrackCanvas.width : 0))
+          ? this.faceEmbedCanvas
+          : this.faceTrackCanvas;
+        if (persons.length >= 2 && lockSrcCanvas) {
           let bestIdx = -1;
           let bestSim = -1;
           let secondBestSim = -1;
           const scoreLog = [];
           for (let i = 0; i < persons.length; i++) {
             const p = persons[i];
-            const pEmb = await extractFaceRecEmbedding(this.faceTrackCanvas, p);
+            const pEmb = await extractFaceRecEmbedding(lockSrcCanvas, p);
             const sim = pEmb ? compareFaceRecEmbeddings(pEmb, refEmbeddings) : null;
             scoreLog.push({ idx: i, sim: sim != null ? Number(sim.toFixed(3)) : null });
             if (sim != null) {
@@ -2967,7 +2973,7 @@ export default {
             }
             // 高確信度(>= 0.42)のときのみライブ顔Embeddingを追加学習（低確信度での誤学習・汚染を防止）
             if (bestSim >= 0.42) {
-              const liveEmb = await extractFaceRecEmbedding(this.faceTrackCanvas, chosen);
+              const liveEmb = await extractFaceRecEmbedding(lockSrcCanvas, chosen);
               if (liveEmb) {
                 rt.lockedFaceEmbeddings = [...refEmbeddings, liveEmb];
               }
@@ -3002,15 +3008,18 @@ export default {
       }));
     },
     async refreshLiveFaceThumbsFromYuNet(pane, sourceCam, activeFace) {
-      if (!this.faceTrackCanvas || !sourceCam) return;
+      const srcCanvas = (this.faceEmbedCanvas && this.faceEmbedCanvas.width > (this.faceTrackCanvas ? this.faceTrackCanvas.width : 0))
+        ? this.faceEmbedCanvas
+        : this.faceTrackCanvas;
+      if (!srcCanvas || !sourceCam) return;
       try {
-        const dets = await detectFacesWithYuNet(this.faceTrackCanvas, 0.45, 0.35);
+        const dets = await detectFacesWithYuNet(srcCanvas, 0.45, 0.35);
         if (!Array.isArray(dets) || dets.length < 2) {
           this.liveFaceThumbs = [];
           return;
         }
-        const cw = this.faceTrackCanvas.width;
-        const ch = this.faceTrackCanvas.height;
+        const cw = srcCanvas.width;
+        const ch = srcCanvas.height;
         if (!cw || !ch) return;
 
         const mapped = dets
@@ -3047,7 +3056,7 @@ export default {
         const thumbs = [];
         for (let i = 0; i < mapped.length; i++) {
           const c = mapped[i];
-          const url = cropCandidateThumbnail(this.faceTrackCanvas, c, 56);
+          const url = cropCandidateThumbnail(srcCanvas, c, 56);
           if (!url) continue;
           const side = i === 0 ? 'left' : (i === mapped.length - 1 ? 'right' : null);
           thumbs.push({
