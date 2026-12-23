@@ -135,6 +135,7 @@
                     ref="vrPlayer" 
                     :file="currentFile" 
                     :actor-cup-size="primaryActorCupSize"
+                    :cast-actors="sceneCastActors"
                   />
                 </div>
               </b-tab-item>
@@ -645,6 +646,11 @@ export default {
       if (!scene || !Array.isArray(scene.cast)) return '';
       const withCup = scene.cast.find(c => c && c.cup_size);
       return withCup ? String(withCup.cup_size) : '';
+    },
+    sceneCastActors() {
+      const scene = this.$store.state.overlay.details.scene;
+      if (!scene || !Array.isArray(scene.cast)) return [];
+      return scene.cast.filter(c => c && !(c.name || '').startsWith('aka:'));
     },
     item () {
       const item = this.$store.state.overlay.details.scene

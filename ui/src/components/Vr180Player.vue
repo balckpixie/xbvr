@@ -127,7 +127,11 @@
               :title="`${ca.name} の顔写真で追従対象を指定`"
               @click.stop="lockTargetByCastActor(ca)"
             >
-              <img :src="formatCastImageURL(ca.face_image_url || ca.image_url)" :alt="ca.name" />
+              <img
+                :src="formatCastImageURL(ca.face_image_url || ca.image_url)"
+                :alt="ca.name"
+                @error="$event.target.src = '/ui/images/blank_female_profile.png'"
+              />
             </button>
           </template>
 
@@ -2697,8 +2701,11 @@ export default {
     },
     formatCastImageURL(u) {
       if (!u) return '/ui/images/blank_female_profile.png';
-      if (u.startsWith('http')) {
-        return '/img/200,fit/' + u.replace('://', ':/');
+      if (u.startsWith('http://') || u.startsWith('https://')) {
+        return `/img/200,fit/${u.replace('://', ':/')}`;
+      }
+      if (u.startsWith('//')) {
+        return `/img/200,fit/https:/${u.slice(2)}`;
       }
       return u;
     },
@@ -2708,28 +2715,77 @@ export default {
       const rt = this.paneRuntime[targetPane];
       const cfg = this.paneTrack[targetPane];
       if (!rt || !cfg) return;
+
+      const now = performance.now();
+      const target = opt.candidate;
+      const persons = Array.isArray(rt.detectedPersons) ? rt.detectedPersons : [];
+
+      // 直前に追っていた人物を一時回避対象にセット（switchTrackedPerson と同等）
+      rt.switchAvoidWorldPoint = rt.personWorldPoint ? rt.personWorldPoint.clone() : null;
+      rt.switchAvoidUntil = now + 2600;
+
+      // クリックした候補に最も近い detectedPersons のインデックスを特定
+      let chosenIdx = -1;
+      let minDist = Infinity;
+      for (let i = 0; i < persons.length; i++) {
+        const d = Math.hypot(persons[i].cx - target.cx, persons[i].cy - target.cy);
+        if (d < minDist) {
+          minDist = d;
+          chosenIdx = i;
+        }
+      }
+      if (chosenIdx >= 0) {
+        cfg.selectedPersonIdx = chosenIdx;
+      }
+
       this.lockedCastActorId = null;
       this.selectedLiveFaceSide = opt.side || 'custom';
       rt.lockedPersonSide = opt.side || null;
-      rt.lastCenter = { cx: opt.candidate.cx, cy: opt.candidate.cy };
-      if (opt.candidate.worldPoint) {
-        rt.personWorldPoint = opt.candidate.worldPoint;
+      rt.lastCenter = { cx: target.cx, cy: target.cy };
+      rt.personWorldPoint = target.worldPoint ? target.worldPoint.clone() : null;
+      rt.lockedPersonWorldPoint = target.worldPoint ? target.worldPoint.clone() : null;
+      rt.lockedFaceEmbeddings = [];
+      rt.lastEmbedderAt = 0;
+      rt.lastFaceSampleAt = 0;
+      rt.lockLostAt = 0;
+      rt.lastOnnxWorldPoint = null;
+      rt.vzoneStablePoseAnchor = null;
+      rt.poseSpikeCount = 0;
+      if (rt.roiTracker) rt.roiTracker.reset();
+      rt.roiWorldPoint = null;
+
+      // 3D球面座標から即座に選択した人物方向へカメラ目標を向ける
+      if (target.worldPoint) {
+        const { cam, ctrl } = this.getFaceTrackCameraAndControls(targetPane);
+        if (cam && ctrl) {
+          const orbitRadius = Math.max(10, cam.position.distanceTo(ctrl.target));
+          const desiredDir = target.worldPoint.clone().normalize().negate();
+          const sph = new THREE.Spherical().setFromVector3(desiredDir.multiplyScalar(orbitRadius));
+          rt.targetAngles = {
+            theta: sph.theta,
+            phi: Math.max(0.15, Math.min(Math.PI - 0.15, sph.phi))
+          };
+          rt.lastStepAt = now;
+        }
       }
+
+      this.liveFaceThumbs = this.liveFaceThumbs.map(it => Object.assign({}, it, {
+        isLocked: it === opt
+      }));
+      this.needsUpdate = true;
+
+      // クリックした顔の特徴ベクトルをロック対象として登録
       if (this.faceTrackCanvas) {
         try {
-          const emb = await extractFaceEmbedding(this.faceTrackCanvas, opt.candidate);
-          if (emb) {
+          const emb = await extractFaceEmbedding(this.faceTrackCanvas, target);
+          if (emb && this.selectedLiveFaceSide === (opt.side || 'custom')) {
             rt.lockedFaceEmbeddings = [emb];
-            rt.lastEmbedderAt = performance.now();
+            rt.lastEmbedderAt = 0;
           }
         } catch (e) {
           // ignore
         }
       }
-      this.liveFaceThumbs = this.liveFaceThumbs.map(it => Object.assign({}, it, {
-        isLocked: it === opt
-      }));
-      this.needsUpdate = true;
     },
     loadCrossOriginImage(src) {
       return new Promise((resolve) => {
@@ -2768,7 +2824,13 @@ export default {
         }
         rt.lockedFaceEmbeddings = [emb];
         rt.lockedPersonSide = null;
+        rt.lockedPersonWorldPoint = null;
+        rt.switchAvoidWorldPoint = null;
+        rt.switchAvoidUntil = 0;
         rt.lastEmbedderAt = 0;
+        rt.lastFaceSampleAt = 0;
+        if (rt.roiTracker) rt.roiTracker.reset();
+        rt.roiWorldPoint = null;
         this.needsUpdate = true;
       } catch (e) {
         this.lockedCastActorId = null;
