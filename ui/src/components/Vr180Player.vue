@@ -2543,6 +2543,7 @@ export default {
 
           let bestCand = null;
           let bestSim = -1;
+          let secondBestSim = -1;
           let currentSim = -1;
           const pendingScores = [];
           for (let i = 0; i < candidates.length; i++) {
@@ -2563,15 +2564,19 @@ export default {
               currentSim = sim;
             }
             if (sim > bestSim) {
+              secondBestSim = bestSim;
               bestSim = sim;
               bestCand = c;
+            } else if (sim > secondBestSim) {
+              secondBestSim = sim;
             }
           }
 
-          // 出演者顔写真ロック直後の初回マッチング（YuNetアライメント済みArcFace基準）
+          // 出演者顔写真ロック直後の初回マッチング（実測ログに基づき相対マージン重視で判定）
           if (rt.pendingCastLock) {
-            console.info('[Vr180Player][ArcFace][castLock] pending match:', pendingScores, 'bestSim=', bestSim.toFixed(3), 'currentSim=', currentSim.toFixed(3));
-            if (bestCand && bestSim >= 0.34) {
+            const margin = secondBestSim > -1 ? (bestSim - secondBestSim) : bestSim;
+            console.info('[Vr180Player][ArcFace][castLock] pending match:', pendingScores, 'bestSim=', bestSim.toFixed(3), 'second=', secondBestSim.toFixed(3), 'margin=', margin.toFixed(3));
+            if (bestCand && bestSim >= 0.16 && (secondBestSim <= -1 || margin >= 0.03)) {
               rt.pendingCastLock = false;
               const isSameAsCurrent = Math.hypot(bestCand.cx - face.cx, bestCand.cy - face.cy) <= 0.08;
               if (!isSameAsCurrent) {
@@ -2900,8 +2905,8 @@ export default {
           }
           const margin = secondBestSim > -1 ? (bestSim - secondBestSim) : bestSim;
           console.info(`[Vr180Player][ArcFace][castLock] "${castActor.name}" (refs=${refEmbeddings.length}) best=${bestSim.toFixed(3)} second=${secondBestSim.toFixed(3)} margin=${margin.toFixed(3)} scores:`, scoreLog);
-          // 誤った別人ロックを防ぐため、最低類似度(0.32)と次点とのマージン(0.04)を確認
-          if (bestIdx >= 0 && bestSim >= 0.32 && (secondBestSim <= -1 || margin >= 0.04)) {
+          // 実測ログに基づき、絶対値だけでなく次点との相対マージン(+0.03)で明確に優位な人物へ切り替える
+          if (bestIdx >= 0 && bestSim >= 0.16 && (secondBestSim <= -1 || margin >= 0.03)) {
             const chosen = persons[bestIdx];
             const now = performance.now();
             rt.pendingCastLock = false;
