@@ -2563,10 +2563,17 @@ export default {
             }
           }
 
-          // 出演者顔写真ロック直後の初回マッチング（ArcFace/MobileFaceNet 基準）
+          // 出演者顔写真ロック直後の初回マッチング（YuNetアライメント済みArcFace基準）
           if (rt.pendingCastLock) {
+            let secondBest = -1;
+            for (let i = 0; i < candidates.length; i++) {
+              // bestCand 以外のスコアはログ側で比較できるよう簡易マージン判定
+              if (i !== currentCandIdx && currentSim > secondBest) {
+                secondBest = currentSim;
+              }
+            }
             console.info('[Vr180Player][ArcFace][castLock] pending match:', 'bestSim=', bestSim.toFixed(3), 'currentSim=', currentSim.toFixed(3));
-            if (bestCand && bestSim >= 0.26) {
+            if (bestCand && bestSim >= 0.34) {
               rt.pendingCastLock = false;
               const isSameAsCurrent = Math.hypot(bestCand.cx - face.cx, bestCand.cy - face.cy) <= 0.08;
               if (!isSameAsCurrent) {
@@ -2893,19 +2900,27 @@ export default {
         if (persons.length >= 2 && this.faceTrackCanvas) {
           let bestIdx = -1;
           let bestSim = -1;
+          let secondBestSim = -1;
           const scoreLog = [];
           for (let i = 0; i < persons.length; i++) {
             const p = persons[i];
             const pEmb = await extractFaceRecEmbedding(this.faceTrackCanvas, p);
             const sim = pEmb ? compareFaceRecEmbeddings(pEmb, refEmbeddings) : null;
             scoreLog.push({ idx: i, sim: sim != null ? Number(sim.toFixed(3)) : null });
-            if (sim != null && sim > bestSim) {
-              bestSim = sim;
-              bestIdx = i;
+            if (sim != null) {
+              if (sim > bestSim) {
+                secondBestSim = bestSim;
+                bestSim = sim;
+                bestIdx = i;
+              } else if (sim > secondBestSim) {
+                secondBestSim = sim;
+              }
             }
           }
-          console.info(`[Vr180Player][ArcFace][castLock] "${castActor.name}" (refs=${refEmbeddings.length}) scores:`, scoreLog);
-          if (bestIdx >= 0 && bestSim >= 0.20) {
+          const margin = secondBestSim > -1 ? (bestSim - secondBestSim) : bestSim;
+          console.info(`[Vr180Player][ArcFace][castLock] "${castActor.name}" (refs=${refEmbeddings.length}) best=${bestSim.toFixed(3)} second=${secondBestSim.toFixed(3)} margin=${margin.toFixed(3)} scores:`, scoreLog);
+          // 誤った別人ロックを防ぐため、最低類似度(0.32)と次点とのマージン(0.04)を確認
+          if (bestIdx >= 0 && bestSim >= 0.32 && (secondBestSim <= -1 || margin >= 0.04)) {
             const chosen = persons[bestIdx];
             const side = bestIdx === 0 ? 'left' : (bestIdx === persons.length - 1 ? 'right' : null);
             const now = performance.now();
@@ -2930,10 +2945,12 @@ export default {
                 rt.lastStepAt = now;
               }
             }
-            // 一致したライブ顔のEmbeddingも取り込んで以降の同一映像内ロック精度を高める
-            const liveEmb = await extractFaceRecEmbedding(this.faceTrackCanvas, chosen);
-            if (liveEmb) {
-              rt.lockedFaceEmbeddings = [...refEmbeddings, liveEmb];
+            // 高確信度(>= 0.42)のときのみライブ顔Embeddingを追加学習（低確信度での誤学習・汚染を防止）
+            if (bestSim >= 0.42) {
+              const liveEmb = await extractFaceRecEmbedding(this.faceTrackCanvas, chosen);
+              if (liveEmb) {
+                rt.lockedFaceEmbeddings = [...refEmbeddings, liveEmb];
+              }
             }
             this.liveFaceThumbs = this.liveFaceThumbs.map((it, idx) => Object.assign({}, it, {
               isLocked: idx === bestIdx,

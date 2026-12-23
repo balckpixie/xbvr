@@ -1,3 +1,5 @@
+import { detectFacesWithYuNet } from '@/utils/yunetDetector'
+
 const FACE_SIZE = 112
 
 // ArcFace 標準テンプレートの両目座標 (112x112 内)
@@ -182,9 +184,48 @@ export async function extractFaceRecEmbedding (canvas, candidate) {
 export async function extractFaceRecEmbeddingFromImage (imgEl) {
   if (!imgEl || !imgEl.naturalWidth || !imgEl.naturalHeight) return null
   try {
-    ensureAlignCanvas()
     const nw = imgEl.naturalWidth
     const nh = imgEl.naturalHeight
+    const maxDim = 640
+    const scale = Math.min(1, maxDim / Math.max(nw, nh))
+    const tw = Math.max(16, Math.round(nw * scale))
+    const th = Math.max(16, Math.round(nh * scale))
+
+    const tmpCanvas = document.createElement('canvas')
+    tmpCanvas.width = tw
+    tmpCanvas.height = th
+    const tmpCtx = tmpCanvas.getContext('2d', { willReadFrequently: true })
+    tmpCtx.drawImage(imgEl, 0, 0, tw, th)
+
+    // 宣材写真にも YuNet をかけて最も大きい顔の両目ランドマークで 112x112 アライメントする
+    // （動画側と同じ正規化座標系に揃えることで ArcFace 照合精度が劇的に向上する）
+    const dets = await detectFacesWithYuNet(tmpCanvas, 0.35, 0.35)
+    if (Array.isArray(dets) && dets.length > 0) {
+      let best = dets[0]
+      let bestArea = 0
+      for (let i = 0; i < dets.length; i++) {
+        const b = dets[i].boundingBox
+        const area = b ? b.width * b.height : 0
+        if (area > bestArea) {
+          bestArea = area
+          best = dets[i]
+        }
+      }
+      const b = best.boundingBox
+      const candidate = {
+        cx: (b.originX + b.width * 0.5) / tw,
+        cy: (b.originY + b.height * 0.5) / th,
+        width: b.width / tw,
+        height: b.height / th,
+        landmarks: best.keypoints || null
+      }
+      if (drawAlignedFace(tmpCanvas, candidate)) {
+        return await runEmbeddingFromAlignCanvas()
+      }
+    }
+
+    // YuNet で顔が取れなかった場合のみ従来の中央上部正方形クロップにフォールバック
+    ensureAlignCanvas()
     const side = Math.min(nw, nh)
     const sx = Math.max(0, Math.floor((nw - side) * 0.5))
     const sy = Math.max(0, Math.floor((nh - side) * 0.12))
