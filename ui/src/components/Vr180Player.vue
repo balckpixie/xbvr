@@ -1157,6 +1157,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
 import { detectBestFace, detectBestMouth, detectBackOfHeadByPose, detectBustByPose, detectBustTopByPose, detectUpperBodyByPose, detectTorsoByPose, detectBodyByPose, detectVzoneByPose, getForwardLeanCupMultiplier, mergeHeadAndBustBoxes, mergeHeadAndVzoneBoxes, cropCandidateThumbnail, warmupFaceTrackerModels, setPoseConfidenceThreshold } from '@/utils/faceTracker';
+import { detectFacesWithYuNet } from '@/utils/yunetDetector';
 import { extractFaceRecEmbedding, extractFaceRecEmbeddingFromImage, compareFaceRecEmbeddings, getCachedActorFaceEmbeddings, setCachedActorFaceEmbeddings } from '@/utils/faceRecognizer';
 import { detectBestBust, detectBestVzone, detectBestBustAndVzone, buildTorsoFromOnnx, warmupBustTrackerModel } from '@/utils/bustTracker';
 import { VisualRoiTracker } from '@/utils/roiTracker';
@@ -2963,6 +2964,77 @@ export default {
         isCastMatched: false
       }));
     },
+    async refreshLiveFaceThumbsFromYuNet(pane, sourceCam, activeFace) {
+      if (!this.faceTrackCanvas || !sourceCam) return;
+      try {
+        const dets = await detectFacesWithYuNet(this.faceTrackCanvas, 0.45, 0.35);
+        if (!Array.isArray(dets) || dets.length < 2) {
+          this.liveFaceThumbs = [];
+          return;
+        }
+        const cw = this.faceTrackCanvas.width;
+        const ch = this.faceTrackCanvas.height;
+        if (!cw || !ch) return;
+
+        const mapped = dets
+          .map(d => {
+            const b = d.boundingBox;
+            const cx = (b.originX + b.width * 0.5) / cw;
+            const cy = (b.originY + b.height * 0.5) / ch;
+            const score = (d.categories && d.categories[0] && d.categories[0].score) || 0.5;
+            return {
+              cx,
+              cy,
+              width: b.width / cw,
+              height: b.height / ch,
+              score,
+              source: 'face',
+              landmarks: d.keypoints || null,
+              worldPoint: this.screenToSpherePoint(cx, cy, sourceCam)
+            };
+          })
+          .sort((a, b) => a.cx - b.cx);
+
+        let bestIdx = 0;
+        let minDist = Infinity;
+        if (activeFace) {
+          for (let i = 0; i < mapped.length; i++) {
+            const d = Math.hypot(mapped[i].cx - activeFace.cx, mapped[i].cy - activeFace.cy);
+            if (d < minDist) {
+              minDist = d;
+              bestIdx = i;
+            }
+          }
+        }
+
+        const thumbs = [];
+        for (let i = 0; i < mapped.length; i++) {
+          const c = mapped[i];
+          const url = cropCandidateThumbnail(this.faceTrackCanvas, c, 56);
+          if (!url) continue;
+          const side = i === 0 ? 'left' : (i === mapped.length - 1 ? 'right' : null);
+          thumbs.push({
+            dataUrl: url,
+            candidate: c,
+            pane,
+            side,
+            isLocked: i === bestIdx,
+            isCastMatched: this.lockedCastActorId !== null && i === bestIdx
+          });
+        }
+        if (thumbs.length >= 2) {
+          this.liveFaceThumbs = thumbs;
+          const rt = this.paneRuntime[pane];
+          const cfg = this.paneTrack[pane];
+          if (rt && cfg) {
+            rt.detectedPersons = mapped;
+            cfg.detectedPersonCount = mapped.length;
+          }
+        }
+      } catch (e) {
+        // ignore
+      }
+    },
     updateDetectedPersonsForPane(pane, face, sourceCam, now) {
       const cfg = this.paneTrack[pane];
       const rt = this.paneRuntime[pane];
@@ -2972,6 +3044,13 @@ export default {
         rt.personWorldPoint = curWorld;
       }
       if (!Array.isArray(face.candidates) || face.candidates.length === 0) return;
+
+      // バストアップ・上半身・全身等のPose系モードでも、低頻度(1800ms)でYuNetから全顔サムネイルを補完する
+      const isPoseMode = cfg.targetType !== 'face' && cfg.targetType !== 'mouth';
+      if (isPoseMode && this.faceTrackCanvas && pane === (this.selectedTrackPane || 'left') && (now - this.lastFaceThumbAt >= 1800)) {
+        this.lastFaceThumbAt = now;
+        this.refreshLiveFaceThumbsFromYuNet(pane, sourceCam, face);
+      }
 
       const distinctCandidates = this.filterDistinctPersonCandidates(face.candidates, face, cfg.targetType);
       const list = distinctCandidates.map(c => ({
@@ -3014,7 +3093,7 @@ export default {
           rt.sideMidWorldPoint = midWorld;
         }
         // 方法A: 複数人検出時に顔サムネイルを低頻度(1800ms)で生成し、メインスレッド負荷を抑える
-        if (this.faceTrackCanvas && pane === (this.selectedTrackPane || 'left') && (now - this.lastFaceThumbAt >= 1800)) {
+        if (!isPoseMode && this.faceTrackCanvas && pane === (this.selectedTrackPane || 'left') && (now - this.lastFaceThumbAt >= 1800)) {
           this.lastFaceThumbAt = now;
           const thumbs = [];
           for (let i = 0; i < list.length; i++) {
@@ -3038,14 +3117,16 @@ export default {
       } else {
         rt.multiPersonConfirmCount = 0;
         if (now - rt.multiPersonSeenAt > 1800) {
-          if (pane === (this.selectedTrackPane || 'left') && this.liveFaceThumbs.length > 0) {
+          if (!isPoseMode && pane === (this.selectedTrackPane || 'left') && this.liveFaceThumbs.length > 0) {
             this.liveFaceThumbs = [];
           }
-          rt.detectedPersons = list;
-          cfg.detectedPersonCount = list.length;
-          cfg.selectedPersonIdx = 0;
-          rt.lockedPersonSide = null;
-          rt.sideMidWorldPoint = null;
+          if (!isPoseMode) {
+            rt.detectedPersons = list;
+            cfg.detectedPersonCount = list.length;
+            cfg.selectedPersonIdx = 0;
+            rt.lockedPersonSide = null;
+            rt.sideMidWorldPoint = null;
+          }
         }
       }
     },
