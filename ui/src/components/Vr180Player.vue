@@ -103,22 +103,33 @@
       >
         <template v-if="liveFaceThumbs.length >= 2">
           <span class="person-lock-label">検出</span>
-          <button
+          <div
             v-for="(opt, idx) in liveFaceThumbs"
             :key="`live-face-${idx}`"
-            type="button"
-            class="person-lock-btn"
-            :class="{
-              'is-active': opt.isLocked && !opt.isCastMatched,
-              'is-cast-match': opt.isCastMatched
-            }"
-            :title="opt.isCastMatched ? `検出人物 ${idx + 1}（指定出演者と一致）` : `検出人物 ${idx + 1} を追従ロック`"
-            @mouseenter="showPersonLockPreview($event, opt.dataUrl, opt.isCastMatched ? `検出人物 ${idx + 1}（一致）` : `検出人物 ${idx + 1}`)"
-            @mouseleave="personLockPreview = null"
-            @click.stop="selectLiveFaceTarget(opt)"
+            class="person-lock-item"
           >
-            <img :src="opt.dataUrl" :alt="`Person ${idx + 1}`" />
-          </button>
+            <button
+              type="button"
+              class="person-lock-btn"
+              :class="{
+                'is-active': opt.isLocked && !opt.isCastMatched,
+                'is-cast-match': opt.isCastMatched
+              }"
+              :title="opt.isCastMatched ? `検出人物 ${idx + 1}（指定出演者と一致）` : `検出人物 ${idx + 1} を追従ロック`"
+              @mouseenter="showPersonLockPreview($event, opt.dataUrl, formatLiveFacePreviewLabel(opt, idx))"
+              @mouseleave="personLockPreview = null"
+              @click.stop="selectLiveFaceTarget(opt)"
+            >
+              <img :src="opt.dataUrl" :alt="`Person ${idx + 1}`" />
+            </button>
+            <span
+              v-if="lockedCastActorId !== null"
+              class="person-lock-sim"
+              :class="{ 'is-match': opt.isCastMatched }"
+            >
+              {{ opt.similarity != null ? `${Math.round(opt.similarity * 100)}%` : '--%' }}
+            </span>
+          </div>
         </template>
 
         <template v-if="castActors.length > 1">
@@ -2565,6 +2576,7 @@ export default {
           let secondBestSim = -1;
           let currentSim = -1;
           const pendingScores = [];
+          const scoredCandidates = [];
           for (let i = 0; i < candidates.length; i++) {
             // 候補ごとのWASM推論の合間にメインスレッドを譲り、映像フレーム描画のカクつきを防ぐ
             if (i > 0) {
@@ -2576,6 +2588,9 @@ export default {
             if (!emb) continue;
             const sim = compareFaceRecEmbeddings(emb, rt.lockedFaceEmbeddings);
             if (sim == null) continue;
+            if (isCastLockActive) {
+              scoredCandidates.push({ cx: c.cx, cy: c.cy, sim });
+            }
             if (rt.pendingCastLock) {
               pendingScores.push({ idx: i, cx: Number(c.cx.toFixed(2)), cy: Number(c.cy.toFixed(2)), sim: Number(sim.toFixed(3)), isCur: i === currentCandIdx });
             }
@@ -2589,6 +2604,9 @@ export default {
             } else if (sim > secondBestSim) {
               secondBestSim = sim;
             }
+          }
+          if (isCastLockActive && scoredCandidates.length > 0 && pane === (this.selectedTrackPane || 'left')) {
+            this.updateLiveFaceThumbSimilarities(scoredCandidates);
           }
 
           // 出演者顔写真ロック直後の初回マッチング、または類似度が低い間は相対マージン重視で再サーチを継続
@@ -2927,11 +2945,13 @@ export default {
           let bestSim = -1;
           let secondBestSim = -1;
           const scoreLog = [];
+          const scoredPersons = [];
           for (let i = 0; i < persons.length; i++) {
             const p = persons[i];
             const pEmb = await extractFaceRecEmbedding(lockSrcCanvas, p);
             const sim = pEmb ? compareFaceRecEmbeddings(pEmb, refEmbeddings) : null;
             scoreLog.push({ idx: i, sim: sim != null ? Number(sim.toFixed(3)) : null });
+            scoredPersons.push({ cx: p.cx, cy: p.cy, sim });
             if (sim != null) {
               if (sim > bestSim) {
                 secondBestSim = bestSim;
@@ -2942,6 +2962,7 @@ export default {
               }
             }
           }
+          this.updateLiveFaceThumbSimilarities(scoredPersons);
           const margin = secondBestSim > -1 ? (bestSim - secondBestSim) : bestSim;
           console.info(`[Vr180Player][ArcFace][castLock] "${castActor.name}" (refs=${refEmbeddings.length}) best=${bestSim.toFixed(3)} second=${secondBestSim.toFixed(3)} margin=${margin.toFixed(3)} scores:`, scoreLog);
           // 実測ログに基づき、絶対値だけでなく次点との相対マージン(+0.03)で明確に優位な人物へ切り替える
@@ -2980,7 +3001,8 @@ export default {
             }
             this.liveFaceThumbs = this.liveFaceThumbs.map((it, idx) => Object.assign({}, it, {
               isLocked: idx === bestIdx,
-              isCastMatched: idx === bestIdx
+              isCastMatched: idx === bestIdx,
+              similarity: scoredPersons[idx] ? scoredPersons[idx].sim : it.similarity
             }));
           }
         }
@@ -2991,6 +3013,48 @@ export default {
       } finally {
         this.castLockLoading = false;
       }
+    },
+    formatLiveFacePreviewLabel(opt, idx) {
+      const base = opt.isCastMatched ? `検出人物 ${idx + 1}（一致）` : `検出人物 ${idx + 1}`;
+      if (this.lockedCastActorId !== null && opt.similarity != null) {
+        return `${base} ${Math.round(opt.similarity * 100)}%`;
+      }
+      return base;
+    },
+    findPreviousThumbSimilarity(candidate) {
+      if (this.lockedCastActorId === null || !candidate || !Array.isArray(this.liveFaceThumbs)) return null;
+      let bestSim = null;
+      let minDist = 0.14;
+      for (let i = 0; i < this.liveFaceThumbs.length; i++) {
+        const it = this.liveFaceThumbs[i];
+        if (!it || !it.candidate || it.similarity == null) continue;
+        const d = Math.hypot(it.candidate.cx - candidate.cx, it.candidate.cy - candidate.cy);
+        if (d < minDist) {
+          minDist = d;
+          bestSim = it.similarity;
+        }
+      }
+      return bestSim;
+    },
+    updateLiveFaceThumbSimilarities(scoredList) {
+      if (!Array.isArray(this.liveFaceThumbs) || this.liveFaceThumbs.length === 0 || !Array.isArray(scoredList)) return;
+      this.liveFaceThumbs = this.liveFaceThumbs.map(it => {
+        if (!it || !it.candidate) return it;
+        let matchedSim = null;
+        let minDist = 0.14;
+        for (let i = 0; i < scoredList.length; i++) {
+          const s = scoredList[i];
+          if (!s || s.sim == null) continue;
+          const d = Math.hypot(s.cx - it.candidate.cx, s.cy - it.candidate.cy);
+          if (d < minDist) {
+            minDist = d;
+            matchedSim = s.sim;
+          }
+        }
+        return Object.assign({}, it, {
+          similarity: matchedSim != null ? matchedSim : it.similarity
+        });
+      });
     },
     clearPersonFaceLock() {
       this.lockedCastActorId = null;
@@ -3004,7 +3068,8 @@ export default {
       });
       this.liveFaceThumbs = this.liveFaceThumbs.map(it => Object.assign({}, it, {
         isLocked: false,
-        isCastMatched: false
+        isCastMatched: false,
+        similarity: null
       }));
     },
     async refreshLiveFaceThumbsFromYuNet(pane, sourceCam, activeFace) {
@@ -3065,7 +3130,8 @@ export default {
             pane,
             side,
             isLocked: i === bestIdx,
-            isCastMatched: this.lockedCastActorId !== null && i === bestIdx
+            isCastMatched: this.lockedCastActorId !== null && i === bestIdx,
+            similarity: this.findPreviousThumbSimilarity(c)
           });
         }
         if (thumbs.length >= 2) {
@@ -3156,7 +3222,8 @@ export default {
               pane,
               side,
               isLocked: i === bestIdx,
-              isCastMatched: this.lockedCastActorId !== null && i === bestIdx
+              isCastMatched: this.lockedCastActorId !== null && i === bestIdx,
+              similarity: this.findPreviousThumbSimilarity(c)
             });
           }
           if (thumbs.length >= 2) {
@@ -7027,6 +7094,25 @@ export default {
   height: 20px;
   background: rgba(148, 163, 184, 0.35);
   margin: 0 2px;
+}
+
+.person-lock-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.person-lock-sim {
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  color: #cbd5e1;
+  font-variant-numeric: tabular-nums;
+}
+
+.person-lock-sim.is-match {
+  color: #4ade80;
 }
 
 .person-lock-btn {
