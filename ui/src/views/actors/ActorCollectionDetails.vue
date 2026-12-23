@@ -161,6 +161,7 @@
                         :double-angle="isDoubleAngle"
                         :double-angle-left-ratio.sync="doubleAngleLeftRatio"
                         :actor-cup-size="currentActorCupSize"
+                        :cast-actors="currentPlayingSceneCast"
                         @time-update="onPlayerTimeUpdate"
                         @ended="onPlayerEnded"
                       />
@@ -1092,6 +1093,10 @@ export default {
         if (match) return String(match.cup_size)
       }
       return ''
+    },
+    currentPlayingSceneCast () {
+      if (!this.currentPlayingScene || !Array.isArray(this.currentPlayingScene.cast)) return []
+      return this.currentPlayingScene.cast.filter(c => c && !(c.name || '').startsWith('aka:'))
     },
     pageActors () {
       const customActors = this.$store.state.overlay.actorcollection.actors

@@ -220,6 +220,59 @@ export async function extractFaceEmbedding (canvas, candidate) {
   return res.embeddings[0]
 }
 
+export async function extractFaceEmbeddingFromImage (imgEl) {
+  if (!imgEl || !imgEl.naturalWidth || !imgEl.naturalHeight) return null
+  if (!cropCanvas) {
+    cropCanvas = document.createElement('canvas')
+    cropCanvas.width = 128
+    cropCanvas.height = 128
+    cropCtx = cropCanvas.getContext('2d', { willReadFrequently: true })
+  }
+  const nw = imgEl.naturalWidth
+  const nh = imgEl.naturalHeight
+  const side = Math.min(nw, nh)
+  const sx = Math.max(0, Math.floor((nw - side) * 0.5))
+  const sy = Math.max(0, Math.floor((nh - side) * 0.15))
+  cropCtx.clearRect(0, 0, 128, 128)
+  cropCtx.drawImage(imgEl, sx, sy, side, side, 0, 0, 128, 128)
+
+  const embedder = await getImageEmbedder()
+  const res = embedder.embed(cropCanvas)
+  if (!res || !Array.isArray(res.embeddings) || res.embeddings.length === 0) return null
+  return res.embeddings[0]
+}
+
+let thumbCropCanvas = null
+let thumbCropCtx = null
+
+export function cropCandidateThumbnail (canvas, candidate, size = 72) {
+  if (!canvas || canvas.width === 0 || canvas.height === 0 || !candidate) return ''
+  const rect = getFaceCropRectForCandidate(candidate)
+  if (!rect) return ''
+
+  const sx = Math.max(0, Math.floor(rect.x * canvas.width))
+  const sy = Math.max(0, Math.floor(rect.y * canvas.height))
+  const sw = Math.max(8, Math.min(canvas.width - sx, Math.round(rect.w * canvas.width)))
+  const sh = Math.max(8, Math.min(canvas.height - sy, Math.round(rect.h * canvas.height)))
+  if (sw < 8 || sh < 8) return ''
+
+  if (!thumbCropCanvas) {
+    thumbCropCanvas = document.createElement('canvas')
+    thumbCropCtx = thumbCropCanvas.getContext('2d')
+  }
+  if (thumbCropCanvas.width !== size || thumbCropCanvas.height !== size) {
+    thumbCropCanvas.width = size
+    thumbCropCanvas.height = size
+  }
+  thumbCropCtx.clearRect(0, 0, size, size)
+  thumbCropCtx.drawImage(canvas, sx, sy, sw, sh, 0, 0, size, size)
+  try {
+    return thumbCropCanvas.toDataURL('image/jpeg', 0.78)
+  } catch (e) {
+    return ''
+  }
+}
+
 export function compareFaceEmbeddings (embedding, refEmbeddings) {
   if (!embedding || !Array.isArray(refEmbeddings) || refEmbeddings.length === 0) return null
   let maxSim = -1

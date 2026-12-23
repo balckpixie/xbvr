@@ -89,6 +89,58 @@
           <span>{{ getBadgeLabelForPane(paneKey) }}{{ doubleAngle ? (paneKey === 'right' ? ' (右)' : ' (左)') : '' }}</span>
           <span v-if="faceTrackAutoZoom" class="face-track-badge-ratio">{{ Math.round(paneTrack[paneKey].targetRatio * 100) }}%</span>
         </button>
+
+        <!-- 複数人追従ターゲット選択バー（方法A: 検出顔 / 方法B: 出演女優顔写真） -->
+        <div
+          v-if="liveFaceThumbs.length >= 2 || castActors.length > 1"
+          class="person-lock-bar"
+          @mousedown.stop
+          @mouseup.stop
+          @pointerdown.stop
+          @pointerup.stop
+          @wheel.stop
+        >
+          <template v-if="liveFaceThumbs.length >= 2">
+            <span class="person-lock-label">検出</span>
+            <button
+              v-for="(opt, idx) in liveFaceThumbs"
+              :key="`live-face-${idx}`"
+              type="button"
+              class="person-lock-btn"
+              :class="{ 'is-active': opt.isLocked }"
+              :title="`検出人物 ${idx + 1} を追従ロック`"
+              @click.stop="selectLiveFaceTarget(opt)"
+            >
+              <img :src="opt.dataUrl" :alt="`Person ${idx + 1}`" />
+            </button>
+          </template>
+
+          <template v-if="castActors.length > 1">
+            <span v-if="liveFaceThumbs.length >= 2" class="person-lock-sep"></span>
+            <span class="person-lock-label">出演</span>
+            <button
+              v-for="ca in castActors"
+              :key="`cast-lock-${ca.id}`"
+              type="button"
+              class="person-lock-btn"
+              :class="{ 'is-active': lockedCastActorId === ca.id, 'is-loading': castLockLoading && lockedCastActorId === ca.id }"
+              :title="`${ca.name} の顔写真で追従対象を指定`"
+              @click.stop="lockTargetByCastActor(ca)"
+            >
+              <img :src="formatCastImageURL(ca.face_image_url || ca.image_url)" :alt="ca.name" />
+            </button>
+          </template>
+
+          <button
+            v-if="lockedCastActorId !== null || selectedLiveFaceSide !== null"
+            type="button"
+            class="person-lock-clear"
+            title="顔ロックを解除"
+            @click.stop="clearPersonFaceLock()"
+          >
+            ×
+          </button>
+        </div>
       </div>
 
       <!-- 拡大縮小率チューニングHUD -->
@@ -1097,7 +1149,7 @@
 <script>
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
-import { detectBestFace, detectBestMouth, detectBackOfHeadByPose, detectBustByPose, detectBustTopByPose, detectUpperBodyByPose, detectTorsoByPose, detectBodyByPose, detectVzoneByPose, getForwardLeanCupMultiplier, mergeHeadAndBustBoxes, mergeHeadAndVzoneBoxes, extractFaceEmbedding, compareFaceEmbeddings, warmupFaceTrackerModels, setPoseConfidenceThreshold } from '@/utils/faceTracker';
+import { detectBestFace, detectBestMouth, detectBackOfHeadByPose, detectBustByPose, detectBustTopByPose, detectUpperBodyByPose, detectTorsoByPose, detectBodyByPose, detectVzoneByPose, getForwardLeanCupMultiplier, mergeHeadAndBustBoxes, mergeHeadAndVzoneBoxes, extractFaceEmbedding, extractFaceEmbeddingFromImage, cropCandidateThumbnail, compareFaceEmbeddings, warmupFaceTrackerModels, setPoseConfidenceThreshold } from '@/utils/faceTracker';
 import { detectBestBust, detectBestVzone, detectBestBustAndVzone, buildTorsoFromOnnx, warmupBustTrackerModel } from '@/utils/bustTracker';
 import { VisualRoiTracker } from '@/utils/roiTracker';
 import { calculateTileHeight, parseThumbnailParams } from '@/utils/thumbnailSprite';
@@ -1400,7 +1452,8 @@ export default {
     disableAutoplay: { type: Boolean, default: false },
     doubleAngle: { type: Boolean, default: false },
     doubleAngleLeftRatio: { type: Number, default: 30 },
-    actorCupSize: { type: String, default: '' }
+    actorCupSize: { type: String, default: '' },
+    castActors: { type: Array, default: () => [] }
   },
   data() {
     const savedBustSettings = loadBustSettings();
@@ -1417,6 +1470,11 @@ export default {
       isDragging: false,
       dragStartX: 0,
       dragStartY: 0,
+      liveFaceThumbs: [],
+      lastFaceThumbAt: 0,
+      lockedCastActorId: null,
+      selectedLiveFaceSide: null,
+      castLockLoading: false,
       isRearVisible: true, // 初期状態は表示
       rearVisibleBeforeFaceTrack: null,
       viewMode: 'vr', // 'vr' | 'flat'
@@ -2637,6 +2695,98 @@ export default {
       }
       return kept.sort((a, b) => a.cx - b.cx);
     },
+    formatCastImageURL(u) {
+      if (!u) return '/ui/images/blank_female_profile.png';
+      if (u.startsWith('http')) {
+        return '/img/200,fit/' + u.replace('://', ':/');
+      }
+      return u;
+    },
+    async selectLiveFaceTarget(opt) {
+      if (!opt || !opt.candidate) return;
+      const targetPane = opt.pane || this.selectedTrackPane || 'left';
+      const rt = this.paneRuntime[targetPane];
+      const cfg = this.paneTrack[targetPane];
+      if (!rt || !cfg) return;
+      this.lockedCastActorId = null;
+      this.selectedLiveFaceSide = opt.side || 'custom';
+      rt.lockedPersonSide = opt.side || null;
+      rt.lastCenter = { cx: opt.candidate.cx, cy: opt.candidate.cy };
+      if (opt.candidate.worldPoint) {
+        rt.personWorldPoint = opt.candidate.worldPoint;
+      }
+      if (this.faceTrackCanvas) {
+        try {
+          const emb = await extractFaceEmbedding(this.faceTrackCanvas, opt.candidate);
+          if (emb) {
+            rt.lockedFaceEmbeddings = [emb];
+            rt.lastEmbedderAt = performance.now();
+          }
+        } catch (e) {
+          // ignore
+        }
+      }
+      this.liveFaceThumbs = this.liveFaceThumbs.map(it => Object.assign({}, it, {
+        isLocked: it === opt
+      }));
+      this.needsUpdate = true;
+    },
+    loadCrossOriginImage(src) {
+      return new Promise((resolve) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => resolve(img);
+        img.onerror = () => resolve(null);
+        img.src = src;
+      });
+    },
+    async lockTargetByCastActor(castActor) {
+      if (!castActor || !castActor.id) return;
+      if (this.lockedCastActorId === castActor.id) {
+        this.clearPersonFaceLock();
+        return;
+      }
+      const targetPane = this.selectedTrackPane || 'left';
+      const rt = this.paneRuntime[targetPane];
+      if (!rt) return;
+      const rawUrl = castActor.face_image_url || castActor.image_url;
+      if (!rawUrl) return;
+      const src = this.formatCastImageURL(rawUrl);
+      this.castLockLoading = true;
+      this.lockedCastActorId = castActor.id;
+      this.selectedLiveFaceSide = null;
+      try {
+        const img = await this.loadCrossOriginImage(src);
+        if (!img) {
+          this.lockedCastActorId = null;
+          return;
+        }
+        const emb = await extractFaceEmbeddingFromImage(img);
+        if (!emb) {
+          this.lockedCastActorId = null;
+          return;
+        }
+        rt.lockedFaceEmbeddings = [emb];
+        rt.lockedPersonSide = null;
+        rt.lastEmbedderAt = 0;
+        this.needsUpdate = true;
+      } catch (e) {
+        this.lockedCastActorId = null;
+      } finally {
+        this.castLockLoading = false;
+      }
+    },
+    clearPersonFaceLock() {
+      this.lockedCastActorId = null;
+      this.selectedLiveFaceSide = null;
+      ['left', 'right'].forEach(p => {
+        const rt = this.paneRuntime[p];
+        if (!rt) return;
+        rt.lockedFaceEmbeddings = [];
+        rt.lockedPersonSide = null;
+      });
+      this.liveFaceThumbs = this.liveFaceThumbs.map(it => Object.assign({}, it, { isLocked: false }));
+    },
     updateDetectedPersonsForPane(pane, face, sourceCam, now) {
       const cfg = this.paneTrack[pane];
       const rt = this.paneRuntime[pane];
@@ -2685,9 +2835,33 @@ export default {
         if (midWorld) {
           rt.sideMidWorldPoint = midWorld;
         }
+        // 方法A: 複数人検出時に顔サムネイルを定期生成してクリック選択できるようにする
+        if (this.faceTrackCanvas && pane === (this.selectedTrackPane || 'left') && (now - this.lastFaceThumbAt >= 650)) {
+          this.lastFaceThumbAt = now;
+          const thumbs = [];
+          for (let i = 0; i < list.length; i++) {
+            const c = list[i];
+            const url = cropCandidateThumbnail(this.faceTrackCanvas, c, 72);
+            if (!url) continue;
+            const side = i === 0 ? 'left' : (i === list.length - 1 ? 'right' : null);
+            thumbs.push({
+              dataUrl: url,
+              candidate: c,
+              pane,
+              side,
+              isLocked: i === bestIdx
+            });
+          }
+          if (thumbs.length >= 2) {
+            this.liveFaceThumbs = thumbs;
+          }
+        }
       } else {
         rt.multiPersonConfirmCount = 0;
         if (now - rt.multiPersonSeenAt > 1800) {
+          if (pane === (this.selectedTrackPane || 'left') && this.liveFaceThumbs.length > 0) {
+            this.liveFaceThumbs = [];
+          }
           rt.detectedPersons = list;
           cfg.detectedPersonCount = list.length;
           cfg.selectedPersonIdx = 0;
@@ -6504,5 +6678,87 @@ export default {
   font-size: 9.5px;
   color: #64748b;
   margin-top: 2px;
+}
+
+.person-lock-bar {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 4px;
+  padding: 4px 7px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  backdrop-filter: blur(6px);
+  pointer-events: auto;
+}
+
+.person-lock-label {
+  font-size: 10px;
+  font-weight: 700;
+  color: #cbd5e1;
+  letter-spacing: 0.02em;
+}
+
+.person-lock-sep {
+  width: 1px;
+  height: 20px;
+  background: rgba(148, 163, 184, 0.35);
+  margin: 0 2px;
+}
+
+.person-lock-btn {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 999px;
+  border: 2px solid rgba(148, 163, 184, 0.55);
+  overflow: hidden;
+  background: #0f172a;
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.person-lock-btn:hover {
+  transform: scale(1.12);
+  border-color: #38bdf8;
+}
+
+.person-lock-btn.is-active {
+  border-color: #f43f5e;
+  box-shadow: 0 0 0 2px rgba(244, 63, 94, 0.45);
+}
+
+.person-lock-btn.is-loading {
+  opacity: 0.55;
+  cursor: wait;
+}
+
+.person-lock-btn img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center top;
+}
+
+.person-lock-clear {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  background: rgba(30, 41, 59, 0.9);
+  color: #e2e8f0;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.person-lock-clear:hover {
+  background: rgba(239, 68, 68, 0.85);
+  border-color: #f87171;
+  color: #fff;
 }
 </style>
