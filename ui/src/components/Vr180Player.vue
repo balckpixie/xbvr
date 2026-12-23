@@ -4590,6 +4590,7 @@ export default {
           const distFromLockBase = lastPreferredCenter
             ? Math.hypot(face.cx - lastPreferredCenter.cx, face.cy - lastPreferredCenter.cy)
             : 0;
+          let switchedByEmbedding = false;
           if (!result.useRealCam && !result.isFaceFallback && rt.lockedFaceEmbeddings.length > 0) {
             const embedMatch = await this.resolveByFaceEmbedding(pane, face, resultNow, distFromLockBase, lastPreferredCenter, embedSrcCanvas);
             if (!cfg.enabled || cfg.targetType !== requestedType) return;
@@ -4604,6 +4605,17 @@ export default {
                 score: mc.score || face.score,
                 landmarks: mc.landmarks || face.landmarks
               };
+              switchedByEmbedding = true;
+              rt.lockLostAt = 0;
+              rt.lastCenter = { cx: mc.cx, cy: mc.cy };
+              const matchedWorld = this.screenToSpherePoint(mc.cx, mc.cy, sourceCam);
+              if (matchedWorld) {
+                rt.personWorldPoint = matchedWorld;
+                rt.lockedPersonWorldPoint = matchedWorld.clone();
+              }
+              if (this.lockedCastActorId !== null) {
+                rt.lockedPersonSide = null;
+              }
             } else if (embedMatch && embedMatch.isMismatch) {
               if (!rt.lockLostAt) {
                 rt.lockLostAt = resultNow;
@@ -4616,7 +4628,8 @@ export default {
           }
 
           // 複数人環境/左右別人物追従中: ロック中人物を見失った瞬間に別の人物へ飛び移るのを防ぐ
-          if (!result.useRealCam && !result.isFaceFallback && lastPreferredCenter) {
+          // ※ ArcFace 本人照合で明示的に切り替え先が確定したフレームはスキップする
+          if (!switchedByEmbedding && !result.useRealCam && !result.isFaceFallback && lastPreferredCenter) {
             const distFromLock = Math.hypot(face.cx - lastPreferredCenter.cx, face.cy - lastPreferredCenter.cy);
             const nearAvoid = Boolean(lastAvoidCenter && Math.hypot(face.cx - lastAvoidCenter.cx, face.cy - lastAvoidCenter.cy) < 0.22);
             const hasMultiHistory = resultNow - rt.multiPersonSeenAt <= 3500;
