@@ -2536,7 +2536,7 @@ export default {
       }
       const isCastLockActive = this.lockedCastActorId !== null;
       const minEmbedInterval = isCastLockActive
-        ? 2200
+        ? (rt.pendingCastLock ? 1500 : 2200)
         : ((rt.lockedPersonSide && rt.stableDetectStreak >= 2 && distFromLock <= 0.12) ? 3000 : 2000);
       if (now - rt.lastEmbedderAt < minEmbedInterval) return null;
       const candidates = Array.isArray(face.candidates) ? face.candidates : [];
@@ -2591,12 +2591,17 @@ export default {
             }
           }
 
-          // 出演者顔写真ロック直後の初回マッチング（実測ログに基づき相対マージン重視で判定）
-          if (rt.pendingCastLock) {
+          // 出演者顔写真ロック直後の初回マッチング、または類似度が低い間は相対マージン重視で再サーチを継続
+          if (rt.pendingCastLock || (isCastLockActive && currentSim < 0.30)) {
             const margin = secondBestSim > -1 ? (bestSim - secondBestSim) : bestSim;
-            console.info('[Vr180Player][ArcFace][castLock] pending match:', pendingScores, 'bestSim=', bestSim.toFixed(3), 'second=', secondBestSim.toFixed(3), 'margin=', margin.toFixed(3));
+            if (rt.pendingCastLock) {
+              console.info('[Vr180Player][ArcFace][castLock] pending match:', pendingScores, 'bestSim=', bestSim.toFixed(3), 'second=', secondBestSim.toFixed(3), 'margin=', margin.toFixed(3));
+            }
             if (bestCand && bestSim >= 0.16 && (secondBestSim <= -1 || margin >= 0.03)) {
-              rt.pendingCastLock = false;
+              // 高確信度(>= 0.32)になるまで pendingCastLock を維持し、より鮮明なフレームで自動補正し続ける
+              if (bestSim >= 0.32) {
+                rt.pendingCastLock = false;
+              }
               const isSameAsCurrent = Math.hypot(bestCand.cx - face.cx, bestCand.cy - face.cy) <= 0.08;
               if (!isSameAsCurrent) {
                 return { matchedCandidate: bestCand, sim: bestSim, fromCastLock: true };
@@ -2937,7 +2942,8 @@ export default {
           if (bestIdx >= 0 && bestSim >= 0.16 && (secondBestSim <= -1 || margin >= 0.03)) {
             const chosen = persons[bestIdx];
             const now = performance.now();
-            rt.pendingCastLock = false;
+            // 高確信度(>= 0.32)のときだけ再サーチを終了し、低い間はより鮮明なフレームで自動再探索を継続
+            rt.pendingCastLock = bestSim < 0.32;
             rt.switchAvoidWorldPoint = rt.personWorldPoint ? rt.personWorldPoint.clone() : null;
             rt.switchAvoidUntil = now + 2600;
             this.paneTrack[targetPane].selectedPersonIdx = bestIdx;
