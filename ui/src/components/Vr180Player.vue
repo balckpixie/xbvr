@@ -2515,8 +2515,8 @@ export default {
         return null;
       }
       const minEmbedInterval = (rt.lockedFaceEmbeddings.length >= 4 && rt.lockedPersonSide && rt.stableDetectStreak >= 2 && distFromLock <= 0.08)
-        ? 1400
-        : 320;
+        ? 2200
+        : 1100;
       if (now - rt.lastEmbedderAt < minEmbedInterval) return null;
       const candidates = Array.isArray(face.candidates) ? face.candidates : [];
       if (candidates.length < 2 && distFromLock <= 0.14) return null;
@@ -2599,9 +2599,10 @@ export default {
       const srcCanvas = embedCanvas || this.faceTrackCanvas;
       if (!rt || !face || !srcCanvas) return;
       const refs = rt.lockedFaceEmbeddings;
+      if (refs.length === 0 && !this.lockedCastActorId && this.selectedLiveFaceSide === null) return;
       if (refs.length > 0 && distFromLock > 0.10) return;
-      if (refs.length >= 4 && now - rt.lastFaceSampleAt < 2000) return;
-      if (refs.length > 0 && now - rt.lastFaceSampleAt < 500) return;
+      if (refs.length >= 4 && now - rt.lastFaceSampleAt < 3000) return;
+      if (refs.length > 0 && now - rt.lastFaceSampleAt < 1200) return;
       rt.lastFaceSampleAt = now;
       const isMultiActive = (now - rt.multiPersonSeenAt <= 3000) || (this.doubleAngle && this.doubleAngleSeparatePersons);
       extractFaceRecEmbedding(srcCanvas, face)

@@ -14,7 +14,7 @@ const ARCFACE_EYE_DIST = Math.hypot(
 )
 
 let sessionPromise = null
-let webgpuFailed = false
+let isInferring = false
 let alignCanvas = null
 let alignCtx = null
 let inputBuffer = null
@@ -27,20 +27,7 @@ async function getFaceRecSession () {
     ort.env.wasm.numThreads = 1
     ort.env.wasm.proxy = false
 
-    const hasWebGpu = !webgpuFailed && typeof navigator !== 'undefined' && !!navigator.gpu
-    if (hasWebGpu) {
-      try {
-        const session = await ort.InferenceSession.create(MODEL_URL, {
-          executionProviders: ['webgpu']
-        })
-        console.info('[faceRecognizer] w600k_mbf.onnx initialized with WebGPU')
-        return session
-      } catch (err) {
-        webgpuFailed = true
-        console.warn('[faceRecognizer] WebGPU unavailable, falling back to WASM:', err)
-      }
-    }
-
+    // Three.js / MediaPipe / NudeNet の WebGL/WebGPU と競合してハングするのを防ぐため WASM を使用
     const session = await ort.InferenceSession.create(MODEL_URL, {
       executionProviders: ['wasm']
     })
@@ -155,26 +142,32 @@ function l2Normalize (vec) {
 }
 
 async function runEmbeddingFromAlignCanvas () {
-  const session = await getFaceRecSession()
-  const imgData = alignCtx.getImageData(0, 0, FACE_SIZE, FACE_SIZE).data
-  const planeSize = FACE_SIZE * FACE_SIZE
-  if (!inputBuffer) {
-    inputBuffer = new Float32Array(3 * planeSize)
-  }
-  for (let i = 0; i < planeSize; i++) {
-    const off = i * 4
-    inputBuffer[i] = (imgData[off] - 127.5) / 127.5
-    inputBuffer[planeSize + i] = (imgData[off + 1] - 127.5) / 127.5
-    inputBuffer[planeSize * 2 + i] = (imgData[off + 2] - 127.5) / 127.5
-  }
+  if (isInferring) return null
+  isInferring = true
+  try {
+    const session = await getFaceRecSession()
+    const imgData = alignCtx.getImageData(0, 0, FACE_SIZE, FACE_SIZE).data
+    const planeSize = FACE_SIZE * FACE_SIZE
+    if (!inputBuffer) {
+      inputBuffer = new Float32Array(3 * planeSize)
+    }
+    for (let i = 0; i < planeSize; i++) {
+      const off = i * 4
+      inputBuffer[i] = (imgData[off] - 127.5) / 127.5
+      inputBuffer[planeSize + i] = (imgData[off + 1] - 127.5) / 127.5
+      inputBuffer[planeSize * 2 + i] = (imgData[off + 2] - 127.5) / 127.5
+    }
 
-  const inputName = session.inputNames[0]
-  const outputName = session.outputNames[0]
-  const tensor = new ort.Tensor('float32', inputBuffer, [1, 3, FACE_SIZE, FACE_SIZE])
-  const results = await session.run({ [inputName]: tensor })
-  const raw = results[outputName] && results[outputName].data
-  if (!raw || raw.length === 0) return null
-  return l2Normalize(raw)
+    const inputName = session.inputNames[0]
+    const outputName = session.outputNames[0]
+    const tensor = new ort.Tensor('float32', inputBuffer, [1, 3, FACE_SIZE, FACE_SIZE])
+    const results = await session.run({ [inputName]: tensor })
+    const raw = results[outputName] && results[outputName].data
+    if (!raw || raw.length === 0) return null
+    return l2Normalize(raw)
+  } finally {
+    isInferring = false
+  }
 }
 
 export async function extractFaceRecEmbedding (canvas, candidate) {
