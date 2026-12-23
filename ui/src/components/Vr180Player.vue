@@ -113,6 +113,8 @@
               'is-cast-match': opt.isCastMatched
             }"
             :title="opt.isCastMatched ? `検出人物 ${idx + 1}（指定出演者と一致）` : `検出人物 ${idx + 1} を追従ロック`"
+            @mouseenter="showPersonLockPreview($event, opt.dataUrl, opt.isCastMatched ? `検出人物 ${idx + 1}（一致）` : `検出人物 ${idx + 1}`)"
+            @mouseleave="personLockPreview = null"
             @click.stop="selectLiveFaceTarget(opt)"
           >
             <img :src="opt.dataUrl" :alt="`Person ${idx + 1}`" />
@@ -129,6 +131,8 @@
             class="person-lock-btn is-cast"
             :class="{ 'is-active': lockedCastActorId === ca.id, 'is-loading': castLockLoading && lockedCastActorId === ca.id }"
             :title="`${ca.name} の顔写真で追従対象を指定`"
+            @mouseenter="showPersonLockPreview($event, formatCastImageURL(ca.face_image_url || ca.image_url), ca.name)"
+            @mouseleave="personLockPreview = null"
             @click.stop="lockTargetByCastActor(ca)"
           >
             <img
@@ -148,6 +152,20 @@
         >
           ×
         </button>
+      </div>
+
+      <!-- 人物ロックバー ホバー拡大プレビュー -->
+      <div
+        v-if="personLockPreview"
+        class="person-lock-preview"
+        :style="{ left: `${personLockPreview.left}px`, top: `${personLockPreview.top}px` }"
+      >
+        <img
+          :src="personLockPreview.src"
+          :alt="personLockPreview.label"
+          @error="$event.target.src = '/ui/images/blank_female_profile.png'"
+        />
+        <div class="person-lock-preview-label">{{ personLockPreview.label }}</div>
       </div>
 
       <!-- 拡大縮小率チューニングHUD -->
@@ -1484,6 +1502,7 @@ export default {
       lockedCastActorId: null,
       selectedLiveFaceSide: null,
       castLockLoading: false,
+      personLockPreview: null,
       isRearVisible: true, // 初期状態は表示
       rearVisibleBeforeFaceTrack: null,
       viewMode: 'vr', // 'vr' | 'flat'
@@ -2736,6 +2755,15 @@ export default {
         }
       }
       return kept.sort((a, b) => a.cx - b.cx);
+    },
+    showPersonLockPreview(ev, src, label) {
+      if (!ev || !ev.currentTarget || !src) return;
+      const rect = ev.currentTarget.getBoundingClientRect();
+      const previewW = 148;
+      let left = rect.left + rect.width * 0.5 - previewW * 0.5;
+      left = Math.max(8, Math.min(window.innerWidth - previewW - 8, left));
+      const top = rect.bottom + 8;
+      this.personLockPreview = { src, label: label || '', left, top };
     },
     formatCastImageURL(u) {
       if (!u) return '/ui/images/blank_female_profile.png';
@@ -6984,8 +7012,8 @@ export default {
 }
 
 .person-lock-btn {
-  width: 45px;
-  height: 45px;
+  width: 36px;
+  height: 36px;
   padding: 0;
   border-radius: 999px;
   border: 2px solid rgba(148, 163, 184, 0.55);
@@ -7041,5 +7069,38 @@ export default {
   background: rgba(239, 68, 68, 0.85);
   border-color: #f87171;
   color: #fff;
+}
+
+.person-lock-preview {
+  position: fixed;
+  z-index: 1600;
+  width: 148px;
+  padding: 6px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.96);
+  border: 1px solid rgba(129, 140, 248, 0.7);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+}
+
+.person-lock-preview img {
+  display: block;
+  width: 100%;
+  height: 136px;
+  object-fit: cover;
+  object-position: center top;
+  border-radius: 7px;
+  background: #0f172a;
+}
+
+.person-lock-preview-label {
+  margin-top: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #f8fafc;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 </style>
