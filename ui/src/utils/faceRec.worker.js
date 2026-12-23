@@ -1,11 +1,9 @@
 import * as ort from 'onnxruntime-web'
 
-const MODEL_URL_PRIMARY = '/ui/onnx/w600k_r50.onnx'
-const MODEL_URL_FALLBACK = '/ui/onnx/w600k_mbf.onnx'
+const MODEL_URL = '/ui/onnx/w600k_mbf.onnx'
 const FACE_SIZE = 112
 
 let sessionPromise = null
-let activeModelUrl = null
 
 async function getSession () {
   if (sessionPromise) return sessionPromise
@@ -13,22 +11,9 @@ async function getSession () {
     ort.env.wasm.wasmPaths = '/ui/onnx/'
     ort.env.wasm.numThreads = 1
     ort.env.wasm.proxy = false
-    try {
-      const s = await ort.InferenceSession.create(MODEL_URL_PRIMARY, {
-        executionProviders: ['wasm']
-      })
-      activeModelUrl = MODEL_URL_PRIMARY
-      console.info('[faceRec.worker] loaded model:', activeModelUrl)
-      return s
-    } catch (err) {
-      console.warn('[faceRec.worker] failed to load primary model, falling back to mbf:', err)
-      const s = await ort.InferenceSession.create(MODEL_URL_FALLBACK, {
-        executionProviders: ['wasm']
-      })
-      activeModelUrl = MODEL_URL_FALLBACK
-      console.info('[faceRec.worker] loaded fallback model:', activeModelUrl)
-      return s
-    }
+    return ort.InferenceSession.create(MODEL_URL, {
+      executionProviders: ['wasm']
+    })
   })().catch(err => {
     sessionPromise = null
     throw err
