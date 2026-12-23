@@ -1271,6 +1271,7 @@ function createPaneRuntime () {
     lockedPersonSide: null,
     sideMidWorldPoint: null,
     lockedFaceEmbeddings: [],
+    personSimTracks: [],
     lastEmbedderAt: 0,
     lastFaceSampleAt: 0,
     lockLostAt: 0,
@@ -2539,6 +2540,107 @@ export default {
       if (!mid2D) return null;
       return { side: rt.lockedPersonSide, boundaryX: mid2D.cx };
     },
+    updatePersonSimTracks(rt, candidates, scoredMap, currentCandIdx, now) {
+      if (!rt) return null;
+      if (!Array.isArray(rt.personSimTracks)) {
+        rt.personSimTracks = [];
+      }
+      // 6秒以上観測のないトラックは破棄
+      const activeTracks = rt.personSimTracks.filter(t => t && (now - t.lastSeenAt <= 6000));
+      const usedTrackIdx = new Set();
+      const alpha = 0.45;
+      const candTracks = [];
+
+      let currentCandTrack = null;
+      for (let i = 0; i < candidates.length; i++) {
+        const rawSim = scoredMap.get(i);
+        if (rawSim == null) continue;
+        const c = candidates[i];
+        let bestTIdx = -1;
+        let minDist = 0.14;
+        for (let t = 0; t < activeTracks.length; t++) {
+          if (usedTrackIdx.has(t)) continue;
+          const d = Math.hypot(activeTracks[t].cx - c.cx, activeTracks[t].cy - c.cy);
+          if (d < minDist) {
+            minDist = d;
+            bestTIdx = t;
+          }
+        }
+        let track;
+        if (bestTIdx >= 0) {
+          usedTrackIdx.add(bestTIdx);
+          track = activeTracks[bestTIdx];
+          track.cx = c.cx;
+          track.cy = c.cy;
+          track.emaSim = alpha * rawSim + (1 - alpha) * track.emaSim;
+          track.lastRawSim = rawSim;
+          track.lastSeenAt = now;
+          track.history.push(rawSim);
+          if (track.history.length > 5) track.history.shift();
+        } else {
+          track = {
+            cx: c.cx,
+            cy: c.cy,
+            emaSim: rawSim,
+            lastRawSim: rawSim,
+            history: [rawSim],
+            winStreak: 0,
+            lastSeenAt: now
+          };
+          activeTracks.push(track);
+          usedTrackIdx.add(activeTracks.length - 1);
+        }
+        candTracks.push({ cand: c, idx: i, track });
+        if (i === currentCandIdx) {
+          currentCandTrack = track;
+        }
+      }
+      rt.personSimTracks = activeTracks;
+      if (candTracks.length === 0) return null;
+
+      let bestEntry = null;
+      let secondBestEmaSim = -1;
+      for (let i = 0; i < candTracks.length; i++) {
+        const e = candTracks[i];
+        if (!bestEntry || e.track.emaSim > bestEntry.track.emaSim) {
+          if (bestEntry) secondBestEmaSim = bestEntry.track.emaSim;
+          bestEntry = e;
+        } else if (e.track.emaSim > secondBestEmaSim) {
+          secondBestEmaSim = e.track.emaSim;
+        }
+      }
+
+      const currentEmaSim = currentCandTrack ? currentCandTrack.emaSim : -1;
+      const currentRawSim = currentCandTrack ? currentCandTrack.lastRawSim : -1;
+
+      // winStreak 更新: 現在のターゲットより EMA で +0.04 以上優位が連続した回数を記録
+      for (let i = 0; i < candTracks.length; i++) {
+        const t = candTracks[i].track;
+        if (bestEntry && t === bestEntry.track && bestEntry.track !== currentCandTrack && (currentEmaSim <= -1 || bestEntry.track.emaSim - currentEmaSim >= 0.04)) {
+          t.winStreak = (t.winStreak || 0) + 1;
+        } else {
+          t.winStreak = 0;
+        }
+      }
+
+      const emaScored = candTracks.map(e => ({
+        cx: e.cand.cx,
+        cy: e.cand.cy,
+        sim: e.track.emaSim,
+        rawSim: e.track.lastRawSim
+      }));
+
+      return {
+        bestCand: bestEntry ? bestEntry.cand : null,
+        bestRawSim: bestEntry ? bestEntry.track.lastRawSim : -1,
+        bestEmaSim: bestEntry ? bestEntry.track.emaSim : -1,
+        secondBestEmaSim,
+        bestWinStreak: bestEntry ? (bestEntry.track.winStreak || 0) : 0,
+        currentRawSim,
+        currentEmaSim,
+        emaScored
+      };
+    },
     async resolveByFaceEmbedding(pane, face, now, distFromLock, preferredCenter = null, embedCanvas = null) {
       const rt = this.paneRuntime[pane];
       const srcCanvas = embedCanvas || this.faceTrackCanvas;
@@ -2573,10 +2675,8 @@ export default {
 
           let bestCand = null;
           let bestSim = -1;
-          let secondBestSim = -1;
-          let currentSim = -1;
           const pendingScores = [];
-          const scoredCandidates = [];
+          const scoredMap = new Map();
           for (let i = 0; i < candidates.length; i++) {
             // 候補ごとのWASM推論の合間にメインスレッドを譲り、映像フレーム描画のカクつきを防ぐ
             if (i > 0) {
@@ -2588,58 +2688,70 @@ export default {
             if (!emb) continue;
             const sim = compareFaceRecEmbeddings(emb, rt.lockedFaceEmbeddings);
             if (sim == null) continue;
-            if (isCastLockActive) {
-              scoredCandidates.push({ cx: c.cx, cy: c.cy, sim });
-            }
+            scoredMap.set(i, sim);
             if (rt.pendingCastLock) {
               pendingScores.push({ idx: i, cx: Number(c.cx.toFixed(2)), cy: Number(c.cy.toFixed(2)), sim: Number(sim.toFixed(3)), isCur: i === currentCandIdx });
             }
-            if (i === currentCandIdx) {
-              currentSim = sim;
-            }
             if (sim > bestSim) {
-              secondBestSim = bestSim;
               bestSim = sim;
               bestCand = c;
-            } else if (sim > secondBestSim) {
-              secondBestSim = sim;
             }
-          }
-          if (isCastLockActive && scoredCandidates.length > 0 && pane === (this.selectedTrackPane || 'left')) {
-            this.updateLiveFaceThumbSimilarities(scoredCandidates);
           }
 
-          // 出演者顔写真ロック直後の初回マッチング、または類似度が低い間は相対マージン重視で再サーチを継続
-          if (rt.pendingCastLock || (isCastLockActive && currentSim < 0.30)) {
-            const margin = secondBestSim > -1 ? (bestSim - secondBestSim) : bestSim;
-            if (rt.pendingCastLock) {
-              console.info('[Vr180Player][ArcFace][castLock] pending match:', pendingScores, 'bestSim=', bestSim.toFixed(3), 'second=', secondBestSim.toFixed(3), 'margin=', margin.toFixed(3));
-            }
-            if (bestCand && bestSim >= 0.16 && (secondBestSim <= -1 || margin >= 0.03)) {
-              // 高確信度(>= 0.32)になるまで pendingCastLock を維持し、より鮮明なフレームで自動補正し続ける
-              if (bestSim >= 0.32) {
+          const temporal = this.updatePersonSimTracks(rt, candidates, scoredMap, currentCandIdx, now);
+          if (isCastLockActive && temporal && temporal.emaScored.length > 0 && pane === (this.selectedTrackPane || 'left')) {
+            this.updateLiveFaceThumbSimilarities(temporal.emaScored);
+          }
+
+          if (temporal && temporal.bestCand) {
+            const isSameAsCurrent = Math.hypot(temporal.bestCand.cx - face.cx, temporal.bestCand.cy - face.cy) <= 0.08;
+            const emaMargin = temporal.secondBestEmaSim > -1 ? (temporal.bestEmaSim - temporal.secondBestEmaSim) : temporal.bestEmaSim;
+            const rawDiffFromCur = temporal.currentRawSim > -1 ? (temporal.bestRawSim - temporal.currentRawSim) : temporal.bestRawSim;
+
+            // 高確信度ショートカット: 瞬間値で圧倒的な差（>= 40% かつ現ターゲット比 +18% 以上）があれば待たずに即切替
+            if (!isSameAsCurrent && temporal.bestRawSim >= 0.40 && rawDiffFromCur >= 0.18) {
+              if (temporal.bestEmaSim >= 0.32) {
                 rt.pendingCastLock = false;
               }
-              const isSameAsCurrent = Math.hypot(bestCand.cx - face.cx, bestCand.cy - face.cy) <= 0.08;
-              if (!isSameAsCurrent) {
-                return { matchedCandidate: bestCand, sim: bestSim, fromCastLock: true };
-              }
-              return { confirmed: true, sim: bestSim };
+              return { matchedCandidate: temporal.bestCand, sim: temporal.bestRawSim, fromCastLock: isCastLockActive };
             }
-          }
 
-          // ロック位置の人物が本人として一致している限り（ロストしていない限り）別候補へ切り替えない
-          if (distFromLock <= 0.14 && currentSim >= 0.34) {
-            return { confirmed: true, sim: currentSim };
-          }
-          if (bestCand && bestSim >= 0.38) {
-            const isSameAsCurrent = Math.hypot(bestCand.cx - face.cx, bestCand.cy - face.cy) <= 0.08;
-            if (!isSameAsCurrent && currentSim < 0.30 && bestSim >= currentSim + 0.08) {
-              return { matchedCandidate: bestCand, sim: bestSim };
+            // 出演者顔写真ロック直後・低類似度時の推移ベース再探索（EMA + 連続優位判定）
+            if (rt.pendingCastLock || (isCastLockActive && temporal.currentEmaSim < 0.30)) {
+              if (rt.pendingCastLock) {
+                console.info(
+                  '[Vr180Player][ArcFace][castLock] pending match:',
+                  pendingScores,
+                  `emaBest=${temporal.bestEmaSim.toFixed(3)} emaSecond=${temporal.secondBestEmaSim.toFixed(3)} margin=${emaMargin.toFixed(3)} streak=${temporal.bestWinStreak}`
+                );
+              }
+              if (temporal.bestEmaSim >= 0.16 && (temporal.secondBestEmaSim <= -1 || emaMargin >= 0.03)) {
+                if (temporal.bestEmaSim >= 0.32) {
+                  rt.pendingCastLock = false;
+                }
+                if (!isSameAsCurrent && temporal.bestWinStreak >= 2) {
+                  return { matchedCandidate: temporal.bestCand, sim: temporal.bestEmaSim, fromCastLock: true };
+                }
+                if (isSameAsCurrent) {
+                  return { confirmed: true, sim: temporal.bestEmaSim };
+                }
+              }
             }
-            return { confirmed: true, sim: bestSim };
-          }
-          if (bestSim >= 0 && bestSim < 0.24 && distFromLock > 0.14) {
+
+            // ロック位置の人物が本人として安定一致している限り（ロストしていない限り）別候補へ切り替えない
+            if (distFromLock <= 0.14 && temporal.currentEmaSim >= 0.34) {
+              return { confirmed: true, sim: temporal.currentEmaSim };
+            }
+            if (temporal.bestEmaSim >= 0.38) {
+              if (!isSameAsCurrent && temporal.currentEmaSim < 0.30 && temporal.bestEmaSim >= temporal.currentEmaSim + 0.08 && temporal.bestWinStreak >= 2) {
+                return { matchedCandidate: temporal.bestCand, sim: temporal.bestEmaSim };
+              }
+              return { confirmed: true, sim: temporal.bestEmaSim };
+            }
+            if (temporal.bestEmaSim >= 0 && temporal.bestEmaSim < 0.24 && distFromLock > 0.14) {
+              return { isMismatch: true, sim: temporal.bestEmaSim };
+            }
+          } else if (bestSim >= 0 && bestSim < 0.24 && distFromLock > 0.14) {
             return { isMismatch: true, sim: bestSim };
           }
         } else {
@@ -2925,6 +3037,7 @@ export default {
           return;
         }
         rt.lockedFaceEmbeddings = [...refEmbeddings];
+        rt.personSimTracks = [];
         rt.lockedPersonSide = null;
         rt.lockedPersonWorldPoint = null;
         rt.switchAvoidWorldPoint = null;
@@ -3017,13 +3130,18 @@ export default {
     formatLiveFacePreviewLabel(opt, idx) {
       const base = opt.isCastMatched ? `検出人物 ${idx + 1}（一致）` : `検出人物 ${idx + 1}`;
       if (this.lockedCastActorId !== null && opt.similarity != null) {
-        return `${base} ${Math.round(opt.similarity * 100)}%`;
+        const emaPct = Math.round(opt.similarity * 100);
+        if (opt.rawSimilarity != null) {
+          const rawPct = Math.round(opt.rawSimilarity * 100);
+          return `${base} ${emaPct}% (瞬${rawPct}%)`;
+        }
+        return `${base} ${emaPct}%`;
       }
       return base;
     },
     findPreviousThumbSimilarity(candidate) {
       if (this.lockedCastActorId === null || !candidate || !Array.isArray(this.liveFaceThumbs)) return null;
-      let bestSim = null;
+      let bestItem = null;
       let minDist = 0.14;
       for (let i = 0; i < this.liveFaceThumbs.length; i++) {
         const it = this.liveFaceThumbs[i];
@@ -3031,16 +3149,16 @@ export default {
         const d = Math.hypot(it.candidate.cx - candidate.cx, it.candidate.cy - candidate.cy);
         if (d < minDist) {
           minDist = d;
-          bestSim = it.similarity;
+          bestItem = it;
         }
       }
-      return bestSim;
+      return bestItem;
     },
     updateLiveFaceThumbSimilarities(scoredList) {
       if (!Array.isArray(this.liveFaceThumbs) || this.liveFaceThumbs.length === 0 || !Array.isArray(scoredList)) return;
       this.liveFaceThumbs = this.liveFaceThumbs.map(it => {
         if (!it || !it.candidate) return it;
-        let matchedSim = null;
+        let matched = null;
         let minDist = 0.14;
         for (let i = 0; i < scoredList.length; i++) {
           const s = scoredList[i];
@@ -3048,11 +3166,12 @@ export default {
           const d = Math.hypot(s.cx - it.candidate.cx, s.cy - it.candidate.cy);
           if (d < minDist) {
             minDist = d;
-            matchedSim = s.sim;
+            matched = s;
           }
         }
         return Object.assign({}, it, {
-          similarity: matchedSim != null ? matchedSim : it.similarity
+          similarity: matched != null ? matched.sim : it.similarity,
+          rawSimilarity: matched != null ? (matched.rawSim != null ? matched.rawSim : matched.sim) : it.rawSimilarity
         });
       });
     },
@@ -3063,13 +3182,15 @@ export default {
         const rt = this.paneRuntime[p];
         if (!rt) return;
         rt.lockedFaceEmbeddings = [];
+        rt.personSimTracks = [];
         rt.lockedPersonSide = null;
         rt.pendingCastLock = false;
       });
       this.liveFaceThumbs = this.liveFaceThumbs.map(it => Object.assign({}, it, {
         isLocked: false,
         isCastMatched: false,
-        similarity: null
+        similarity: null,
+        rawSimilarity: null
       }));
     },
     async refreshLiveFaceThumbsFromYuNet(pane, sourceCam, activeFace) {
@@ -3124,6 +3245,7 @@ export default {
           const url = cropCandidateThumbnail(srcCanvas, c, 160);
           if (!url) continue;
           const side = i === 0 ? 'left' : (i === mapped.length - 1 ? 'right' : null);
+          const prevSim = this.findPreviousThumbSimilarity(c);
           thumbs.push({
             dataUrl: url,
             candidate: c,
@@ -3131,7 +3253,8 @@ export default {
             side,
             isLocked: i === bestIdx,
             isCastMatched: this.lockedCastActorId !== null && i === bestIdx,
-            similarity: this.findPreviousThumbSimilarity(c)
+            similarity: prevSim ? prevSim.similarity : null,
+            rawSimilarity: prevSim ? prevSim.rawSimilarity : null
           });
         }
         if (thumbs.length >= 2) {
@@ -3216,6 +3339,7 @@ export default {
             const url = cropCandidateThumbnail(thumbSrc, c, 160);
             if (!url) continue;
             const side = i === 0 ? 'left' : (i === list.length - 1 ? 'right' : null);
+            const prevSim = this.findPreviousThumbSimilarity(c);
             thumbs.push({
               dataUrl: url,
               candidate: c,
@@ -3223,7 +3347,8 @@ export default {
               side,
               isLocked: i === bestIdx,
               isCastMatched: this.lockedCastActorId !== null && i === bestIdx,
-              similarity: this.findPreviousThumbSimilarity(c)
+              similarity: prevSim ? prevSim.similarity : null,
+              rawSimilarity: prevSim ? prevSim.rawSimilarity : null
             });
           }
           if (thumbs.length >= 2) {
