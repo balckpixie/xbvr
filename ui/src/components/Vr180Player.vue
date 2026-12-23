@@ -1210,6 +1210,7 @@ function createPaneRuntime () {
     targetAngles: null,
     targetFov: null,
     targetDist: null,
+    upperLostCount: 0,
     roiWorldPoint: null,
     roiLastFov: null,
     roiStepCount: 0,
@@ -2376,6 +2377,7 @@ export default {
       rt.targetAngles = null;
       rt.targetFov = null;
       rt.targetDist = null;
+      rt.upperLostCount = 0;
       rt.lastStepAt = performance.now();
       if (rt.roiTracker) rt.roiTracker.reset();
       rt.roiWorldPoint = null;
@@ -3960,14 +3962,39 @@ export default {
           if (!result || !result.box) {
             cfg.detected = false;
             rt.stableDetectStreak = 0;
-            // ロスト時に直前の移動目標へ惰性で回転・ズームし続けないよう目標値を解除してその場に静止させる
+            // ロスト時に直前の移動目標へ惰性で回転し続けないよう回転目標は解除してその場に静止させる
             rt.targetAngles = null;
             rt.lastDelta = null;
-            rt.targetFov = null;
-            rt.targetDist = null;
             rt.zoomTriggerCount = 0;
             rt.isRecentering = false;
             rt.offCenterSince = 0;
+
+            // 上半身モードでズームインし過ぎて被写体を見失った場合、一旦ズームアウトして再検出する
+            if (requestedType === 'upper' || requestedType === 'upper2') {
+              const nowMiss = performance.now();
+              if (cfg.bustMode === 'recover' && nowMiss < rt.recoverUntil) {
+                return;
+              }
+              rt.upperLostCount = (rt.upperLostCount || 0) + 1;
+              if (rt.upperLostCount >= 2 && this.canZoomOutMore(pane) && (nowMiss - (rt.lastCorrectionAt || 0) >= 3500)) {
+                const { cam } = this.getFaceTrackCameraAndControls(pane);
+                cfg.bustMode = 'recover';
+                rt.lastCorrectionAt = nowMiss;
+                rt.recoverUntil = nowMiss + 750;
+                rt.upperLostCount = 0;
+                if (this.isDistortionCorrected) {
+                  rt.targetDist = Math.max(100, Number(this.tuningMaxDist) || 1200);
+                }
+                rt.targetFov = Math.min(this.maxFov, Math.max((cam ? cam.fov : 65) + 18, 85));
+                this.needsUpdate = true;
+                return;
+              }
+            }
+
+            if (cfg.bustMode !== 'recover') {
+              rt.targetFov = null;
+              rt.targetDist = null;
+            }
             // 迷い抑制ON時は、上半身/全身への自動切替による探索回転も行わない
             if (
               !this.faceTrackHoldOnLost &&
@@ -3993,6 +4020,12 @@ export default {
             return;
           }
           let face = result.box;
+          if (requestedType === 'upper' || requestedType === 'upper2') {
+            rt.upperLostCount = 0;
+            if (cfg.bustMode === 'recover') {
+              cfg.bustMode = 'pose';
+            }
+          }
           const sourceCam = result.useRealCam ? realCamSnapshot : wideCamSnapshot;
           const resultNow = performance.now();
           if (!result.useRealCam && !result.isFaceFallback && rt.lastCenter &&
