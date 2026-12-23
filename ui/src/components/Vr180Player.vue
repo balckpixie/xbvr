@@ -2779,11 +2779,13 @@ export default {
       return null;
     },
     learnLockedFaceEmbedding(pane, face, now, distFromLock = 0, embedCanvas = null) {
+      // 出演者指定モード中は宣材写真ベクトルを正解データとして純粋に保ち、誤学習・汚染や余計な推論負荷を防ぐ
+      if (this.lockedCastActorId !== null) return;
       const rt = this.paneRuntime[pane];
       const srcCanvas = embedCanvas || this.faceTrackCanvas;
       if (!rt || !face || !srcCanvas) return;
       const refs = rt.lockedFaceEmbeddings;
-      if (refs.length === 0 && !this.lockedCastActorId && this.selectedLiveFaceSide === null) return;
+      if (refs.length === 0 && this.selectedLiveFaceSide === null) return;
       if (refs.length > 0 && distFromLock > 0.10) return;
       if (refs.length >= 4 && now - rt.lastFaceSampleAt < 3000) return;
       if (refs.length > 0 && now - rt.lastFaceSampleAt < 1200) return;
@@ -2791,7 +2793,7 @@ export default {
       const isMultiActive = (now - rt.multiPersonSeenAt <= 3000) || (this.doubleAngle && this.doubleAngleSeparatePersons);
       extractFaceRecEmbedding(srcCanvas, face)
         .then(emb => {
-          if (!emb || this._isDestroyed) return;
+          if (!emb || this._isDestroyed || this.lockedCastActorId !== null) return;
           const existing = rt.lockedFaceEmbeddings;
           if (existing.length === 0) {
             existing.push(emb);
@@ -2800,8 +2802,9 @@ export default {
           const sim = compareFaceRecEmbeddings(emb, existing);
           const minLearnSim = isMultiActive ? 0.44 : 0.38;
           if (sim != null && sim >= minLearnSim && sim < 0.92) {
+            // 先頭(index 0)の初期アンカーは絶対に破棄せず、2件目以降を差し替える
             if (existing.length >= 6) {
-              existing.shift();
+              existing.splice(1, 1);
             }
             existing.push(emb);
           }
@@ -3115,13 +3118,7 @@ export default {
                 rt.lastStepAt = now;
               }
             }
-            // 高確信度(>= 0.42)のときのみライブ顔Embeddingを追加学習（低確信度での誤学習・汚染を防止）
-            if (bestSim >= 0.42) {
-              const liveEmb = await extractFaceRecEmbedding(lockSrcCanvas, chosen);
-              if (liveEmb) {
-                rt.lockedFaceEmbeddings = [...refEmbeddings, liveEmb];
-              }
-            }
+            // 参照ベクトルは宣材写真のみに保ち、初回マッチングでの誤混入・汚染を防止する
             this.liveFaceThumbs = this.liveFaceThumbs.map((it, idx) => Object.assign({}, it, {
               isLocked: idx === bestIdx,
               isCastMatched: idx === bestIdx,
