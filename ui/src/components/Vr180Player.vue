@@ -115,7 +115,6 @@
                 'is-active': opt.isLocked && !opt.isCastMatched,
                 'is-cast-match': opt.isCastMatched
               }"
-              :title="opt.isCastMatched ? `検出人物 ${idx + 1}（指定出演者と一致）` : `検出人物 ${idx + 1} を追従ロック`"
               @mouseenter="showPersonLockPreview($event, opt.dataUrl, formatLiveFacePreviewLabel(opt))"
               @mouseleave="personLockPreview = null"
               @click.stop="selectLiveFaceTarget(opt)"
@@ -3421,7 +3420,10 @@ export default {
                 const isSameAsCurrent = chosenIdx === bestIdx || Math.hypot(mc.cx - headAnchor.cx, (mc.cy - headAnchor.cy) * 0.75) <= 0.14;
                 const emaMargin = temporal.secondBestEmaSim > -1 ? (temporal.bestEmaSim - temporal.secondBestEmaSim) : temporal.bestEmaSim;
                 const rawDiffFromCur = temporal.currentRawSim > -1 ? (temporal.bestRawSim - temporal.currentRawSim) : temporal.bestRawSim;
-                const shouldFastSwitch = !isSameAsCurrent && temporal.bestRawSim >= 0.40 && rawDiffFromCur >= 0.18 && temporal.bestFrontality >= 0.45;
+                const shouldFastSwitch = !isSameAsCurrent && (
+                  (temporal.bestRawSim >= 0.40 && rawDiffFromCur >= 0.18 && temporal.bestFrontality >= 0.45) ||
+                  (temporal.currentEmaSim >= 0 && temporal.currentEmaSim < 0.16 && temporal.bestEmaSim >= 0.25 && emaMargin >= 0.12)
+                );
                 // 本人類似度が 35% 以上で安定している間は通常切替を発火させず、別人物への誤ジャンプを防ぐ
                 const shouldNormalSwitch = !isSameAsCurrent && temporal.currentEmaSim < 0.35 && temporal.bestWinStreak >= 2 && (
                   (temporal.bestEmaSim >= 0.16 && (temporal.secondBestEmaSim <= -1 || emaMargin >= 0.03)) ||
@@ -3434,6 +3436,15 @@ export default {
                   if (chosenIdx >= 0) {
                     cfg.selectedPersonIdx = chosenIdx;
                   }
+                  // 誤人物のONNX/ROIキャッシュを破棄し、旧人物への引き戻しを防止する
+                  rt.switchAvoidWorldPoint = rt.personWorldPoint ? rt.personWorldPoint.clone() : null;
+                  rt.switchAvoidUntil = nowMatch + 2600;
+                  rt.lastOnnxVzoneBox = null;
+                  rt.lastOnnxVzoneBoxAt = 0;
+                  rt.lastOnnxBustBox = null;
+                  rt.lastOnnxBustBoxAt = 0;
+                  if (rt.roiTracker) rt.roiTracker.reset();
+                  rt.roiWorldPoint = null;
                   rt.lockedPersonSide = null;
                   rt.lockLostAt = 0;
                   rt.lastCenter = { cx: mc.cx, cy: mc.cy };
