@@ -2549,6 +2549,19 @@ export default {
             }
           }
 
+          // 出演者顔写真ロック直後の初回マッチングは、同一ドメイン外のスコア低下を考慮して最高類似度候補を採用
+          if (rt.pendingCastLock) {
+            console.info('[Vr180Player][castLock] pending match scores:', candidates.map((c, idx) => ({ idx, cx: Number(c.cx.toFixed(2)), cy: Number(c.cy.toFixed(2)) })), 'bestSim=', bestSim.toFixed(3), 'currentSim=', currentSim.toFixed(3));
+            if (bestCand && bestSim >= 0.30) {
+              rt.pendingCastLock = false;
+              const isSameAsCurrent = Math.hypot(bestCand.cx - face.cx, bestCand.cy - face.cy) <= 0.08;
+              if (!isSameAsCurrent) {
+                return { matchedCandidate: bestCand, sim: bestSim, fromCastLock: true };
+              }
+              return { confirmed: true, sim: bestSim };
+            }
+          }
+
           // ロック位置の人物が本人として一致している限り（ロストしていない限り）絶対に別候補へ切り替えない
           if (distFromLock <= 0.14 && currentSim >= 0.65) {
             return { confirmed: true, sim: currentSim };
@@ -2814,11 +2827,13 @@ export default {
       try {
         const img = await this.loadCrossOriginImage(src);
         if (!img) {
+          console.warn('[Vr180Player][castLock] failed to load cast image:', src);
           this.lockedCastActorId = null;
           return;
         }
         const emb = await extractFaceEmbeddingFromImage(img);
         if (!emb) {
+          console.warn('[Vr180Player][castLock] failed to extract embedding from cast image:', src);
           this.lockedCastActorId = null;
           return;
         }
@@ -2827,12 +2842,64 @@ export default {
         rt.lockedPersonWorldPoint = null;
         rt.switchAvoidWorldPoint = null;
         rt.switchAvoidUntil = 0;
+        rt.pendingCastLock = true;
         rt.lastEmbedderAt = 0;
         rt.lastFaceSampleAt = 0;
         if (rt.roiTracker) rt.roiTracker.reset();
         rt.roiWorldPoint = null;
+
+        // 既に複数人検出されている場合は、その場で全候補と比較して最高類似度人物へ即切り替え
+        const persons = Array.isArray(rt.detectedPersons) ? rt.detectedPersons : [];
+        if (persons.length >= 2 && this.faceTrackCanvas) {
+          let bestIdx = -1;
+          let bestSim = -1;
+          const scoreLog = [];
+          for (let i = 0; i < persons.length; i++) {
+            const p = persons[i];
+            const pEmb = await extractFaceEmbedding(this.faceTrackCanvas, p);
+            const sim = pEmb ? compareFaceEmbeddings(pEmb, [emb]) : null;
+            scoreLog.push({ idx: i, sim: sim != null ? Number(sim.toFixed(3)) : null });
+            if (sim != null && sim > bestSim) {
+              bestSim = sim;
+              bestIdx = i;
+            }
+          }
+          console.info(`[Vr180Player][castLock] "${castActor.name}" scores:`, scoreLog);
+          if (bestIdx >= 0) {
+            const chosen = persons[bestIdx];
+            const side = bestIdx === 0 ? 'left' : (bestIdx === persons.length - 1 ? 'right' : null);
+            const now = performance.now();
+            rt.pendingCastLock = false;
+            rt.switchAvoidWorldPoint = rt.personWorldPoint ? rt.personWorldPoint.clone() : null;
+            rt.switchAvoidUntil = now + 2600;
+            this.paneTrack[targetPane].selectedPersonIdx = bestIdx;
+            rt.lockedPersonSide = side;
+            rt.lastCenter = { cx: chosen.cx, cy: chosen.cy };
+            rt.personWorldPoint = chosen.worldPoint ? chosen.worldPoint.clone() : null;
+            rt.lockedPersonWorldPoint = chosen.worldPoint ? chosen.worldPoint.clone() : null;
+            if (chosen.worldPoint) {
+              const { cam, ctrl } = this.getFaceTrackCameraAndControls(targetPane);
+              if (cam && ctrl) {
+                const orbitRadius = Math.max(10, cam.position.distanceTo(ctrl.target));
+                const desiredDir = chosen.worldPoint.clone().normalize().negate();
+                const sph = new THREE.Spherical().setFromVector3(desiredDir.multiplyScalar(orbitRadius));
+                rt.targetAngles = {
+                  theta: sph.theta,
+                  phi: Math.max(0.15, Math.min(Math.PI - 0.15, sph.phi))
+                };
+                rt.lastStepAt = now;
+              }
+            }
+            // 一致したライブ顔のEmbeddingも取り込んで以降の同一映像内ロック精度を高める
+            const liveEmb = await extractFaceEmbedding(this.faceTrackCanvas, chosen);
+            if (liveEmb) {
+              rt.lockedFaceEmbeddings = [emb, liveEmb];
+            }
+          }
+        }
         this.needsUpdate = true;
       } catch (e) {
+        console.warn('[Vr180Player][castLock] error:', e);
         this.lockedCastActorId = null;
       } finally {
         this.castLockLoading = false;
@@ -2846,6 +2913,7 @@ export default {
         if (!rt) return;
         rt.lockedFaceEmbeddings = [];
         rt.lockedPersonSide = null;
+        rt.pendingCastLock = false;
       });
       this.liveFaceThumbs = this.liveFaceThumbs.map(it => Object.assign({}, it, { isLocked: false }));
     },
