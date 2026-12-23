@@ -2866,6 +2866,8 @@ export default {
         width: c.width,
         height: c.height,
         score: c.score,
+        source: c.source || cfg.targetType,
+        landmarks: c.landmarks || null,
         worldPoint: this.screenToSpherePoint(c.cx, c.cy, sourceCam)
       }));
 

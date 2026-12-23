@@ -147,7 +147,7 @@ export async function getImageEmbedder () {
  */
 export function getFaceCropRectForCandidate (candidate) {
   if (!candidate) return null
-  if (candidate.source === 'face' || candidate.source === 'mouth') {
+  if (candidate.source === 'face' || candidate.source === 'mouth' || (!candidate.source && candidate.width && candidate.height)) {
     const w = Math.max(0.05, candidate.width || 0.1)
     const h = Math.max(0.05, candidate.height || 0.1)
     const expandW = candidate.source === 'mouth' ? w * 1.9 : w * 1.35
