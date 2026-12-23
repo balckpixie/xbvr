@@ -265,8 +265,16 @@ export function cropCandidateThumbnail (canvas, candidate, size = 72) {
     thumbCropCanvas.width = size
     thumbCropCanvas.height = size
   }
+  // アスペクト比を維持して正方形に切り出す（縦横つぶれを防止）
+  const cx = sx + sw * 0.5
+  const cy = sy + sh * 0.5
+  let sq = Math.max(sw, sh)
+  sq = Math.min(sq, canvas.width, canvas.height)
+  const sqX = Math.max(0, Math.min(canvas.width - sq, Math.round(cx - sq * 0.5)))
+  const sqY = Math.max(0, Math.min(canvas.height - sq, Math.round(cy - sq * 0.5)))
+
   thumbCropCtx.clearRect(0, 0, size, size)
-  thumbCropCtx.drawImage(canvas, sx, sy, sw, sh, 0, 0, size, size)
+  thumbCropCtx.drawImage(canvas, sqX, sqY, sq, sq, 0, 0, size, size)
   try {
     return thumbCropCanvas.toDataURL('image/jpeg', 0.62)
   } catch (e) {
