@@ -1,7 +1,8 @@
 import * as ort from 'onnxruntime-web'
 
 const MODEL_URL = '/ui/onnx/yolov8n.onnx'
-const INPUT_SIZE = 640
+const INPUT_W = 640
+const INPUT_H = 480
 const PERSON_CLASS_ID = 0
 
 let sessionPromise = null
@@ -83,7 +84,7 @@ self.onmessage = async (event) => {
     const session = await getSession(preferWebGpu)
     const inputName = session.inputNames[0]
     const outputName = session.outputNames[0]
-    const tensor = new ort.Tensor('float32', inputBuffer, [1, 3, INPUT_SIZE, INPUT_SIZE])
+    const tensor = new ort.Tensor('float32', inputBuffer, [1, 3, INPUT_H, INPUT_W])
     const results = await session.run({ [inputName]: tensor })
     const out = results[outputName]
     if (!out || !out.data || !out.dims) {

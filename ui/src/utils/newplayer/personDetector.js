@@ -1,4 +1,5 @@
-const INPUT_SIZE = 640
+const INPUT_W = 640
+const INPUT_H = 480
 
 /**
  * PersonDetector:
@@ -85,24 +86,24 @@ export class PersonDetector {
     try {
       const srcW = canvas.width
       const srcH = canvas.height
-      const scale = Math.min(INPUT_SIZE / srcW, INPUT_SIZE / srcH)
+      const scale = Math.min(INPUT_W / srcW, INPUT_H / srcH)
       const drawW = Math.max(1, Math.round(srcW * scale))
       const drawH = Math.max(1, Math.round(srcH * scale))
-      const padX = Math.floor((INPUT_SIZE - drawW) * 0.5)
-      const padY = Math.floor((INPUT_SIZE - drawH) * 0.5)
+      const padX = Math.floor((INPUT_W - drawW) * 0.5)
+      const padY = Math.floor((INPUT_H - drawH) * 0.5)
 
       if (!this.padCanvas) {
         this.padCanvas = document.createElement('canvas')
-        this.padCanvas.width = INPUT_SIZE
-        this.padCanvas.height = INPUT_SIZE
+        this.padCanvas.width = INPUT_W
+        this.padCanvas.height = INPUT_H
         this.padCtx = this.padCanvas.getContext('2d', { willReadFrequently: true })
       }
       this.padCtx.fillStyle = '#727272' // YOLOv8 letterbox gray (114)
-      this.padCtx.fillRect(0, 0, INPUT_SIZE, INPUT_SIZE)
+      this.padCtx.fillRect(0, 0, INPUT_W, INPUT_H)
       this.padCtx.drawImage(canvas, 0, 0, srcW, srcH, padX, padY, drawW, drawH)
 
-      const imgData = this.padCtx.getImageData(0, 0, INPUT_SIZE, INPUT_SIZE).data
-      const planeSize = INPUT_SIZE * INPUT_SIZE
+      const imgData = this.padCtx.getImageData(0, 0, INPUT_W, INPUT_H).data
+      const planeSize = INPUT_W * INPUT_H
       const buf = new Float32Array(3 * planeSize)
       const inv255 = 1 / 255
       // YOLOv8n は RGB 順・[0, 1] 正規化
