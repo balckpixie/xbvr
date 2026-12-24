@@ -1,0 +1,336 @@
+import { detectFacesWithYuNet } from '@/utils/yunetDetector'
+import { extractFaceRecEmbedding, compareFaceRecEmbeddings } from '@/utils/faceRecognizer'
+
+export const TRACK_STATE = {
+  UNSELECTED: 'UNSELECTED',
+  TRACKING: 'TRACKING',
+  RECONFIRMING: 'RECONFIRMING',
+  LOST: 'LOST',
+  MANUAL_VIEW: 'MANUAL_VIEW'
+}
+
+export function computeFaceFrontality (landmarks) {
+  if (!Array.isArray(landmarks) || landmarks.length < 3) return 0.75
+  const e0 = landmarks[0]
+  const e1 = landmarks[1]
+  const nose = landmarks[2]
+  if (!e0 || !e1 || !nose) return 0.75
+  const eyeDist = Math.hypot(e1.x - e0.x, e1.y - e0.y)
+  if (!Number.isFinite(eyeDist) || eyeDist < 1e-4) return 0.75
+  const eyeMidX = (e0.x + e1.x) * 0.5
+  const eyeMidY = (e0.y + e1.y) * 0.5
+  const yawNorm = Math.abs(nose.x - eyeMidX) / eyeDist
+  const yawPenalty = Math.max(0, Math.min(0.65, (yawNorm - 0.06) * 1.45))
+  let pitchPenalty = 0
+  const mouth = landmarks[3]
+  if (mouth) {
+    const eyeToMouth = mouth.y - eyeMidY
+    if (eyeToMouth > eyeDist * 0.35) {
+      const noseRatio = (nose.y - eyeMidY) / eyeToMouth
+      pitchPenalty = Math.max(0, Math.min(0.35, Math.abs(noseRatio - 0.52) * 1.25))
+    }
+  }
+  return Math.max(0.2, Math.min(1.0, 1.0 - yawPenalty - pitchPenalty))
+}
+
+/**
+ * TargetManager (ペイン単位: left / right):
+ * 対象選択（登録顔照合 / クリック選択 / 検出顔クリック）と
+ * 状態遷移 (UNSELECTED -> TRACKING / RECONFIRMING / LOST / MANUAL_VIEW) を管理する。
+ */
+export class TargetManager {
+  constructor (options = {}) {
+    this.confirmThresh = options.confirmThresh || 0.24
+    this.marginThresh = options.marginThresh || 0.04
+    this.state = TRACK_STATE.UNSELECTED
+    this.targetTrackId = null
+    this.lockedCastActorId = null
+    this.refEmbeddings = []
+    this.isManualView = false
+    this.lastVerifyAt = 0
+    this.lostSinceAt = 0
+    // trackId -> { emaSim, rawSim, frontality, winStreak, faceBox, landmarks, lastSeenAt }
+    this.trackFaceStats = new Map()
+  }
+
+  reset () {
+    this.state = TRACK_STATE.UNSELECTED
+    this.targetTrackId = null
+    this.lockedCastActorId = null
+    this.refEmbeddings = []
+    this.isManualView = false
+    this.lastVerifyAt = 0
+    this.lostSinceAt = 0
+    this.trackFaceStats.clear()
+  }
+
+  selectByTrackId (trackId, optionalFaceEmbedding = null) {
+    this.lockedCastActorId = null
+    this.refEmbeddings = optionalFaceEmbedding ? [optionalFaceEmbedding] : []
+    this.targetTrackId = trackId
+    this.isManualView = false
+    this.state = TRACK_STATE.TRACKING
+    this.lostSinceAt = 0
+  }
+
+  selectByCastActor (actorId, refEmbeddings) {
+    this.lockedCastActorId = actorId
+    this.refEmbeddings = Array.isArray(refEmbeddings) ? [...refEmbeddings] : []
+    this.targetTrackId = null
+    this.isManualView = false
+    this.trackFaceStats.clear()
+    this.state = this.refEmbeddings.length > 0 ? TRACK_STATE.RECONFIRMING : TRACK_STATE.UNSELECTED
+    this.lastVerifyAt = 0
+    this.lostSinceAt = 0
+  }
+
+  enterManualView () {
+    this.isManualView = true
+    if (this.state !== TRACK_STATE.UNSELECTED) {
+      this.state = TRACK_STATE.MANUAL_VIEW
+    }
+  }
+
+  resumeFromManualView (tracks) {
+    this.isManualView = false
+    if (this.targetTrackId != null && tracks.some(t => t.id === this.targetTrackId)) {
+      this.state = TRACK_STATE.TRACKING
+      return true
+    }
+    if (this.refEmbeddings.length > 0) {
+      this.state = TRACK_STATE.RECONFIRMING
+      return false
+    }
+    this.state = TRACK_STATE.LOST
+    return false
+  }
+
+  /**
+   * クリックされた左眼元映像座標 (x, y) から一致する Track 候補を返す。
+   */
+  findTracksAtPoint (tracks, x, y) {
+    const hits = []
+    for (let i = 0; i < tracks.length; i++) {
+      const tr = tracks[i]
+      const b = tr.box
+      if (x >= b.x1 && x <= b.x2 && y >= b.y1 && y <= b.y2) {
+        const dist = Math.hypot(tr.cx - x, tr.cy - y)
+        hits.push({ track: tr, dist })
+      }
+    }
+    hits.sort((a, b) => a.dist - b.dist)
+    return hits.map(h => h.track)
+  }
+
+  /**
+   * 毎 MOT ステップでトラックの存在・密集/交差をチェックし状態を更新する。
+   *
+   * @param {Array<object>} activeTracks
+   * @param {number} now
+   * @returns {object | null} 追従すべき確定 Track (TRACKING 時のみ非 null)
+   */
+  step (activeTracks, now) {
+    if (this.state === TRACK_STATE.UNSELECTED) return null
+
+    // 古い trackFaceStats を掃除
+    const activeIds = new Set(activeTracks.map(t => t.id))
+    for (const [tid, st] of this.trackFaceStats.entries()) {
+      if (!activeIds.has(tid) && (now - st.lastSeenAt > 6000)) {
+        this.trackFaceStats.delete(tid)
+      }
+    }
+
+    if (this.isManualView) {
+      this.state = TRACK_STATE.MANUAL_VIEW
+      return null
+    }
+
+    const currentTrack = this.targetTrackId != null
+      ? activeTracks.find(t => t.id === this.targetTrackId) || null
+      : null
+
+    if (this.state === TRACK_STATE.TRACKING) {
+      if (!currentTrack) {
+        this.state = TRACK_STATE.LOST
+        this.lostSinceAt = now
+        return null
+      }
+      // 密集・交差で ID 入れ替わり疑いがあり、顔特徴量がある場合は RECONFIRMING へ
+      if (currentTrack.isCrowded && this.refEmbeddings.length > 0) {
+        const stat = this.trackFaceStats.get(currentTrack.id)
+        if (!stat || stat.emaSim < 0.32) {
+          this.state = TRACK_STATE.RECONFIRMING
+          return null
+        }
+      }
+      return currentTrack
+    }
+
+    if (this.state === TRACK_STATE.LOST) {
+      if (activeTracks.length > 0 && this.refEmbeddings.length > 0) {
+        // MOT の予測位置だけで復帰してはならず、必ず RECONFIRMING で顔照合する
+        this.state = TRACK_STATE.RECONFIRMING
+      }
+      return null
+    }
+
+    // RECONFIRMING 中はカメラ保持（null を返す）
+    return null
+  }
+
+  /**
+   * 各トラックの頭部ROIから YuNet + ArcFace を実行し、類似度 EMA を更新・再識別を行う。
+   *
+   * @param {HTMLVideoElement} video
+   * @param {import('./frameExtractor').FrameExtractor} extractor
+   * @param {Array<object>} activeTracks
+   * @param {number} now
+   */
+  async verifyFaces (video, extractor, activeTracks, now) {
+    if (!video || !extractor || activeTracks.length === 0) return
+    const hasRefs = this.refEmbeddings.length > 0
+    const interval = this.state === TRACK_STATE.RECONFIRMING ? 900 : 1800
+    if (now - this.lastVerifyAt < interval) return
+    this.lastVerifyAt = now
+
+    let bestTrackId = null
+    let bestEma = -1
+    let secondEma = -1
+    let bestRaw = -1
+    let bestFront = 0.75
+
+    for (let i = 0; i < activeTracks.length; i++) {
+      if (i > 0) {
+        await new Promise(resolve => setTimeout(resolve, 0))
+      }
+      const tr = activeTracks[i]
+      // 人物 Box の上部 48% を頭部 ROI として高解像度クロップ
+      const headRegion = {
+        x1: tr.box.x1,
+        y1: tr.box.y1,
+        x2: tr.box.x2,
+        y2: tr.box.y1 + (tr.box.y2 - tr.box.y1) * 0.52
+      }
+      const roi = extractor.extractLeftEyeRoi(video, headRegion, 0.15, 360)
+      if (!roi) continue
+
+      const dets = await detectFacesWithYuNet(roi.canvas, 0.38, 0.35)
+      if (!Array.isArray(dets) || dets.length === 0) continue
+
+      // 頭部 ROI 内で最大の顔を採用
+      let faceDet = dets[0]
+      let maxArea = 0
+      for (let d = 0; d < dets.length; d++) {
+        const b = dets[d].boundingBox
+        const area = b ? b.width * b.height : 0
+        if (area > maxArea) {
+          maxArea = area
+          faceDet = dets[d]
+        }
+      }
+      const b = faceDet.boundingBox
+      const rw = roi.canvas.width
+      const rh = roi.canvas.height
+      const localCand = {
+        cx: (b.originX + b.width * 0.5) / rw,
+        cy: (b.originY + b.height * 0.5) / rh,
+        width: b.width / rw,
+        height: b.height / rh,
+        landmarks: faceDet.keypoints || null
+      }
+
+      // ROI 座標 → 左眼元映像座標へ復元
+      const roiW = roi.rect.x2 - roi.rect.x1
+      const roiH = roi.rect.y2 - roi.rect.y1
+      const globalFaceBox = {
+        x1: roi.rect.x1 + (b.originX / rw) * roiW,
+        y1: roi.rect.y1 + (b.originY / rh) * roiH,
+        x2: roi.rect.x1 + ((b.originX + b.width) / rw) * roiW,
+        y2: roi.rect.y1 + ((b.originY + b.height) / rh) * roiH
+      }
+      const frontality = computeFaceFrontality(localCand.landmarks)
+
+      let rawSim = null
+      let emaSim = null
+      if (hasRefs) {
+        const emb = await extractFaceRecEmbedding(roi.canvas, localCand)
+        if (emb) {
+          rawSim = compareFaceRecEmbeddings(emb, this.refEmbeddings)
+        }
+      }
+
+      const prev = this.trackFaceStats.get(tr.id)
+      if (rawSim != null) {
+        let effAlpha = 0.45 * frontality
+        if (prev && prev.emaSim != null) {
+          if (rawSim > prev.emaSim && frontality >= 0.55) {
+            effAlpha = Math.max(effAlpha, 0.65)
+          }
+          emaSim = effAlpha * rawSim + (1 - effAlpha) * prev.emaSim
+        } else {
+          emaSim = rawSim
+        }
+      } else if (prev) {
+        emaSim = prev.emaSim
+        rawSim = prev.rawSim
+      }
+
+      this.trackFaceStats.set(tr.id, {
+        emaSim,
+        rawSim,
+        frontality,
+        winStreak: prev ? prev.winStreak : 0,
+        faceBox: globalFaceBox,
+        landmarks: localCand.landmarks,
+        lastSeenAt: now
+      })
+
+      if (emaSim != null) {
+        if (emaSim > bestEma) {
+          secondEma = bestEma
+          bestEma = emaSim
+          bestRaw = rawSim != null ? rawSim : emaSim
+          bestFront = frontality
+          bestTrackId = tr.id
+        } else if (emaSim > secondEma) {
+          secondEma = emaSim
+        }
+      }
+    }
+
+    if (!hasRefs || bestTrackId == null) return
+
+    const curStat = this.targetTrackId != null ? this.trackFaceStats.get(this.targetTrackId) : null
+    const curEma = curStat && curStat.emaSim != null ? curStat.emaSim : -1
+    const margin = secondEma > -1 ? (bestEma - secondEma) : bestEma
+
+    for (const [tid, st] of this.trackFaceStats.entries()) {
+      if (tid === bestTrackId && tid !== this.targetTrackId && (curEma <= -1 || bestEma - curEma >= this.marginThresh)) {
+        st.winStreak = (st.winStreak || 0) + 1
+      } else {
+        st.winStreak = 0
+      }
+    }
+
+    const bestStat = this.trackFaceStats.get(bestTrackId)
+    const streak = bestStat ? bestStat.winStreak : 0
+
+    if (this.state === TRACK_STATE.RECONFIRMING) {
+      const confirmed =
+        (bestEma >= this.confirmThresh && (secondEma <= -1 || margin >= this.marginThresh)) ||
+        (bestRaw >= 0.36 && bestFront >= 0.45 && (secondEma <= -1 || margin >= 0.06)) ||
+        (bestEma >= 0.16 && margin >= 0.05 && streak >= 2)
+      if (confirmed) {
+        this.targetTrackId = bestTrackId
+        this.state = this.isManualView ? TRACK_STATE.MANUAL_VIEW : TRACK_STATE.TRACKING
+      }
+    } else if (this.state === TRACK_STATE.TRACKING && bestTrackId !== this.targetTrackId) {
+      // 追従中に別トラックが明確に本人である場合のみ切替（本人が35%以上安定中は動かさない）
+      const fastSwitch = bestRaw >= 0.40 && (curEma < 0.22) && bestFront >= 0.45 && margin >= 0.12
+      const normalSwitch = curEma < 0.32 && bestEma >= 0.18 && margin >= this.marginThresh && streak >= 2
+      if (fastSwitch || normalSwitch) {
+        this.targetTrackId = bestTrackId
+      }
+    }
+  }
+}

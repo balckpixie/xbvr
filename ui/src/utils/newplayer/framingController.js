@@ -1,0 +1,203 @@
+function clampBox (x1, y1, x2, y2) {
+  const cx1 = Math.max(0.01, Math.min(0.98, x1))
+  const cy1 = Math.max(0.01, Math.min(0.98, y1))
+  const cx2 = Math.max(cx1 + 0.02, Math.min(0.99, x2))
+  const cy2 = Math.max(cy1 + 0.02, Math.min(0.99, y2))
+  return { x1: cx1, y1: cy1, x2: cx2, y2: cy2 }
+}
+
+function getCupOffsetMultiplier (cupSize) {
+  const map = {
+    A: 0.90,
+    B: 0.94,
+    C: 0.98,
+    D: 1.00,
+    E: 1.04,
+    F: 1.08,
+    G: 1.12,
+    H: 1.16,
+    I: 1.20,
+    J: 1.24,
+    K: 1.28
+  }
+  const key = String(cupSize || '').trim().toUpperCase().charAt(0)
+  return map[key] || 1.0
+}
+
+function getValidPoint (lm, idx, minVis = 0.25) {
+  if (!Array.isArray(lm) || !lm[idx]) return null
+  const p = lm[idx]
+  if ((p.visibility != null && p.visibility < minVis)) return null
+  if (!Number.isFinite(p.x) || !Number.isFinite(p.y)) return null
+  return p
+}
+
+function boundingBoxOfPoints (pts, padX = 0.03, padY = 0.03) {
+  const valid = pts.filter(Boolean)
+  if (valid.length === 0) return null
+  let x1 = Infinity
+  let y1 = Infinity
+  let x2 = -Infinity
+  let y2 = -Infinity
+  for (let i = 0; i < valid.length; i++) {
+    if (valid[i].x < x1) x1 = valid[i].x
+    if (valid[i].y < y1) y1 = valid[i].y
+    if (valid[i].x > x2) x2 = valid[i].x
+    if (valid[i].y > y2) y2 = valid[i].y
+  }
+  const w = Math.max(0.04, x2 - x1)
+  const h = Math.max(0.04, y2 - y1)
+  return clampBox(x1 - w * padX, y1 - h * padY, x2 + w * padX, y2 + h * padY)
+}
+
+/**
+ * FramingController:
+ * 確定した Track Box と PartEstimator の結果から、8 モード別の左眼元映像領域 (FrameRegion) を算出する。
+ *
+ * @param {'face'|'mouth'|'bust'|'vzone'|'torso'|'busttop'|'upper'|'body'} mode
+ * @param {object} track - { box: { x1, y1, x2, y2 } }
+ * @param {object} parts - PartEstimator の出力
+ * @param {{ cupSize?: string }} options
+ * @returns {{ x1: number, y1: number, x2: number, y2: number, source: string } | null}
+ */
+export function computeFrameRegion (mode, track, parts = {}, options = {}) {
+  if (!track || !track.box) return null
+  const tb = track.box
+  const tw = Math.max(0.04, tb.x2 - tb.x1)
+  const th = Math.max(0.04, tb.y2 - tb.y1)
+  const lm = parts.poseLandmarks || null
+  const cupMul = getCupOffsetMultiplier(options.cupSize)
+
+  const nose = getValidPoint(lm, 0, 0.25)
+  const lEye = getValidPoint(lm, 2, 0.25)
+  const rEye = getValidPoint(lm, 5, 0.25)
+  const lSh = getValidPoint(lm, 11, 0.25)
+  const rSh = getValidPoint(lm, 12, 0.25)
+  const lElb = getValidPoint(lm, 13, 0.20)
+  const rElb = getValidPoint(lm, 14, 0.20)
+  const lHip = getValidPoint(lm, 23, 0.22)
+  const rHip = getValidPoint(lm, 24, 0.22)
+
+  // 1. 顔 (face)
+  if (mode === 'face') {
+    if (parts.faceBox) {
+      return { ...clampBox(parts.faceBox.x1, parts.faceBox.y1, parts.faceBox.x2, parts.faceBox.y2), source: 'yunet-face' }
+    }
+    if (nose) {
+      const r = tw * 0.22
+      return { ...clampBox(nose.x - r, nose.y - r * 1.15, nose.x + r, nose.y + r * 1.05), source: 'pose-head' }
+    }
+    // フォールバック: 人物 Box 上部 26%
+    return { ...clampBox(tb.x1 + tw * 0.22, tb.y1, tb.x2 - tw * 0.22, tb.y1 + th * 0.26), source: 'box-head-fallback' }
+  }
+
+  // 2. 口 (mouth)
+  if (mode === 'mouth') {
+    if (parts.faceKeypoints && parts.faceKeypoints[3] && parts.faceBox) {
+      const m = parts.faceKeypoints[3]
+      const fw = Math.max(0.03, parts.faceBox.x2 - parts.faceBox.x1)
+      const fh = Math.max(0.03, parts.faceBox.y2 - parts.faceBox.y1)
+      return {
+        ...clampBox(m.x - fw * 0.38, m.y - fh * 0.28, m.x + fw * 0.38, m.y + fh * 0.30),
+        source: 'yunet-mouth'
+      }
+    }
+    if (parts.faceBox) {
+      const fb = parts.faceBox
+      const fw = fb.x2 - fb.x1
+      const fh = fb.y2 - fb.y1
+      return {
+        ...clampBox(fb.x1 + fw * 0.18, fb.y1 + fh * 0.56, fb.x2 - fw * 0.18, fb.y2 + fh * 0.04),
+        source: 'face-lower-fallback'
+      }
+    }
+    return null
+  }
+
+  // 3. バスト (bust)
+  if (mode === 'bust') {
+    if (parts.bustBox) {
+      return { ...clampBox(parts.bustBox.x1, parts.bustBox.y1, parts.bustBox.x2, parts.bustBox.y2), source: 'onnx-bust' }
+    }
+    if (lSh && rSh) {
+      const shMidX = (lSh.x + rSh.x) * 0.5
+      const shMidY = (lSh.y + rSh.y) * 0.5
+      const shW = Math.max(0.06, Math.hypot(rSh.x - lSh.x, rSh.y - lSh.y))
+      const cy = shMidY + shW * 0.45 * cupMul
+      const halfW = shW * 0.58
+      const halfH = shW * 0.38 * cupMul
+      return { ...clampBox(shMidX - halfW, cy - halfH, shMidX + halfW, cy + halfH), source: 'pose-bust' }
+    }
+    return { ...clampBox(tb.x1 + tw * 0.15, tb.y1 + th * 0.22, tb.x2 - tw * 0.15, tb.y1 + th * 0.48), source: 'box-bust-fallback' }
+  }
+
+  // 4. Vゾーン (vzone)
+  if (mode === 'vzone') {
+    if (parts.vzoneBox) {
+      return { ...clampBox(parts.vzoneBox.x1, parts.vzoneBox.y1, parts.vzoneBox.x2, parts.vzoneBox.y2), source: 'onnx-vzone' }
+    }
+    if (lHip && rHip) {
+      const hx = (lHip.x + rHip.x) * 0.5
+      const hy = (lHip.y + rHip.y) * 0.5
+      const hw = Math.max(0.06, Math.hypot(rHip.x - lHip.x, rHip.y - lHip.y))
+      return { ...clampBox(hx - hw * 0.65, hy - hw * 0.45, hx + hw * 0.65, hy + hw * 0.65), source: 'pose-vzone' }
+    }
+    return { ...clampBox(tb.x1 + tw * 0.2, tb.y1 + th * 0.48, tb.x2 - tw * 0.2, tb.y1 + th * 0.74), source: 'box-vzone-fallback' }
+  }
+
+  // 5. トルソー (torso)
+  if (mode === 'torso') {
+    const pts = [lSh, rSh, lHip, rHip]
+    if (parts.bustBox) {
+      pts.push({ x: parts.bustBox.x1, y: parts.bustBox.y1 }, { x: parts.bustBox.x2, y: parts.bustBox.y2 })
+    }
+    const b = boundingBoxOfPoints(pts, 0.16, 0.14)
+    if (b) return { ...b, source: 'pose-torso' }
+    return { ...clampBox(tb.x1 + tw * 0.1, tb.y1 + th * 0.18, tb.x2 - tw * 0.1, tb.y1 + th * 0.66), source: 'box-torso-fallback' }
+  }
+
+  // 6. バストトップ / バストアップ (busttop)
+  if (mode === 'busttop') {
+    const pts = [nose, lEye, rEye, lSh, rSh]
+    if (lSh && rSh) {
+      const shW = Math.max(0.06, Math.hypot(rSh.x - lSh.x, rSh.y - lSh.y))
+      const shMidY = (lSh.y + rSh.y) * 0.5
+      const bottomY = parts.bustBox ? Math.max(parts.bustBox.y2, shMidY + shW * 0.75 * cupMul) : (shMidY + shW * 0.78 * cupMul)
+      pts.push({ x: lSh.x, y: bottomY }, { x: rSh.x, y: bottomY })
+      if (nose) pts.push({ x: nose.x, y: Math.max(0.01, nose.y - shW * 0.48) })
+    }
+    const b = boundingBoxOfPoints(pts, 0.14, 0.10)
+    if (b) return { ...b, source: 'pose-busttop' }
+    return { ...clampBox(tb.x1 + tw * 0.08, tb.y1, tb.x2 - tw * 0.08, tb.y1 + th * 0.50), source: 'box-busttop-fallback' }
+  }
+
+  // 7. 上半身 (upper)
+  if (mode === 'upper') {
+    const pts = [nose, lEye, rEye, lSh, rSh, lElb, rElb, lHip, rHip]
+    if (nose && lSh && rSh) {
+      const shW = Math.max(0.06, Math.hypot(rSh.x - lSh.x, rSh.y - lSh.y))
+      pts.push({ x: nose.x, y: Math.max(0.01, nose.y - shW * 0.5) })
+    }
+    const b = boundingBoxOfPoints(pts, 0.12, 0.08)
+    if (b) return { ...b, source: 'pose-upper' }
+    return { ...clampBox(tb.x1 + tw * 0.04, tb.y1, tb.x2 - tw * 0.04, tb.y1 + th * 0.68), source: 'box-upper-fallback' }
+  }
+
+  // 8. 全身 (body)
+  if (lm) {
+    const validAll = lm.filter(p => p && (p.visibility == null || p.visibility >= 0.25))
+    const lb = boundingBoxOfPoints(validAll, 0.08, 0.06)
+    if (lb) {
+      return {
+        ...clampBox(
+          Math.min(tb.x1, lb.x1),
+          Math.min(tb.y1, lb.y1),
+          Math.max(tb.x2, lb.x2),
+          Math.max(tb.y2, lb.y2)
+        ),
+        source: 'box-pose-body'
+      }
+    }
+  }
+  return { ...clampBox(tb.x1, tb.y1, tb.x2, tb.y2), source: 'box-body' }
+}

@@ -150,13 +150,24 @@
                     </div>
                   </div>
 
-                <!-- Player ビュー -->
-                <div v-show="activeMedia === 1" class="player-tab-panel">
+                <!-- Player / NewPlayer ビュー -->
+                <div v-show="activeMedia === 1 || activeMedia === 2" class="player-tab-panel">
                   <div class="player-container">
                     <div class="player-slot">
                       <Vr180Player
                         v-if="activeMedia === 1 && currentPlayingFile"
                         ref="vrPlayer"
+                        :file="currentPlayingFile"
+                        :double-angle="isDoubleAngle"
+                        :double-angle-left-ratio.sync="doubleAngleLeftRatio"
+                        :actor-cup-size="currentActorCupSize"
+                        :cast-actors="currentPlayingSceneCast"
+                        @time-update="onPlayerTimeUpdate"
+                        @ended="onPlayerEnded"
+                      />
+                      <NewVr180Player
+                        v-else-if="activeMedia === 2 && currentPlayingFile"
+                        ref="newVrPlayer"
                         :file="currentPlayingFile"
                         :double-angle="isDoubleAngle"
                         :double-angle-left-ratio.sync="doubleAngleLeftRatio"
@@ -229,6 +240,16 @@
                     <b-icon pack="mdi" icon="play-circle-outline" size="is-small" />
                     <span>Player</span>
                     <span v-if="currentPlayingFile" class="media-playing-dot" title="Playing"></span>
+                  </button>
+                  <button
+                    type="button"
+                    class="media-switch-btn"
+                    :class="{ 'is-active': activeMedia === 2 }"
+                    @click="activeMedia = 2"
+                  >
+                    <b-icon pack="mdi" icon="motion-play-outline" size="is-small" />
+                    <span>NewPlayer</span>
+                    <span v-if="currentPlayingFile && activeMedia === 2" class="media-playing-dot" title="Playing"></span>
                   </button>
                 </div>
                 <div class="media-switcher-right">
@@ -1004,6 +1025,7 @@ import DeleteButton from '../../components/DeleteButton'
 import SceneRatings from '../../components/SceneRatings'
 import FileThumbnailStrip from '../../components/FileThumbnailStrip'
 import Vr180Player from '../../components/Vr180Player'
+import NewVr180Player from '../../components/NewVr180Player'
 import MergeActorsModal from './MergeActorsModal.vue'
 
 export default {
@@ -1025,6 +1047,7 @@ export default {
     SceneRatings,
     FileThumbnailStrip,
     Vr180Player,
+    NewVr180Player,
     MergeActorsModal
   },
   data () {
@@ -1568,16 +1591,18 @@ export default {
       }
     },
     stopAndResetPlayer () {
-      const player = this.$refs.vrPlayer
-      if (player && player.$refs && player.$refs.vrVideo) {
-        try {
-          player.$refs.vrVideo.pause()
-          player.$refs.vrVideo.removeAttribute('src')
-          player.$refs.vrVideo.load()
-        } catch (e) {
-          // ignore
+      const players = [this.$refs.vrPlayer, this.$refs.newVrPlayer]
+      players.forEach(player => {
+        if (player && player.$refs && player.$refs.vrVideo) {
+          try {
+            player.$refs.vrVideo.pause()
+            player.$refs.vrVideo.removeAttribute('src')
+            player.$refs.vrVideo.load()
+          } catch (e) {
+            // ignore
+          }
         }
-      }
+      })
       this.currentPlayingFile = null
       this.currentPlayingScene = null
       this.playQueue = []
@@ -1589,7 +1614,9 @@ export default {
         this.hideRightPane = true
         this.doubleAngleLeftRatio = 30
         this.isDoubleAngle = true
-        this.activeMedia = 1
+        if (this.activeMedia === 0) {
+          this.activeMedia = 1
+        }
       } else {
         this.isDoubleAngle = false
         if (this.prevHideRightPaneBeforeDouble !== null) {
@@ -1939,16 +1966,17 @@ export default {
         this.isPlayAllActive = false
       }
       const isSameFile = this.currentPlayingFile && this.currentPlayingFile.id === file.id
-      const wasPlayerActive = this.activeMedia === 1
+      const wasPlayerActive = this.activeMedia === 1 || this.activeMedia === 2
+      const targetMedia = this.activeMedia === 2 ? 2 : 1
 
       this.selectedScene = scene
       this.currentPlayingScene = scene
       this.currentPlayingFile = file
-      this.activeMedia = 1
+      this.activeMedia = targetMedia
 
       if (startSeconds !== null && startSeconds !== undefined) {
         this.$nextTick(() => {
-          const player = this.$refs.vrPlayer
+          const player = targetMedia === 2 ? this.$refs.newVrPlayer : this.$refs.vrPlayer
           if (!player) return
           if (isSameFile && wasPlayerActive) {
             player.seekTo(startSeconds)
