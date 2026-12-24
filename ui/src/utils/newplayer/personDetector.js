@@ -115,7 +115,7 @@ export class PersonDetector {
       }
 
       const id = ++this.seq
-      return await new Promise((resolve, reject) => {
+      const rawBoxes = await new Promise((resolve, reject) => {
         this.pending.set(id, { resolve, reject })
         w.postMessage({
           id,
@@ -131,12 +131,45 @@ export class PersonDetector {
           preferWebGpu: this.preferWebGpu
         }, [buf.buffer])
       })
+      return this._filterBlackMaskBoxes(rawBoxes, imgData, srcW, srcH, scale, padX, padY)
     } catch (err) {
       console.warn('[PersonDetector] detect error:', err)
       return null
     } finally {
       this.isRunning = false
     }
+  }
+
+  /**
+   * VR180/190°魚眼の左右端に出る真っ黒なレンズマスク（半円黒帯）の誤検出を除外する。
+   */
+  _filterBlackMaskBoxes (boxes, imgData, srcW, srcH, scale, padX, padY) {
+    if (!Array.isArray(boxes) || boxes.length === 0 || !imgData) return boxes || []
+    return boxes.filter(b => {
+      const touchesSideEdge = b.x1 <= 0.03 || b.x2 >= 0.97
+      const bx1 = padX + b.x1 * srcW * scale
+      const by1 = padY + b.y1 * srcH * scale
+      const bx2 = padX + b.x2 * srcW * scale
+      const by2 = padY + b.y2 * srcH * scale
+      const grid = 5
+      let blackCount = 0
+      let total = 0
+      for (let gy = 0; gy < grid; gy++) {
+        const py = Math.max(0, Math.min(INPUT_H - 1, Math.floor(by1 + ((gy + 0.5) / grid) * (by2 - by1))))
+        for (let gx = 0; gx < grid; gx++) {
+          const px = Math.max(0, Math.min(INPUT_W - 1, Math.floor(bx1 + ((gx + 0.5) / grid) * (bx2 - bx1))))
+          const off = (py * INPUT_W + px) * 4
+          if (imgData[off] < 12 && imgData[off + 1] < 12 && imgData[off + 2] < 12) {
+            blackCount++
+          }
+          total++
+        }
+      }
+      const blackRatio = total > 0 ? blackCount / total : 0
+      if (touchesSideEdge && blackRatio >= 0.32) return false
+      if (blackRatio >= 0.55) return false
+      return true
+    })
   }
 
   dispose () {
