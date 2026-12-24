@@ -92,13 +92,12 @@ self.onmessage = async (event) => {
     }
 
     const data = out.data
-    const dims = out.dims // YOLOv8n standard: [1, 84, 8400]
-    const numAttrs = dims[1]
-    const numPreds = dims[2]
+    const dims = out.dims // YOLOv8n: [1, 84, 8400] または [1, 8400, 84]
     const rawBoxes = []
 
-    if (numAttrs >= 5 && numPreds > 0) {
+    if (dims.length === 3 && dims[1] === 84 && dims[2] > 0) {
       // [1, 84, 8400] layout
+      const numPreds = dims[2]
       const personRowOffset = (4 + PERSON_CLASS_ID) * numPreds
       for (let i = 0; i < numPreds; i++) {
         const score = data[personRowOffset + i]
@@ -112,6 +111,34 @@ self.onmessage = async (event) => {
         const y1 = Math.max(0, Math.min(1, ((cy - bh * 0.5) - padY) / (scale * srcH)))
         const x2 = Math.max(0, Math.min(1, ((cx + bw * 0.5) - padX) / (scale * srcW)))
         const y2 = Math.max(0, Math.min(1, ((cy + bh * 0.5) - padY) / (scale * srcH)))
+        if (x2 - x1 < 0.03 || y2 - y1 < 0.05) continue
+        rawBoxes.push({ x1, y1, x2, y2, score })
+      }
+    } else if (dims.length === 3 && dims[2] >= 5 && dims[1] > 0) {
+      // [1, 8400, 84] or [1, N, 6] layout
+      const numPreds = dims[1]
+      const stride = dims[2]
+      for (let i = 0; i < numPreds; i++) {
+        const off = i * stride
+        const score = stride === 6 ? data[off + 4] : data[off + 4 + PERSON_CLASS_ID]
+        if (score < scoreThreshold) continue
+        if (stride === 6 && Math.round(data[off + 5]) !== PERSON_CLASS_ID) continue
+        let cx = data[off]
+        let cy = data[off + 1]
+        let bw = data[off + 2]
+        let bh = data[off + 3]
+        let x1, y1, x2, y2
+        if (stride === 6) {
+          x1 = Math.max(0, Math.min(1, (cx - padX) / (scale * srcW)))
+          y1 = Math.max(0, Math.min(1, (cy - padY) / (scale * srcH)))
+          x2 = Math.max(0, Math.min(1, (bw - padX) / (scale * srcW)))
+          y2 = Math.max(0, Math.min(1, (bh - padY) / (scale * srcH)))
+        } else {
+          x1 = Math.max(0, Math.min(1, ((cx - bw * 0.5) - padX) / (scale * srcW)))
+          y1 = Math.max(0, Math.min(1, ((cy - bh * 0.5) - padY) / (scale * srcH)))
+          x2 = Math.max(0, Math.min(1, ((cx + bw * 0.5) - padX) / (scale * srcW)))
+          y2 = Math.max(0, Math.min(1, ((cy + bh * 0.5) - padY) / (scale * srcH)))
+        }
         if (x2 - x1 < 0.03 || y2 - y1 < 0.05) continue
         rawBoxes.push({ x1, y1, x2, y2, score })
       }

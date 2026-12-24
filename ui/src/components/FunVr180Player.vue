@@ -24,8 +24,11 @@
         <div class="fun-det-chip">
           <span class="fun-det-dot"></span>
           <span>人物検出: {{ detPersonBoxes.length }}人</span>
-          <span>{{ detInferMs }}ms</span>
-          <span>{{ detFps }}fps</span>
+          <span v-if="detStatusMsg">{{ detStatusMsg }}</span>
+          <template v-else>
+            <span>{{ detInferMs }}ms</span>
+            <span>{{ detFps }}fps</span>
+          </template>
           <button
             type="button"
             class="fun-det-mini-toggle"
@@ -512,11 +515,7 @@ export default {
       detInferMs: 0,
       detFps: 0,
       detIntervalMs: 260,
-      _detExtractor: null,
-      _personDetector: null,
-      _lastDetRunAt: 0,
-      _detFpsTimes: [],
-      _detBusy: false
+      detStatusMsg: ''
     };
   },
   watch: {
@@ -573,6 +572,12 @@ export default {
     }
   },
   mounted() {
+    this.detExtractor = null;
+    this.personDetector = null;
+    this.lastDetRunAt = 0;
+    this.detFpsTimes = [];
+    this.detBusy = false;
+    this.isComponentDestroyed = false;
     this.initThree();
     if (this.file) {
       this.updateVideoSource(this.file);
@@ -591,7 +596,7 @@ export default {
     }
   },
   beforeDestroy() {
-    this._isDestroyed = true;
+    this.isComponentDestroyed = true;
     this.stopPersonDetection(true);
     this.stopAutoEnhanceLoop();
     window.removeEventListener("resize", this.handleResize);
@@ -1753,10 +1758,18 @@ export default {
     togglePersonDetection() {
       this.isPersonDetEnabled = !this.isPersonDetEnabled;
       if (this.isPersonDetEnabled) {
-        if (!this._detExtractor) this._detExtractor = new FrameExtractor();
-        if (!this._personDetector) this._personDetector = new PersonDetector({ preferWebGpu: false });
-        this._personDetector.warmup();
-        this._lastDetRunAt = 0;
+        if (!this.detExtractor) this.detExtractor = new FrameExtractor();
+        if (!this.personDetector) this.personDetector = new PersonDetector({ preferWebGpu: false });
+        this.detStatusMsg = 'モデル読込中...';
+        this.detFpsTimes = [];
+        this.lastDetRunAt = 0;
+        this.detBusy = false;
+        this.personDetector.warmup().then(ok => {
+          if (!this.isComponentDestroyed && this.isPersonDetEnabled) {
+            this.detStatusMsg = ok ? '' : 'モデル読込失敗';
+            this.needsUpdate = true;
+          }
+        });
         this.needsUpdate = true;
       } else {
         this.stopPersonDetection(false);
@@ -1766,11 +1779,13 @@ export default {
       this.detPersonBoxes = [];
       this.detInferMs = 0;
       this.detFps = 0;
-      this._detFpsTimes = [];
+      this.detStatusMsg = '';
+      this.detFpsTimes = [];
+      this.detBusy = false;
       this.clearDetOverlay();
-      if (disposeWorker && this._personDetector) {
-        this._personDetector.dispose();
-        this._personDetector = null;
+      if (disposeWorker && this.personDetector) {
+        this.personDetector.dispose();
+        this.personDetector = null;
       }
     },
     clearDetOverlay() {
@@ -1786,36 +1801,44 @@ export default {
       }
     },
     async runPersonDetectionStep(video) {
-      if (!this.isPersonDetEnabled || this._detBusy || !video || video.readyState < 2) return;
+      if (!this.isPersonDetEnabled || this.detBusy || !video || video.readyState < 2) return;
       const now = performance.now();
-      if (now - this._lastDetRunAt < this.detIntervalMs) return;
-      if (!this._detExtractor || !this._personDetector) return;
+      if (now - (this.lastDetRunAt || 0) < this.detIntervalMs) return;
+      if (!this.detExtractor || !this.personDetector) return;
 
-      this._lastDetRunAt = now;
-      this._detBusy = true;
+      this.lastDetRunAt = now;
+      this.detBusy = true;
       try {
-        const full = this._detExtractor.extractLeftEyeFull(video, 512, 512);
+        const full = this.detExtractor.extractLeftEyeFull(video, 512, 512);
         if (!full) return;
+        // 推論完了前でも左眼元映像ミニマップは即座に描画して真っ黒にならないようにする
+        this.drawDetMinimap(full.canvas);
+
         const t0 = performance.now();
-        const boxes = await this._personDetector.detect(full.canvas, 0.30, 0.45);
-        if (this._isDestroyed || !this.isPersonDetEnabled) return;
+        const boxes = await this.personDetector.detect(full.canvas, 0.30, 0.45);
+        if (this.isComponentDestroyed || !this.isPersonDetEnabled) return;
+        this.detStatusMsg = '';
         this.detInferMs = Math.round(performance.now() - t0);
         if (Array.isArray(boxes)) {
           this.detPersonBoxes = boxes.slice().sort((a, b) => (a.x1 + a.x2) - (b.x1 + b.x2));
         }
         const tDone = performance.now();
-        this._detFpsTimes.push(tDone);
-        while (this._detFpsTimes.length > 0 && tDone - this._detFpsTimes[0] > 3000) {
-          this._detFpsTimes.shift();
+        if (!Array.isArray(this.detFpsTimes)) this.detFpsTimes = [];
+        this.detFpsTimes.push(tDone);
+        while (this.detFpsTimes.length > 0 && tDone - this.detFpsTimes[0] > 3000) {
+          this.detFpsTimes.shift();
         }
-        if (this._detFpsTimes.length >= 2) {
-          const span = (this._detFpsTimes[this._detFpsTimes.length - 1] - this._detFpsTimes[0]) / 1000;
-          this.detFps = span > 0 ? Number(((this._detFpsTimes.length - 1) / span).toFixed(1)) : 0;
+        if (this.detFpsTimes.length >= 2) {
+          const span = (this.detFpsTimes[this.detFpsTimes.length - 1] - this.detFpsTimes[0]) / 1000;
+          this.detFps = span > 0 ? Number(((this.detFpsTimes.length - 1) / span).toFixed(1)) : 0;
         }
         this.drawDetMinimap(full.canvas);
         this.needsUpdate = true;
+      } catch (err) {
+        console.warn('[FunPlayer] person detection step error:', err);
+        this.detStatusMsg = '推論エラー';
       } finally {
-        this._detBusy = false;
+        this.detBusy = false;
       }
     },
     drawDetMinimap(fullLeftEyeCanvas) {
