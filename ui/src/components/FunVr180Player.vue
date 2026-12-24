@@ -1,0 +1,2628 @@
+<template>
+  <div class="vr-player-wrapper">
+    <div class="vr-canvas-container"
+      :class="{ 'is-flat': viewMode === 'flat' }"
+      @pointerdown="onCanvasMouseDown"
+      @pointermove="onCanvasMouseMove"
+      @pointerup="onCanvasMouseUp"
+      @pointercancel="onCanvasPointerCancel"
+      @mouseleave="handleMouseLeave"
+      @contextmenu.prevent
+      >
+      <canvas v-show="viewMode === 'vr'" ref="vrCanvas" class="vr-canvas"></canvas>
+
+      <!-- シングル/ダブルアングル用の独立操作オーバーレイ + スプリットバー -->
+      <div
+        v-show="viewMode === 'vr'"
+        ref="vrInteractionLayer"
+        class="vr-interaction-layer"
+        :class="{ 'is-double-angle': doubleAngle, 'is-resizing': isResizingSplit }"
+      >
+        <div
+          ref="leftPaneOverlay"
+          class="vr-pane-overlay"
+          :style="doubleAngle ? { flex: '0 0 auto', width: `calc(${doubleAngleLeftRatio}% - 5px)` } : { flex: '1 1 100%' }"
+          @pointerdown="setActivePane('left')"
+        ></div>
+        <div
+          v-show="doubleAngle"
+          class="vr-split-bar"
+          title="ドラッグして左右の幅比率を変更（ダブルクリックで30:70に戻す）"
+          @mousedown.stop
+          @mouseup.stop
+          @pointerdown.stop.prevent="startSplitResize"
+          @pointerup.stop
+          @dblclick.stop="resetSplitRatio"
+        >
+          <span class="vr-split-bar-handle"></span>
+        </div>
+        <div
+          v-show="doubleAngle"
+          ref="rightPaneOverlay"
+          class="vr-pane-overlay"
+          style="flex: 1 1 0%;"
+          @pointerdown="setActivePane('right')"
+        ></div>
+      </div>
+
+      <video
+        v-show="viewMode === 'flat'"
+        ref="vrVideo"
+        class="flat-video"
+        :style="videoEnhanceStyle"
+        crossorigin="anonymous"
+        playsinline
+        muted
+        @play="isPaused = false"
+        @pause="isPaused = true"
+        @waiting="isBuffering = true"
+        @seeking="isBuffering = true"
+        @playing="isBuffering = false"
+        @seeked="isBuffering = false"
+        @canplay="isBuffering = false"
+        @loadedmetadata="onLoadedMetadata"
+        @timeupdate="onTimeUpdate"
+        @ended="$emit('ended')"
+      ></video>
+      
+      <div v-if="!isReady" class="vr-loading">
+        <div class="loader"></div>
+      </div>
+
+
+      <!-- 拡大縮小率チューニングHUD -->
+      <div
+        v-if="viewMode === 'vr' && isZoomTuningMode"
+        class="zoom-tuning-hud"
+        @mousedown.stop
+        @mouseup.stop
+        @pointerdown.stop
+        @pointerup.stop
+        @wheel.stop
+      >
+        <div class="zoom-tuning-header">
+          <span class="zoom-tuning-title">拡大縮小率チューニング</span>
+          <span class="zoom-tuning-total">{{ totalZoomLabel }}</span>
+          <button type="button" class="zoom-tuning-reset" @click.stop="resetZoomTuning">リセット</button>
+          <button type="button" class="zoom-tuning-close" title="閉じる" @click.stop="isZoomTuningMode = false">×</button>
+        </div>
+        <div class="zoom-tuning-row">
+          <div class="zoom-tuning-label">
+            <span>FOV (視野角)</span>
+            <span class="zoom-tuning-val">{{ Number(currentFov).toFixed(1) }}° ({{ fovZoomRatio.toFixed(2) }}x)</span>
+          </div>
+          <input
+            type="range"
+            class="zoom-tuning-slider"
+            :min="minFov"
+            :max="maxFov"
+            step="0.5"
+            :value="currentFov"
+            @input="onTuningFovInput($event.target.value)"
+          />
+        </div>
+        <div class="zoom-tuning-row">
+          <div class="zoom-tuning-label">
+            <span>カメラ距離 (Dist)</span>
+            <span class="zoom-tuning-val">{{ currentDistance }} ({{ distZoomRatio.toFixed(2) }}x)</span>
+          </div>
+          <input
+            type="range"
+            class="zoom-tuning-slider"
+            :min="tuningMinDist"
+            :max="tuningMaxDist"
+            step="5"
+            :value="currentDistance"
+            @input="setCameraDistance($event.target.value)"
+          />
+        </div>
+        <div class="zoom-tuning-limits">
+          <label class="zoom-limit-field">
+            <span>minDist</span>
+            <input type="number" min="10" max="999" step="10" v-model.number="tuningMinDist" @change="applyTuningLimits" />
+          </label>
+          <label class="zoom-limit-field">
+            <span>maxDist</span>
+            <input type="number" min="200" max="5000" step="50" v-model.number="tuningMaxDist" @change="applyTuningLimits" />
+          </label>
+          <label class="zoom-limit-field">
+            <span>minFov</span>
+            <input type="number" min="5" max="80" step="1" v-model.number="minFov" @change="applyTuningLimits" />
+          </label>
+          <label class="zoom-limit-field">
+            <span>maxFov</span>
+            <input type="number" min="40" max="170" step="5" v-model.number="maxFov" @change="applyTuningLimits" />
+          </label>
+        </div>
+
+      </div>
+
+      <div
+        class="vr-controls"
+        :class="{ 'vr-controls-hide': !uiVisible }"
+        @mousedown.stop
+        @mouseup.stop
+        @pointerdown.stop
+        @pointerup.stop
+      >
+        
+        <div class="control-row seek-bar-row" @mousedown.stop>
+          <!-- サムネイルプレビュー: hoverTime を表示 -->
+          <div 
+            v-if="spriteConfig" 
+            class="thumbnail-preview" 
+            :style="thumbnailStyle"
+          >
+            <!-- 画像エリアのすぐ下に時間を配置 -->
+            <div class="thumbnail-time-container">
+              <span class="thumbnail-time">{{ formatTime(hoverTime) }}</span>
+            </div>
+          </div>
+
+          <span class="time-display seek-time is-current">{{ formatTime(currentTime) }}</span>
+          <input 
+            type="range" 
+            class="seek-bar" 
+            step="0.001"
+            :min="0" 
+            :max="duration" 
+            :value="currentTime"
+            @mousedown="onSeekStart"
+            @input="onSeekInput"
+            @mouseup="onSeekEnd"
+            @mousemove="updateThumbnail"
+            @mouseleave="thumbnailStyle.display = 'none'"
+          >
+          <span class="time-display seek-time is-total">{{ formatTime(duration) }}</span>
+        </div>
+
+        <div class="control-row button-row" @mousedown.stop>
+          <div class="left-controls">
+            <button class="ctrl-btn" @click="togglePlay">
+              <span class="material-icons">{{ isPaused ? 'play_arrow' : 'pause' }}</span>
+            </button>
+            <button class="ctrl-btn" @click="onStop">
+              <span class="material-icons">stop</span>
+            </button>
+            <button class="ctrl-btn" @click="onRewind">
+              <span class="material-icons">replay_10</span>
+            </button>
+            <button class="ctrl-btn" @click="onFastForward">
+              <span class="material-icons">forward_10</span>
+            </button>
+          </div>
+
+          <div class="right-controls">
+            <!-- VR / Flat モード切替ボタン -->
+            <button
+              class="ctrl-btn mode-toggle-btn"
+              :class="{ 'is-active': viewMode === 'flat' }"
+              @click.stop="toggleViewMode"
+              :title="viewMode === 'vr' ? 'Flat (2D) モードに切替' : 'VR モードに切替'"
+            >
+              <span class="mode-badge">{{ viewMode === 'vr' ? 'VR' : 'Flat' }}</span>
+            </button>
+
+            <!-- VR 投影方式切替ボタン (180 SBS / Fisheye 190) -->
+            <button
+              v-if="viewMode === 'vr'"
+              class="ctrl-btn mode-toggle-btn"
+              :class="{ 'is-active': vrProjectionMode === 'fisheye190' }"
+              @click.stop="toggleVrProjectionMode"
+              :title="vrProjectionMode === 'fisheye190' ? 'SBS 180° 表示に切替' : 'Fisheye 190° 表示に切替'"
+            >
+              <span class="mode-badge">{{ vrProjectionMode === 'fisheye190' ? 'F190' : '180' }}</span>
+            </button>
+
+            <!-- 背面映像の表示切替ボタン -->
+            <button
+              v-if="viewMode === 'vr'"
+              class="ctrl-btn" 
+              :class="{ 'is-active': isRearVisible }"
+              @click.stop="toggleRearMesh" 
+              title="背面映像の表示/非表示"
+            >
+              <span class="material-icons">
+                {{ isRearVisible ? 'visibility' : 'visibility_off' }}
+              </span>
+            </button>
+
+            <!-- 1. ゆがみ補正ボタン (ズーム)：焦点を絞る表現 -->
+            <button
+              v-if="viewMode === 'vr'"
+              class="ctrl-btn" 
+              :class="{ 'is-active': isDistortionCorrected }"
+              @click.stop="setDistortion(true)" 
+              title="ゆがみ補正 (ズーム)"
+            >
+              <span class="material-icons">center_focus_strong</span>
+            </button>
+
+            <!-- 2. 標準表示ボタン（広角）：広い範囲を表現 -->
+            <button
+              v-if="viewMode === 'vr'"
+              class="ctrl-btn" 
+              :class="{ 'is-active': !isDistortionCorrected }"
+              @click.stop="setDistortion(false)" 
+              title="標準表示 (広角)"
+            >
+              <span class="material-icons">view_in_ar</span>
+            </button>
+
+            <!-- FOVズームモード切替ボタン (ON時はCtrlなしでホイール拡大/縮小) -->
+            <button
+              v-if="viewMode === 'vr'"
+              class="ctrl-btn"
+              :class="{ 'is-active': isFovZoomMode }"
+              @click.stop="toggleFovZoomMode"
+              :title="isFovZoomMode ? 'ズームモード ON (ホイールで拡大/縮小)' : 'ズームモード OFF (Ctrl+ホイールで拡大/縮小)'"
+            >
+              <span class="material-icons">zoom_in</span>
+            </button>
+
+            <!-- 最大ズームボタン (最小FOV 15°) -->
+            <button
+              v-if="viewMode === 'vr'"
+              class="ctrl-btn mode-toggle-btn"
+              :class="{ 'is-active': currentFov <= minFov }"
+              @click.stop="setFov(minFov)"
+              title="最大ズーム (FOV 15°)"
+            >
+              <span class="mode-badge">MAX</span>
+            </button>
+
+            <!-- 最小ズームボタン (最大FOV 100°) -->
+            <button
+              v-if="viewMode === 'vr'"
+              class="ctrl-btn mode-toggle-btn"
+              :class="{ 'is-active': currentFov >= maxFov }"
+              @click.stop="setFov(maxFov)"
+              title="最小ズーム (FOV 100°)"
+            >
+              <span class="mode-badge">MIN</span>
+            </button>
+
+            <!-- 拡大縮小率チューニングモード切替 + 現在倍率表示 -->
+            <button
+              v-if="viewMode === 'vr'"
+              class="ctrl-btn mode-toggle-btn zoom-tuning-btn"
+              :class="{ 'is-active': isZoomTuningMode }"
+              @click.stop="toggleZoomTuningMode"
+              title="拡大縮小率チューニングモード (現在倍率表示 & 調整)"
+            >
+              <span class="material-icons">tune</span>
+              <span class="mode-badge zoom-ratio-badge">{{ totalZoomLabel }}</span>
+            </button>
+
+            <button
+              class="ctrl-btn mode-toggle-btn"
+              :class="{ 'is-active': isAutoEnhance }"
+              @click.stop="toggleAutoEnhance"
+              :title="isAutoEnhance ? '自動明るさ・コントラスト調整: ON (クリックでOFF)' : '自動明るさ・コントラスト調整: OFF (クリックでON)'"
+            >
+              <span class="material-icons">auto_fix_high</span>
+              <span class="mode-badge">AUTO</span>
+            </button>
+
+            <button v-if="viewMode === 'vr'" class="ctrl-btn" @click.stop="onRecenter" title="正面に戻す">
+              <span class="material-icons">home</span>
+            </button>
+            <button class="ctrl-btn" :class="{ 'is-active': isMuted }" @click="onToggleMute">
+              <span class="material-icons">{{ isMuted ? 'volume_off' : 'volume_up' }}</span>
+            </button>
+            <input type="range" class="volume-bar" min="0" max="1" step="0.1" @input="onVolumeChange">
+            <button class="ctrl-btn" @click="onToggleFullScreen">
+              <span class="material-icons">fullscreen</span>
+            </button>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- ローディングオーバーレイ -->
+    <div v-if="isBuffering" class="loading-overlay">
+      <div class="spinner"></div>
+    </div>
+
+  </div>
+</template>
+
+<script>
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
+import { calculateTileHeight, parseThumbnailParams } from '@/utils/thumbnailSprite';
+
+const ZOOM_TUNING_SETTINGS_STORAGE_KEY = 'xbvr_funplayer_zoom_tuning_v1';
+
+function loadZoomTuningSettings () {
+  const defaults = {
+    minFov: 15,
+    maxFov: 100,
+    tuningMinDist: 10,
+    tuningMaxDist: 1200,
+    hasCustomDistLimits: false
+  };
+  try {
+    const raw = localStorage.getItem(ZOOM_TUNING_SETTINGS_STORAGE_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return defaults;
+    const minFov = typeof parsed.minFov === 'number' ? Math.max(5, Math.min(165, parsed.minFov)) : defaults.minFov;
+    const maxFov = typeof parsed.maxFov === 'number' ? Math.max(minFov + 5, Math.min(175, parsed.maxFov)) : Math.max(minFov + 5, defaults.maxFov);
+    const tuningMinDist = typeof parsed.tuningMinDist === 'number' ? Math.max(10, Math.min(999, parsed.tuningMinDist)) : defaults.tuningMinDist;
+    const tuningMaxDist = typeof parsed.tuningMaxDist === 'number' ? Math.max(tuningMinDist + 10, Math.min(5000, parsed.tuningMaxDist)) : Math.max(tuningMinDist + 10, defaults.tuningMaxDist);
+    return {
+      minFov,
+      maxFov,
+      tuningMinDist,
+      tuningMaxDist,
+      hasCustomDistLimits: typeof parsed.tuningMinDist === 'number' || typeof parsed.tuningMaxDist === 'number'
+    };
+  } catch (e) {
+    return defaults;
+  }
+}
+
+export default {
+  name: 'FunVr180Player',
+  props: {
+    file: { type: Object, default: null },
+    disableAutoplay: { type: Boolean, default: false },
+    doubleAngle: { type: Boolean, default: false },
+    doubleAngleLeftRatio: { type: Number, default: 30 },
+    actorCupSize: { type: String, default: '' },
+    castActors: { type: Array, default: () => [] }
+  },
+  data() {
+    const savedZoomTuning = loadZoomTuningSettings();
+    return {
+      isReady: false,
+      isPaused: true,
+      isMuted: true,
+      currentVolume: 1.0,
+      lastVolume: 1.0,
+      isSeeking: false,
+      isBuffering: false,
+      isDragging: false,
+      dragStartX: 0,
+      dragStartY: 0,
+      isRearVisible: true,
+      viewMode: 'vr',
+      vrProjectionMode: '180_sbs',
+      isAutoEnhance: localStorage.getItem('xbvr_vrplayer_auto_enhance') === 'true',
+      enhanceBrightness: 1.0,
+      enhanceContrast: 1.0,
+      enhanceHighlightCompress: 0.0,
+      targetEnhanceBrightness: 1.0,
+      targetEnhanceContrast: 1.0,
+      targetEnhanceHighlightCompress: 0.0,
+      autoEnhanceTimer: null,
+      autoEnhanceCanvas: null,
+      autoEnhanceCtx: null,
+      autoEnhanceTimeline: null,
+      autoEnhanceTimelineIndex: -1,
+      autoEnhanceFrameCount: 0,
+      isDistortionCorrected: false,
+      isFovZoomMode: false,
+      isZoomTuningMode: false,
+      currentFov: 75,
+      currentDistance: 100,
+      minFov: savedZoomTuning.minFov,
+      maxFov: savedZoomTuning.maxFov,
+      tuningMinDist: savedZoomTuning.tuningMinDist,
+      tuningMaxDist: savedZoomTuning.tuningMaxDist,
+      hasCustomDistLimits: savedZoomTuning.hasCustomDistLimits,
+      baseFov: 75,
+      correctedFov: 50,
+      activePane: 'left',
+      isSplitting: false,
+      splitStartX: 0,
+      splitStartRatio: 30,
+      splitContainerWidth: 0,
+      isFullScreen: false,
+      mouseMoved: false,
+      vr: {
+        scene: null,
+        camera: null,
+        cameraRight: null,
+        renderer: null,
+        controls: null,
+        controlsRight: null,
+        frontMesh: null,
+        rearMesh: null,
+        commonMaterial: null,
+        enhanceUniforms: null,
+        videoTexture: null,
+        animationId: null,
+        renderSize: null,
+        videoFrameCallbackId: null,
+        hasNewVideoFrame: false,
+        lastRenderedVideoTime: -1
+      },
+      needsUpdate: true,
+      resizeObserver: null,
+      uiVisible: false,
+      uiTimer: null,
+      currentTime: 0,
+      duration: 0,
+      spriteConfig: null,
+      _spriteImage: null,
+      hoverVisible: false,
+      hoverTime: 0,
+      hoverThumbLeft: 0,
+      hoverStyle: {
+        left: '0px',
+        backgroundImage: '',
+        backgroundPosition: '0px 0px',
+        width: '160px',
+        height: '90px'
+      }
+    };
+  },
+  watch: {
+    file: {
+      handler(newFile) {
+        if (newFile && this.isReady) {
+          this.updateVideoSource(newFile);
+        }
+      },
+      immediate: false
+    },
+    doubleAngle(enabled) {
+      if (!enabled) {
+        this.activePane = 'left';
+        if (this.vr.controls) this.vr.controls.enabled = true;
+        if (this.vr.controlsRight) this.vr.controlsRight.enabled = false;
+      } else if (this.vr.camera && this.vr.cameraRight && this.vr.controls && this.vr.controlsRight) {
+        this.vr.cameraRight.position.copy(this.vr.camera.position);
+        this.vr.cameraRight.quaternion.copy(this.vr.camera.quaternion);
+        this.vr.cameraRight.fov = this.vr.camera.fov;
+        this.vr.cameraRight.updateProjectionMatrix();
+        this.vr.controlsRight.target.copy(this.vr.controls.target);
+        this.vr.controlsRight.update();
+        this.setActivePane(this.activePane);
+      }
+      this.needsUpdate = true;
+      this.$nextTick(() => this.handleResize());
+    },
+    doubleAngleLeftRatio() {
+      this.needsUpdate = true;
+    }
+  },
+  computed: {
+    fovZoomRatio() {
+      const fov = Math.max(5, Math.min(175, Number(this.currentFov) || this.baseFov));
+      const baseTan = Math.tan((this.baseFov * Math.PI) / 360);
+      const curTan = Math.tan((fov * Math.PI) / 360);
+      return baseTan / curTan;
+    },
+    distZoomRatio() {
+      return 1100 / (1000 + Math.max(10, Number(this.currentDistance) || 100));
+    },
+    totalZoomRatio() {
+      return this.fovZoomRatio * this.distZoomRatio;
+    },
+    totalZoomLabel() {
+      return `${this.totalZoomRatio.toFixed(2)}x`;
+    },
+    videoEnhanceStyle() {
+      if (!this.isAutoEnhance) return {};
+      return {
+        filter: `brightness(${this.enhanceBrightness.toFixed(3)}) contrast(${this.enhanceContrast.toFixed(3)})`
+      };
+    }
+  },
+  mounted() {
+    this.initThree();
+    if (this.file) {
+      this.updateVideoSource(this.file);
+    }
+    this.resizeObserver = new ResizeObserver(() => {
+      this.handleResize();
+    });
+    this.resizeObserver.observe(this.$el);
+    window.addEventListener("resize", this.handleResize);
+    const container = this.$el.querySelector(".vr-canvas-container");
+    if (container) {
+      container.addEventListener("wheel", this.onDocumentMouseWheel, { passive: false, capture: true });
+    }
+    if (this.isAutoEnhance) {
+      this.startAutoEnhanceLoop();
+    }
+  },
+  beforeDestroy() {
+    this.stopAutoEnhanceLoop();
+    window.removeEventListener("resize", this.handleResize);
+    if (this.resizeObserver) this.resizeObserver.disconnect();
+    const container = this.$el.querySelector(".vr-canvas-container");
+    if (container) {
+      container.removeEventListener('wheel', this.onDocumentMouseWheel, { capture: true });
+    }
+    this.dispose();
+  },
+  methods: {
+    dispose() {
+      cancelAnimationFrame(this.vr.animationId);
+      const video = this.$refs.vrVideo;
+      if (video && this.vr.videoFrameCallbackId != null && typeof video.cancelVideoFrameCallback === 'function') {
+        try { video.cancelVideoFrameCallback(this.vr.videoFrameCallbackId); } catch (e) {}
+        this.vr.videoFrameCallbackId = null;
+      }
+      this.stopSplitResize();
+      if (this.vr.controls) {
+        this.vr.controls.dispose();
+      }
+      if (this.vr.controlsRight) {
+        this.vr.controlsRight.dispose();
+      }
+      if (this.vr.renderer) {
+        this.vr.renderer.dispose();
+        this.vr.renderer.forceContextLoss();
+      }
+      if (this.vr.frontMesh) {
+        this.vr.frontMesh.geometry.dispose();
+        this.vr.frontMesh.material.dispose();
+      }
+      if (this.vr.rearMesh) {
+        this.vr.rearMesh.geometry.dispose();
+        this.vr.rearMesh.material.dispose();
+      }
+    },
+    
+    /**
+     * 指定した時間（秒）にシークする
+     * @param {number} time - 秒数
+     */
+    seekTo(time) {
+      const video = this.$refs.vrVideo;
+      if (video) {
+        video.currentTime = time;
+        
+        this.needsUpdate = true;
+      }
+    },
+
+    initThree() {
+      const canvas = this.$refs.vrCanvas;
+      this.initBaseScene(canvas);
+      this.initControls(canvas);
+      this.initVRMesh();
+      this.handleResize();
+      this.isReady = true;
+      this.animate();
+    },
+
+    initBaseScene(canvas) {
+      // this.vr.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+      this.vr.renderer = new THREE.WebGLRenderer({
+        canvas,
+        antialias: false, // ここをfalseにする
+        depth: false,
+        stencil: false,
+        powerPreference: 'high-performance',
+        precision: 'mediump' // 'highp'（高精度）から'mediump'（中精度）へ下げる
+      });
+      this.vr.renderer.sortObjects = false;
+
+      //this.vr.renderer.setPixelRatio(window.devicePixelRatio);
+      this.vr.renderer.setPixelRatio(1.0);
+      this.vr.renderer.outputColorSpace = THREE.SRGBColorSpace;
+      this.vr.scene = new THREE.Scene();
+      this.vr.camera = new THREE.PerspectiveCamera(this.correctedFov, 1, 1, 20000);
+      this.vr.camera.position.set(100, 0, 0);
+      this.vr.camera.lookAt(0, 0, 0);
+      this.vr.cameraRight = new THREE.PerspectiveCamera(this.correctedFov, 1, 1, 20000);
+      this.vr.cameraRight.position.set(100, 0, 0);
+      this.vr.cameraRight.lookAt(0, 0, 0);
+    },
+
+    setupOrbitControls(controls) {
+      controls.rotateSpeed = -0.5;
+      controls.enablePan = false;
+      controls.enableDamping = true;
+      controls.dampingFactor = 0.05;
+      controls.target.set(0, 0, 0);
+      controls.enableZoom = true;
+      controls.zoomSpeed = 2.0;
+      controls.addEventListener('change', () => {
+        this.needsUpdate = true;
+      });
+    },
+
+    initControls(canvas) {
+      const leftDom = this.$refs.leftPaneOverlay || canvas;
+      const rightDom = this.$refs.rightPaneOverlay || canvas;
+      this.vr.controls = new OrbitControls(this.vr.camera, leftDom);
+      this.setupOrbitControls(this.vr.controls);
+      this.vr.controlsRight = new OrbitControls(this.vr.cameraRight, rightDom);
+      this.setupOrbitControls(this.vr.controlsRight);
+
+      // 標準のズーム（前後移動）の設定
+      this.updateControlsDistanceLimits();
+    },
+    getActiveCamera() {
+      if (this.doubleAngle && this.activePane === 'right' && this.vr.cameraRight) {
+        return this.vr.cameraRight;
+      }
+      return this.vr.camera;
+    },
+    getActiveControls() {
+      if (this.doubleAngle && this.activePane === 'right' && this.vr.controlsRight) {
+        return this.vr.controlsRight;
+      }
+      return this.vr.controls;
+    },
+    setActivePane(pane) {
+      this.activePane = pane === 'right' && this.doubleAngle ? 'right' : 'left';
+      const cam = this.getActiveCamera();
+      const ctrl = this.getActiveControls();
+      if (cam) {
+        this.currentFov = cam.fov;
+      }
+      if (cam && ctrl) {
+        this.currentDistance = Math.round(cam.position.distanceTo(ctrl.target));
+      }
+    },
+    startSplitResize(event) {
+      if (event && event.button !== undefined && event.button !== 0) return;
+      if (!this.$refs.vrInteractionLayer) return;
+      this.stopSplitResize();
+      this.isResizingSplit = true;
+      window.addEventListener('pointermove', this.onSplitResizeMove, true);
+      window.addEventListener('pointerup', this.stopSplitResize, true);
+      window.addEventListener('pointercancel', this.stopSplitResize, true);
+      window.addEventListener('mouseup', this.stopSplitResize, true);
+      window.addEventListener('blur', this.stopSplitResize);
+    },
+    onSplitResizeMove(event) {
+      if (!this.isResizingSplit) return;
+      if (event && typeof event.buttons === 'number' && (event.buttons & 1) === 0) {
+        this.stopSplitResize();
+        return;
+      }
+      const layer = this.$refs.vrInteractionLayer;
+      if (!layer) return;
+      const rect = layer.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const pct = ((event.clientX - rect.left) / rect.width) * 100;
+      const clamped = Math.min(85, Math.max(15, Math.round(pct * 10) / 10));
+      this.$emit('update:doubleAngleLeftRatio', clamped);
+      this.needsUpdate = true;
+    },
+    stopSplitResize() {
+      if (this.isResizingSplit) {
+        this.isResizingSplit = false;
+      }
+      window.removeEventListener('pointermove', this.onSplitResizeMove, true);
+      window.removeEventListener('pointerup', this.stopSplitResize, true);
+      window.removeEventListener('pointercancel', this.stopSplitResize, true);
+      window.removeEventListener('mouseup', this.stopSplitResize, true);
+      window.removeEventListener('blur', this.stopSplitResize);
+    },
+    resetSplitRatio() {
+      this.$emit('update:doubleAngleLeftRatio', 30);
+      this.needsUpdate = true;
+    },
+    updateControlsDistanceLimits(forceDefault = false) {
+      if (forceDefault || !this.hasCustomDistLimits) {
+        this.tuningMinDist = this.isDistortionCorrected ? 10 : 83;
+        this.tuningMaxDist = 1200;
+      }
+      ;[this.vr.controls, this.vr.controlsRight].forEach(ctrl => {
+        if (!ctrl) return;
+        ctrl.minDistance = this.tuningMinDist;
+        ctrl.maxDistance = this.tuningMaxDist;
+      });
+    },
+    toggleZoomTuningMode() {
+      this.isZoomTuningMode = !this.isZoomTuningMode;
+      const cam = this.getActiveCamera();
+      const ctrl = this.getActiveControls();
+      if (this.isZoomTuningMode && cam && ctrl) {
+        this.currentFov = cam.fov;
+        this.currentDistance = Math.round(cam.position.distanceTo(ctrl.target));
+      }
+      this.handleMouseMove();
+    },
+    onTuningFovInput(val) {
+      const cam = this.getActiveCamera();
+      if (!cam) return;
+      const clamped = Math.max(this.minFov, Math.min(this.maxFov, Number(val) || this.defaultFov));
+      cam.fov = clamped;
+      cam.updateProjectionMatrix();
+      this.currentFov = clamped;
+      this.needsUpdate = true;
+    },
+    setCameraDistance(newDist) {
+      const cam = this.getActiveCamera();
+      const ctrl = this.getActiveControls();
+      if (!cam || !ctrl) return;
+      const minD = Math.max(10, Number(this.tuningMinDist) || 10);
+      const maxD = Math.max(minD + 10, Number(this.tuningMaxDist) || 1200);
+      const clamped = Math.max(minD, Math.min(maxD, Number(newDist) || 100));
+      const dir = new THREE.Vector3().subVectors(cam.position, ctrl.target);
+      if (dir.lengthSq() < 1e-6) {
+        dir.set(1, 0, 0);
+      }
+      dir.normalize().multiplyScalar(clamped);
+      cam.position.copy(ctrl.target).add(dir);
+      ctrl.update();
+      this.currentDistance = Math.round(clamped);
+      this.needsUpdate = true;
+    },
+    applyTuningLimits() {
+      const minD = Math.max(10, Number(this.tuningMinDist) || 10);
+      const maxD = Math.max(minD + 10, Number(this.tuningMaxDist) || 1200);
+      this.tuningMinDist = minD;
+      this.tuningMaxDist = maxD;
+      const minF = Math.max(5, Math.min(165, Number(this.minFov) || 15));
+      const maxF = Math.max(minF + 5, Math.min(175, Number(this.maxFov) || 100));
+      this.minFov = minF;
+      this.maxFov = maxF;
+      ;[this.vr.controls, this.vr.controlsRight].forEach(ctrl => {
+        if (!ctrl) return;
+        ctrl.minDistance = minD;
+        ctrl.maxDistance = maxD;
+        ctrl.update();
+      });
+      if (this.currentDistance < minD || this.currentDistance > maxD) {
+        this.setCameraDistance(this.currentDistance);
+      }
+      if (this.currentFov < minF || this.currentFov > maxF) {
+        this.onTuningFovInput(this.currentFov);
+      }
+      this.hasCustomDistLimits = true;
+      this.saveZoomTuningSettings();
+      this.needsUpdate = true;
+    },
+    resetZoomTuning() {
+      this.minFov = 15;
+      this.maxFov = 100;
+      this.tuningMinDist = 10;
+      this.tuningMaxDist = 1200;
+      this.hasCustomDistLimits = false;
+      this.isFovZoomMode = false;
+      this.saveZoomTuningSettings();
+      this.onRecenter();
+      this.updateControlsDistanceLimits(true);
+      this.currentDistance = 100;
+      this.needsUpdate = true;
+    },
+    saveZoomTuningSettings() {
+      try {
+        localStorage.setItem(ZOOM_TUNING_SETTINGS_STORAGE_KEY, JSON.stringify({
+          minFov: this.minFov,
+          maxFov: this.maxFov,
+          tuningMinDist: this.tuningMinDist,
+          tuningMaxDist: this.tuningMaxDist
+        }));
+      } catch (e) {
+        // ignore storage errors
+      }
+    },
+    initVRMesh() {
+      const video = this.$refs.vrVideo;
+      if (!video) return;
+      
+      // 1. テクスチャの設定（以前のコードの設定を継承）
+      const texture = new THREE.VideoTexture(video);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.wrapS = THREE.ClampToEdgeWrapping;
+      texture.minFilter = texture.magFilter = THREE.LinearFilter;
+      texture.generateMipmaps = false; // ミップマップ生成をオフにしてメモリ節約
+
+      this.vr.videoTexture = texture;
+
+      const material = new THREE.MeshBasicMaterial({ map: texture });
+      const enhanceUniforms = {
+        uEnhanceEnabled: { value: this.isAutoEnhance ? 1.0 : 0.0 },
+        uBrightness: { value: 1.0 },
+        uContrast: { value: 1.0 },
+        uHighlightCompress: { value: 0.0 }
+      };
+      this.vr.enhanceUniforms = enhanceUniforms;
+      material.onBeforeCompile = (shader) => {
+        shader.uniforms.uEnhanceEnabled = enhanceUniforms.uEnhanceEnabled;
+        shader.uniforms.uBrightness = enhanceUniforms.uBrightness;
+        shader.uniforms.uContrast = enhanceUniforms.uContrast;
+        shader.uniforms.uHighlightCompress = enhanceUniforms.uHighlightCompress;
+        shader.fragmentShader =
+          'uniform float uEnhanceEnabled;\n' +
+          'uniform float uBrightness;\n' +
+          'uniform float uContrast;\n' +
+          'uniform float uHighlightCompress;\n' +
+          shader.fragmentShader;
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <dithering_fragment>',
+          `
+          if (uEnhanceEnabled > 0.5) {
+            vec3 ec = gl_FragColor.rgb * uBrightness;
+            if (uHighlightCompress > 0.001) {
+              ec = ec / (vec3(1.0) + uHighlightCompress * max(ec - vec3(0.55), vec3(0.0)));
+            }
+            ec = (ec - 0.5) * uContrast + 0.5;
+            gl_FragColor.rgb = clamp(ec, 0.0, 1.0);
+          }
+          #include <dithering_fragment>
+          `
+        );
+      };
+
+      // --- 前面メッシュ (Front) ---
+      const frontGeom = new THREE.SphereGeometry(1000, 64, 48, Math.PI / 2, Math.PI);
+      frontGeom.scale(-1, 1, 1);
+      frontGeom.userData.baseUv = new Float32Array(frontGeom.attributes.uv.array);
+      frontGeom.userData.isMirrored = false;
+
+      this.vr.frontMesh = new THREE.Mesh(frontGeom, material);
+      // rotation.y を 0（または消去）にすることで、デフォルトのカメラ正面と一致させます
+      this.vr.frontMesh.rotation.y = 0; 
+      this.vr.scene.add(this.vr.frontMesh);
+
+      // --- 背面メッシュ (Rear) ---
+      const rearGeom = new THREE.SphereGeometry(1000, 64, 48, (-1) * Math.PI / 2, Math.PI);
+      rearGeom.scale(-1, 1, 1);
+      rearGeom.userData.baseUv = new Float32Array(rearGeom.attributes.uv.array);
+      rearGeom.userData.isMirrored = true;
+
+      this.vr.rearMesh = new THREE.Mesh(rearGeom, material);
+      this.vr.rearMesh.rotation.y = 0;
+      this.vr.rearMesh.visible = this.isRearVisible;
+      this.vr.scene.add(this.vr.rearMesh);
+
+      this.vr.commonMaterial = material;
+      this.applyVrProjectionUVs(this.vrProjectionMode);
+      this.startVideoFrameWatcher();
+    },
+
+    applyGeometryProjectionUV (geometry, projectionMode) {
+      if (!geometry || !geometry.attributes || !geometry.attributes.uv) return;
+      const uvs = geometry.attributes.uv;
+      const baseUv = geometry.userData && geometry.userData.baseUv;
+      const isMirrored = Boolean(geometry.userData && geometry.userData.isMirrored);
+
+      if (projectionMode === 'fisheye190') {
+        const pos = geometry.attributes.position;
+        const halfFovRad = (190 * Math.PI / 180) / 2;
+        for (let i = 0; i < pos.count; i++) {
+          const x = pos.getX(i);
+          const y = pos.getY(i);
+          const z = pos.getZ(i);
+          const r = Math.hypot(x, y, z) || 1;
+          // カメラ正面方向 (-1, 0, 0) を基準とし、背面メッシュは +X 対称にミラー
+          const dx = isMirrored ? (x / r) : (-x / r);
+          const dy = y / r;
+          const dz = -z / r;
+          const theta = Math.acos(Math.max(-1, Math.min(1, dx)));
+          const rho = Math.min(1.0, theta / halfFovRad);
+          const len2d = Math.hypot(dz, dy);
+          const nx = len2d > 1e-6 ? (dz / len2d) : 0;
+          const ny = len2d > 1e-6 ? (dy / len2d) : 0;
+          const eyeU = Math.max(0, Math.min(1, 0.5 + 0.5 * rho * nx));
+          const eyeV = Math.max(0, Math.min(1, 0.5 + 0.5 * rho * ny));
+          const targetU = isMirrored ? (1.0 - eyeU) : eyeU;
+          uvs.setXY(i, targetU * 0.5, eyeV);
+        }
+      } else if (baseUv) {
+        for (let i = 0; i < uvs.count; i++) {
+          const u = baseUv[i * 2];
+          const v = baseUv[i * 2 + 1];
+          const targetU = isMirrored ? (1.0 - u) : u;
+          uvs.setXY(i, targetU * 0.5, v);
+        }
+      }
+      uvs.needsUpdate = true;
+    },
+
+    applyVrProjectionUVs (projectionMode) {
+      if (!this.vr) return;
+      this.applyGeometryProjectionUV(this.vr.frontMesh && this.vr.frontMesh.geometry, projectionMode);
+      this.applyGeometryProjectionUV(this.vr.rearMesh && this.vr.rearMesh.geometry, projectionMode);
+      this.needsUpdate = true;
+    },
+
+    startVideoFrameWatcher() {
+      const video = this.$refs.vrVideo;
+      if (!video || typeof video.requestVideoFrameCallback !== 'function') return;
+      if (this.vr.videoFrameCallbackId != null) {
+        try { video.cancelVideoFrameCallback(this.vr.videoFrameCallbackId); } catch (e) {}
+        this.vr.videoFrameCallbackId = null;
+      }
+      const onVideoFrame = () => {
+        this.vr.hasNewVideoFrame = true;
+        const v = this.$refs.vrVideo;
+        if (v && typeof v.requestVideoFrameCallback === 'function') {
+          this.vr.videoFrameCallbackId = v.requestVideoFrameCallback(onVideoFrame);
+        } else {
+          this.vr.videoFrameCallbackId = null;
+        }
+      };
+      this.vr.videoFrameCallbackId = video.requestVideoFrameCallback(onVideoFrame);
+    },
+
+    updateVideoSource(file) {
+      const video = this.$refs.vrVideo;
+      if (!video || !file) return;
+
+      this.isBuffering = false;
+      this.autoEnhanceTimeline = null;
+      this._spriteImage = null;
+      // projection に応じて初期モードを自動判定
+      this.viewMode = file.projection === 'flat' ? 'flat' : 'vr';
+      this.vrProjectionMode = (file.projection === 'fisheye190' || file.projection === 'fisheye')
+        ? 'fisheye190'
+        : '180_sbs';
+      this.applyVrProjectionUVs(this.vrProjectionMode);
+
+      // 1. スプライトパラメータを計算して保持
+      this.updateSpriteParams(file);
+
+      // 2. 動画ソースの設定と再生
+      video.src = `/api/dms/file/${file.id}?dnt=true`;
+      video.load(); // ソース変更時は念のため明示的にロード
+      if (!this.disableAutoplay) {
+        video.play().catch(() => {
+          console.log("Autoplay blocked or video not ready.");
+        });
+      }
+
+      if (this.viewMode === 'vr') {
+        this.$nextTick(() => this.handleResize());
+      }
+    },
+
+    toggleViewMode() {
+      this.viewMode = this.viewMode === 'vr' ? 'flat' : 'vr';
+      if (this.viewMode === 'vr') {
+        this.$nextTick(() => {
+          this.handleResize();
+        });
+      }
+      this.handleMouseMove();
+    },
+
+    toggleVrProjectionMode() {
+      this.vrProjectionMode = this.vrProjectionMode === 'fisheye190' ? '180_sbs' : 'fisheye190';
+      this.applyVrProjectionUVs(this.vrProjectionMode);
+      this.handleMouseMove();
+    },
+
+    toggleAutoEnhance() {
+      this.isAutoEnhance = !this.isAutoEnhance;
+      try {
+        localStorage.setItem('xbvr_vrplayer_auto_enhance', String(this.isAutoEnhance));
+      } catch (e) {
+        // ignore storage errors
+      }
+      if (this.vr && this.vr.enhanceUniforms) {
+        this.vr.enhanceUniforms.uEnhanceEnabled.value = this.isAutoEnhance ? 1.0 : 0.0;
+      }
+      if (this.isAutoEnhance) {
+        if (!this.autoEnhanceTimeline && this._spriteImage && this.spriteConfig) {
+          this.buildAutoEnhanceTimelineFromSprite(this._spriteImage, this.spriteConfig);
+        }
+        this.startAutoEnhanceLoop();
+        this.sampleAndUpdateAutoEnhance(true);
+      } else {
+        this.stopAutoEnhanceLoop();
+        this.enhanceBrightness = 1.0;
+        this.enhanceContrast = 1.0;
+        this.enhanceHighlightCompress = 0.0;
+        this.targetEnhanceBrightness = 1.0;
+        this.targetEnhanceContrast = 1.0;
+        this.targetEnhanceHighlightCompress = 0.0;
+        this.syncEnhanceUniforms();
+      }
+      this.needsUpdate = true;
+      this.handleMouseMove();
+    },
+
+    syncEnhanceUniforms() {
+      if (!this.vr || !this.vr.enhanceUniforms) return;
+      this.vr.enhanceUniforms.uBrightness.value = this.enhanceBrightness;
+      this.vr.enhanceUniforms.uContrast.value = this.enhanceContrast;
+      this.vr.enhanceUniforms.uHighlightCompress.value = this.enhanceHighlightCompress;
+    },
+
+    stepAutoEnhanceSmoothing() {
+      if (!this.isAutoEnhance) return false;
+      const alpha = 0.08;
+      const db = this.targetEnhanceBrightness - this.enhanceBrightness;
+      const dc = this.targetEnhanceContrast - this.enhanceContrast;
+      const dh = this.targetEnhanceHighlightCompress - this.enhanceHighlightCompress;
+      if (Math.abs(db) < 0.002 && Math.abs(dc) < 0.002 && Math.abs(dh) < 0.002) {
+        return false;
+      }
+      this.enhanceBrightness += db * alpha;
+      this.enhanceContrast += dc * alpha;
+      this.enhanceHighlightCompress += dh * alpha;
+      this.syncEnhanceUniforms();
+      return true;
+    },
+
+    startAutoEnhanceLoop() {
+      if (this.autoEnhanceTimer) return;
+      // スプライトタイムラインがある場合は時刻参照のみ(負荷ゼロ)、無い場合のみ2500ms間隔で非同期サンプリング
+      this.autoEnhanceTimer = setInterval(() => {
+        if (this.autoEnhanceTimeline) {
+          this.applyAutoEnhanceFromTimeline(false);
+        } else {
+          this.sampleAndUpdateAutoEnhance(false);
+        }
+      }, 1500);
+    },
+
+    stopAutoEnhanceLoop() {
+      if (this.autoEnhanceTimer) {
+        clearInterval(this.autoEnhanceTimer);
+        this.autoEnhanceTimer = null;
+      }
+      this._autoEnhanceCanvas = null;
+      this._autoEnhanceCtx = null;
+      this._samplingInFlight = false;
+      this._lastVideoSampleAt = 0;
+    },
+
+    computeAutoEnhanceFromImageData(data, startX, endX, startY, endY, strideWidth) {
+      const hist = new Uint32Array(256);
+      let sum = 0;
+      let overexposedCount = 0;
+      let total = 0;
+
+      for (let y = startY; y < endY; y++) {
+        const rowOffset = y * strideWidth;
+        for (let x = startX; x < endX; x++) {
+          const i = (rowOffset + x) * 4;
+          const lum = Math.min(255, Math.max(0, Math.round(0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2])));
+          hist[lum]++;
+          sum += lum;
+          if (lum >= 238) overexposedCount++;
+          total++;
+        }
+      }
+
+      if (total === 0) return null;
+      const mean = sum / total;
+      // 真っ暗(トランジション等)なフレームでは過剰補正しない
+      if (mean < 8) return null;
+
+      const overexposedRatio = overexposedCount / total;
+      const p5Target = total * 0.05;
+      const p95Target = total * 0.95;
+      let acc = 0;
+      let p5 = 0;
+      let p95 = 255;
+      let gotP5 = false;
+      for (let v = 0; v < 256; v++) {
+        acc += hist[v];
+        if (!gotP5 && acc >= p5Target) {
+          p5 = v;
+          gotP5 = true;
+        }
+        if (acc >= p95Target) {
+          p95 = v;
+          break;
+        }
+      }
+
+      let targetBrightness = 1.0;
+      let targetContrast = 1.0;
+      let targetHighlightCompress = 0.0;
+
+      if (overexposedRatio >= 0.04 || p95 >= 225) {
+        const severity = Math.min(1.0, Math.max(overexposedRatio / 0.25, (p95 - 220) / 35));
+        targetBrightness = Math.max(0.78, 0.96 - severity * 0.16);
+        targetContrast = Math.max(0.92, 0.98 - severity * 0.06);
+        targetHighlightCompress = 0.18 + severity * 0.37;
+      } else {
+        if (mean < 115) {
+          targetBrightness = 1.0 + ((115 - mean) / 115) * 0.28;
+        } else if (mean > 165) {
+          targetBrightness = 1.0 - ((mean - 165) / 90) * 0.15;
+        }
+        targetBrightness = Math.max(0.85, Math.min(1.28, targetBrightness));
+
+        const span = Math.max(40, p95 - p5);
+        if (span < 175) {
+          targetContrast = 1.0 + ((175 - span) / 175) * 0.22;
+        }
+        targetContrast = Math.max(0.95, Math.min(1.22, targetContrast));
+      }
+
+      return {
+        brightness: targetBrightness,
+        contrast: targetContrast,
+        highlightCompress: targetHighlightCompress
+      };
+    },
+
+    setAutoEnhanceTargets(params, immediate = false) {
+      if (!params) return;
+      this.targetEnhanceBrightness = params.brightness;
+      this.targetEnhanceContrast = params.contrast;
+      this.targetEnhanceHighlightCompress = params.highlightCompress;
+      if (immediate) {
+        this.enhanceBrightness = params.brightness;
+        this.enhanceContrast = params.contrast;
+        this.enhanceHighlightCompress = params.highlightCompress;
+        this.syncEnhanceUniforms();
+        this.needsUpdate = true;
+      }
+    },
+
+    buildAutoEnhanceTimelineFromSprite(img, config) {
+      if (!img || !config || !config.columns || !config.rows) return;
+      try {
+        const cellW = 16;
+        const cellH = Math.max(9, Math.round((config.height / Math.max(1, config.width)) * cellW));
+        const scaledW = config.columns * cellW;
+        const scaledH = config.rows * cellH;
+        const canvas = document.createElement('canvas');
+        canvas.width = scaledW;
+        canvas.height = scaledH;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        if (!ctx) return;
+
+        ctx.drawImage(img, 0, 0, scaledW, scaledH);
+        const imageData = ctx.getImageData(0, 0, scaledW, scaledH).data;
+        const marginX = Math.floor(cellW * 0.2);
+        const marginY = Math.floor(cellH * 0.2);
+
+        const timeline = [];
+        let lastValid = { brightness: 1.0, contrast: 1.0, highlightCompress: 0.0 };
+        for (let r = 0; r < config.rows; r++) {
+          for (let c = 0; c < config.columns; c++) {
+            const sx = c * cellW + marginX;
+            const ex = (c + 1) * cellW - marginX;
+            const sy = r * cellH + marginY;
+            const ey = (r + 1) * cellH - marginY;
+            const res = this.computeAutoEnhanceFromImageData(imageData, sx, ex, sy, ey, scaledW);
+            if (res) {
+              lastValid = res;
+              timeline.push(res);
+            } else {
+              timeline.push(lastValid);
+            }
+          }
+        }
+        this.autoEnhanceTimeline = {
+          start: config.start ?? 0,
+          interval: Math.max(1, config.interval || 15),
+          items: timeline
+        };
+        if (this.isAutoEnhance) {
+          this.applyAutoEnhanceFromTimeline(true);
+        }
+      } catch (e) {
+        this.autoEnhanceTimeline = null;
+      }
+    },
+
+    applyAutoEnhanceFromTimeline(immediate = false) {
+      const tl = this.autoEnhanceTimeline;
+      if (!this.isAutoEnhance || !tl || !tl.items || tl.items.length === 0) return false;
+      const adjusted = Math.max(0, (this.currentTime || 0) - tl.start);
+      const idx = Math.min(tl.items.length - 1, Math.floor(adjusted / tl.interval));
+      this.setAutoEnhanceTargets(tl.items[idx], immediate);
+      return true;
+    },
+
+    async sampleAndUpdateAutoEnhance(force = false) {
+      if (!this.isAutoEnhance) return;
+      if (this.autoEnhanceTimeline) {
+        this.applyAutoEnhanceFromTimeline(force);
+        return;
+      }
+
+      const video = this.$refs.vrVideo;
+      if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
+      if (!force && (video.paused || video.ended)) return;
+
+      const now = Date.now();
+      if (!force && this._lastVideoSampleAt && now - this._lastVideoSampleAt < 2500) {
+        return;
+      }
+      if (this._samplingInFlight) return;
+
+      const sampleW = 16;
+      const sampleH = 9;
+      if (!this._autoEnhanceCanvas) {
+        const c = document.createElement('canvas');
+        c.width = sampleW;
+        c.height = sampleH;
+        this._autoEnhanceCanvas = c;
+        this._autoEnhanceCtx = c.getContext('2d', { willReadFrequently: true });
+      }
+      const ctx = this._autoEnhanceCtx;
+      if (!ctx) return;
+
+      const eyeW = this.viewMode === 'vr' ? Math.floor(video.videoWidth / 2) : video.videoWidth;
+      const marginX = this.viewMode === 'vr' ? 0.20 : 0.10;
+      const marginY = this.viewMode === 'vr' ? 0.20 : 0.10;
+      const sx = Math.floor(eyeW * marginX);
+      const sy = Math.floor(video.videoHeight * marginY);
+      const sw = Math.floor(eyeW * (1 - marginX * 2));
+      const sh = Math.floor(video.videoHeight * (1 - marginY * 2));
+      if (sw <= 0 || sh <= 0) return;
+
+      this._samplingInFlight = true;
+      this._lastVideoSampleAt = now;
+      try {
+        if (typeof createImageBitmap === 'function') {
+          const bitmap = await createImageBitmap(video, sx, sy, sw, sh, {
+            resizeWidth: sampleW,
+            resizeHeight: sampleH,
+            resizeQuality: 'low'
+          });
+          ctx.drawImage(bitmap, 0, 0, sampleW, sampleH);
+          bitmap.close();
+        } else {
+          ctx.drawImage(video, sx, sy, sw, sh, 0, 0, sampleW, sampleH);
+        }
+        const data = ctx.getImageData(0, 0, sampleW, sampleH).data;
+        const params = this.computeAutoEnhanceFromImageData(data, 0, sampleW, 0, sampleH, sampleW);
+        this.setAutoEnhanceTargets(params, force);
+      } catch (e) {
+        // ignore tainted canvas or transient draw errors
+      } finally {
+        this._samplingInFlight = false;
+      }
+    },
+
+    toggleFovZoomMode() {
+      this.isFovZoomMode = !this.isFovZoomMode;
+      if (!this.isFovZoomMode && this.vr.camera) {
+        const targetFov = this.isDistortionCorrected ? this.correctedFov : this.defaultFov;
+        ;[this.vr.camera, this.vr.cameraRight].forEach(cam => {
+          if (!cam) return;
+          cam.fov = targetFov;
+          cam.updateProjectionMatrix();
+        });
+        this.currentFov = targetFov;
+        this.updateControlsDistanceLimits();
+        ;[this.vr.controls, this.vr.controlsRight].forEach(ctrl => {
+          if (!ctrl) return;
+          ctrl.enableZoom = true;
+          ctrl.update();
+        });
+        this.needsUpdate = true;
+      }
+      this.handleMouseMove();
+    },
+
+    setFov(fov) {
+      const cam = this.getActiveCamera();
+      if (!cam) return;
+      const clamped = Math.max(this.minFov, Math.min(this.maxFov, Number(fov) || this.defaultFov));
+      cam.fov = clamped;
+      cam.updateProjectionMatrix();
+      this.currentFov = clamped;
+      this.isFovZoomMode = true;
+      this.needsUpdate = true;
+      this.handleMouseMove();
+    },
+
+    /**
+     * ゆがみ補正モードを直接設定する
+     * @param {boolean} corrected - true: 補正(ズーム), false: 標準(広角)
+     */
+    setDistortion(corrected) {
+      if (!this.vr.camera) return;
+
+      this.isDistortionCorrected = corrected;
+      
+      // ターゲットとなるFOVを決定
+      const targetFov = this.isDistortionCorrected ? this.correctedFov : this.defaultFov;
+
+      // カメラのFOVを更新（左右両方に適用）
+      ;[this.vr.camera, this.vr.cameraRight].forEach(cam => {
+        if (!cam) return;
+        cam.fov = targetFov;
+        cam.updateProjectionMatrix();
+      });
+      this.currentFov = targetFov;
+      
+      // ズーム時の最小距離制限を調整
+      this.updateControlsDistanceLimits();
+      this.needsUpdate = true;
+    },
+    onCanvasMouseDown(event) {
+      if (event && event.button !== 0) {
+        return;
+      }
+      this.isDragging = true;
+      this.dragStartX = event ? event.clientX : 0;
+      this.dragStartY = event ? event.clientY : 0;
+      this.mouseMoved = false; // 押し下げた瞬間は移動していない
+    },
+    onCanvasMouseMove(event) {
+      if (this.isDragging && event) {
+        const dx = event.clientX - this.dragStartX;
+        const dy = event.clientY - this.dragStartY;
+        if (dx * dx + dy * dy > 25) {
+          this.mouseMoved = true; // 5px以上動いたらドラッグと判定
+        }
+      }
+      this.handleMouseMove(); // UI表示用
+    },
+    onCanvasMouseUp(event) {
+      if (event && event.button !== 0) {
+        return;
+      }
+      if (!this.isDragging) {
+        return;
+      }
+      this.isDragging = false;
+      const dx = event ? event.clientX - this.dragStartX : 0;
+      const dy = event ? event.clientY - this.dragStartY : 0;
+      // 5px以内の移動（純粋な左クリック）の場合のみ再生/一時停止
+      if (!this.mouseMoved && (dx * dx + dy * dy <= 25)) {
+        this.togglePlay();
+      }
+    },
+    onCanvasPointerCancel() {
+      this.isDragging = false;
+      this.mouseMoved = false;
+    },
+    handleMouseMove() {
+      this.uiVisible = true;
+      if (this.uiTimer) clearTimeout(this.uiTimer);
+      this.uiTimer = setTimeout(() => {
+        this.uiVisible = false;
+      }, 3000);
+    },
+    handleMouseLeave() {
+      if (this.uiTimer) clearTimeout(this.uiTimer);
+      this.uiTimer = setTimeout(() => {
+        this.uiVisible = false;
+      }, 350);
+    },
+
+    togglePlay() {
+      const video = this.$refs.vrVideo;
+      if (!video) return;
+      if (video.paused) {
+        video.play().catch(() => {});
+        this.$emit('sync-play', video.currentTime);
+      } else {
+        video.pause();
+        this.$emit('sync-pause', video.currentTime);
+      }
+      this.handleMouseMove();
+    },
+
+    onStop() {
+      const video = this.$refs.vrVideo;
+      if (video) {
+        video.pause();
+        video.currentTime = 0;
+        this.currentTime = 0;
+        this.needsUpdate = true;
+        this.$emit('sync-pause', 0);
+        this.$emit('sync-seek', 0);
+      }
+      this.handleMouseMove(); // UI表示タイマーをリセット
+    },
+
+    onRewind() {
+      const video = this.$refs.vrVideo;
+      if (video) {
+        const t = Math.max(0, video.currentTime - 10);
+        video.currentTime = t;
+        this.currentTime = t;
+        this.needsUpdate = true;
+        this.$emit('sync-seek', t);
+      }
+      this.handleMouseMove();
+    },
+
+    onFastForward() {
+      const video = this.$refs.vrVideo;
+      if (video) {
+        const maxDur = Number.isFinite(video.duration) ? video.duration : video.currentTime + 10;
+        const t = Math.min(maxDur, video.currentTime + 10);
+        video.currentTime = t;
+        this.currentTime = t;
+        this.needsUpdate = true;
+        this.$emit('sync-seek', t);
+      }
+      this.handleMouseMove();
+    },
+
+    // 表示切り替えメソッド
+    // toggleRearMesh() {
+    //   if (!this.vr.rearMesh) return;
+      
+    //   this.isRearVisible = !this.isRearVisible;
+    //   this.vr.rearMesh.visible = this.isRearVisible;
+    // },
+    setRearMeshVisible(visible) {
+      if (!this.vr.rearMesh) return;
+      this.isRearVisible = !!visible;
+      this.vr.rearMesh.visible = this.isRearVisible;
+      if (this.isRearVisible) {
+        this.vr.scene.add(this.vr.rearMesh);
+      } else {
+        this.vr.scene.remove(this.vr.rearMesh);
+      }
+      this.needsUpdate = true;
+    },
+    toggleRearMesh() {
+      if (!this.vr.rearMesh) return;
+      this.rearVisibleBeforeFaceTrack = null;
+      this.setRearMeshVisible(!this.isRearVisible);
+    },
+    onRecenter() {
+      if (this.vr.controls && this.vr.camera) {
+        this.vr.controls.reset();
+        this.setDistortion(true); // デフォルトのゆがみ補正表示に戻す
+        this.vr.camera.position.set(100, 0, 0);
+        this.vr.camera.lookAt(0, 0, 0);
+      }
+      if (this.vr.controlsRight && this.vr.cameraRight) {
+        this.vr.controlsRight.reset();
+        this.vr.cameraRight.position.set(100, 0, 0);
+        this.vr.cameraRight.lookAt(0, 0, 0);
+      }
+      this.currentDistance = 100;
+      this.needsUpdate = true;
+      this.handleMouseMove();
+    },
+
+    onToggleMute() {
+      const video = this.$refs.vrVideo;
+      if (!video) return;
+
+      this.isMuted = !this.isMuted;
+      
+      if (this.isMuted) {
+        // ミュート時：現在の値を保存して0にする
+        this.lastVolume = this.currentVolume;
+        this.currentVolume = 0;
+      } else {
+        // 解除時：保存していた値に戻す（0だった場合は1.0にする）
+        this.currentVolume = this.lastVolume > 0 ? this.lastVolume : 1.0;
+      }
+
+      video.muted = this.isMuted;
+      video.volume = this.currentVolume;
+      
+      // スライダーの見た目も同期させる
+      const volumeBar = this.$el.querySelector('.volume-bar');
+      if (volumeBar) volumeBar.value = this.currentVolume;
+        this.handleMouseMove();
+    },
+
+    onToggleFullScreen() {
+      // canvas コンテナ要素を全画面化の対象とする
+      const container = this.$el.querySelector('.vr-canvas-container');
+      
+      if (!document.fullscreenElement) {
+        // 全画面開始
+        if (container.requestFullscreen) {
+          container.requestFullscreen();
+        } else if (container.webkitRequestFullscreen) {
+          container.webkitRequestFullscreen(); // Safari用
+        }
+      } else {
+        // 全画面解除
+        if (document.exitFullscreen) {
+          document.exitFullscreen();
+        }
+      }
+      this.handleMouseMove();
+    },
+
+    // シークバーを触り始めた時
+    onSeekStart() {
+      this.isSeeking = true;
+      this.handleMouseMove(); // UIが消えないように
+    },
+
+    // シークバーを動かしている最中 (プレビュー感覚で時間を更新)
+    onSeekInput(e) {
+      this.currentTime = parseFloat(e.target.value);
+      this.handleMouseMove();
+    },
+
+    onSeekEnd(e) {
+      const video = this.$refs.vrVideo;
+      const seekBar = this.$el.querySelector('.seek-bar');
+      if (!video || !seekBar || !Number.isFinite(this.duration)) {
+        this.isSeeking = false;
+        return;
+      }
+
+      // --- updateThumbnail と同じ計算ロジックを適用 ---
+      const rect = seekBar.getBoundingClientRect();
+      let x = e.clientX - rect.left;
+      x = Math.max(0, Math.min(x, rect.width));
+
+      // ピクセルベースで時間を算出
+      const seekValue = (x * this.duration) / rect.width;
+
+      if (Number.isFinite(seekValue)) {
+        video.currentTime = seekValue;
+        this.currentTime = seekValue;
+        this.needsUpdate = true;
+        this.$emit('sync-seek', seekValue);
+      }
+
+      this.isSeeking = false;
+      this.handleMouseMove();
+    },
+
+    onDocumentMouseWheel(event) {
+      // 追従モード選択アイコン・設定パネル上のホイール操作は各要素のスクロール/操作へ委譲
+      const targetEl = event.target && event.target.nodeType === 3 ? event.target.parentElement : event.target;
+      if (targetEl && typeof targetEl.closest === 'function' && (targetEl.closest('.track-edge-dock') || targetEl.closest('.zoom-tuning-hud'))) {
+        return;
+      }
+
+      // 右クリック押下中のホイール操作：前後に10秒単位でスキップ
+      if ((event.buttons & 2) !== 0) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.deltaY < 0) {
+          this.onFastForward();
+        } else if (event.deltaY > 0) {
+          this.onRewind();
+        }
+        return;
+      }
+
+      if (this.viewMode !== 'vr') {
+        return;
+      }
+
+      // ダブルアングル時はマウスカーソル位置のペインを対象にする
+      if (this.doubleAngle) {
+        const isRight = event.target === this.$refs.rightPaneOverlay;
+        this.activePane = isRight ? 'right' : 'left';
+      } else {
+        this.activePane = 'left';
+      }
+      const cam = this.getActiveCamera();
+      const ctrl = this.getActiveControls();
+      if (!cam || !ctrl) return;
+
+      // Ctrlキーが押されている場合、またはズームモードONの場合のみ FOV を変更
+      if (event.ctrlKey || this.isFovZoomMode) {
+        event.preventDefault(); // ブラウザ全体のズームを防止
+        
+        // OrbitControls のズームを一時的に無効化
+        ctrl.enableZoom = false;
+
+        // 初期FOV付近では大きく、ズーム終盤(低FOV)では2°に近づく段階的ステップ（FOV 15°〜100°）
+        const zoomStep = Math.max(2, cam.fov * 0.08);
+        if (event.deltaY < 0) {
+          // ホイール上：FOVを小さく（ゆがみ補正/ズーム）
+          cam.fov = Math.max(this.minFov, cam.fov - zoomStep);
+        } else {
+          // ホイール下：FOVを大きく（広角）
+          cam.fov = Math.min(this.maxFov, cam.fov + zoomStep);
+        }
+
+        cam.updateProjectionMatrix();
+        this.currentFov = cam.fov;
+        this.needsUpdate = true;
+      } else {
+        // Ctrlが押されていない場合は OrbitControls のズーム（距離移動）を有効にする
+        // 初期距離(dist=100)付近では zoomSpeed を大きくし、終盤(dist>=700)で 2.0 に近づける
+        const dist = cam.position.distanceTo(ctrl.target);
+        const t = Math.min(1, Math.max(0, (dist - 100) / 600));
+        ctrl.zoomSpeed = 2.0 + 6.0 * Math.pow(1 - t, 1.5);
+        ctrl.enableZoom = true;
+        this.needsUpdate = true;
+      }
+    },
+
+    onVolumeChange(event) {
+      const video = this.$refs.vrVideo;
+      if (!video) return;
+
+      const val = parseFloat(event.target.value);
+      this.currentVolume = val;
+      video.volume = val;
+
+      // 音量が0より大きければミュートを自動解除、0ならミュート状態にする
+      if (val > 0) {
+        this.isMuted = false;
+        video.muted = false;
+      } else {
+        this.isMuted = true;
+        video.muted = true;
+      }
+    },
+
+    // 秒(数)を 00:00 形式の文字列に変換する
+    formatTime(seconds) {
+      if (!seconds || isNaN(seconds)) return '00:00';
+      const min = Math.floor(seconds / 60);
+      const sec = Math.floor(seconds % 60);
+      return `${min.toString().padStart(2, '0')}:${sec.toString().padStart(2, '0')}`;
+    },
+
+    // ビデオのメタデータが読み込まれたら総時間を取得
+    onLoadedMetadata() {
+      const video = this.$refs.vrVideo;
+      if (video) {
+        this.duration = video.duration;
+        this.$emit('metadata-loaded', video);
+      }
+    },
+
+    onTimeUpdate() {
+      const video = this.$refs.vrVideo;
+      if (video && !this.isSeeking) {
+        // シーク操作中でなければ、現在の再生位置を更新
+        this.currentTime = video.currentTime;
+        this.$emit('time-update', video.currentTime);
+      }
+    },
+
+    syncPlayback({ action, time, paused } = {}) {
+      const video = this.$refs.vrVideo;
+      if (!video) return;
+
+      if (video.playbackRate !== 1.0) {
+        video.playbackRate = 1.0;
+      }
+
+      if (typeof time === 'number' && Number.isFinite(time)) {
+        if (Math.abs(video.currentTime - time) > 0.1) {
+          video.currentTime = time;
+          this.currentTime = time;
+          this.needsUpdate = true;
+        }
+      }
+
+      if (action === 'play' || paused === false) {
+        if (video.paused) {
+          video.play().catch(() => {});
+        }
+      } else if (action === 'pause' || paused === true) {
+        if (!video.paused) {
+          video.pause();
+        }
+      }
+    },
+
+    animate() {
+      this.vr.animationId = requestAnimationFrame(this.animate);
+
+      // Flatモード時はWebGLレンダリングおよびVideoTexture転送を行わない
+      if (this.viewMode !== 'vr') {
+        return;
+      }
+
+      // 1. 動画が一時停止中、かつカメラ操作（Controls）も動いていないなら描画をスキップ
+      const video = this.$refs.vrVideo;
+      const isVideoPlaying = video && !video.paused;
+      if (this.stepAutoEnhanceSmoothing()) {
+        this.needsUpdate = true;
+      }
+
+      // 動画フレーム未更新かつカメラ静止時は重複 WebGL レンダリングをスキップ（高リフレッシュレート環境でのGPU負荷軽減）
+      if (isVideoPlaying || this.needsUpdate) {
+        if (this.vr.controls) this.vr.controls.update();
+        if (this.doubleAngle && this.vr.controlsRight) this.vr.controlsRight.update();
+
+        const hasRvfc = Boolean(video && typeof video.requestVideoFrameCallback === 'function');
+        const videoFrameUpdated = Boolean(
+          isVideoPlaying && (
+            hasRvfc
+              ? this.vr.hasNewVideoFrame
+              : (video.currentTime !== this.vr.lastRenderedVideoTime)
+          )
+        );
+        if (!videoFrameUpdated && !this.needsUpdate) {
+          return;
+        }
+        if (videoFrameUpdated) {
+          this.vr.hasNewVideoFrame = false;
+          this.vr.lastRenderedVideoTime = video.currentTime;
+        }
+
+        const activeCam = this.getActiveCamera();
+        const activeCtrl = this.getActiveControls();
+        if (activeCam && activeCtrl) {
+          const d = Math.round(activeCam.position.distanceTo(activeCtrl.target));
+          if (d !== this.currentDistance) {
+            this.currentDistance = d;
+          }
+        }
+
+        if (!this.vr.renderSize) {
+          this.vr.renderSize = new THREE.Vector2();
+        }
+        const size = this.vr.renderSize;
+        this.vr.renderer.getSize(size);
+        const w = size.x;
+        const h = size.y;
+
+        if (w > 0 && h > 0) {
+          if (this.doubleAngle && this.vr.cameraRight) {
+            const splitterW = 10;
+            const leftW = Math.max(1, Math.floor((w * this.doubleAngleLeftRatio) / 100 - splitterW / 2));
+            const rightX = Math.min(w - 1, leftW + splitterW);
+            const rightW = Math.max(1, w - rightX);
+
+            this.vr.renderer.setScissorTest(true);
+            this.vr.renderer.setScissor(0, 0, w, h);
+            this.vr.renderer.setViewport(0, 0, w, h);
+            this.vr.renderer.clear();
+
+            this.vr.renderer.setViewport(0, 0, leftW, h);
+            this.vr.renderer.setScissor(0, 0, leftW, h);
+            const leftAspect = leftW / h;
+            if (Math.abs(this.vr.camera.aspect - leftAspect) > 1e-4) {
+              this.vr.camera.aspect = leftAspect;
+              this.vr.camera.updateProjectionMatrix();
+            }
+            this.vr.renderer.render(this.vr.scene, this.vr.camera);
+
+            this.vr.renderer.setViewport(rightX, 0, rightW, h);
+            this.vr.renderer.setScissor(rightX, 0, rightW, h);
+            const rightAspect = rightW / h;
+            if (Math.abs(this.vr.cameraRight.aspect - rightAspect) > 1e-4) {
+              this.vr.cameraRight.aspect = rightAspect;
+              this.vr.cameraRight.updateProjectionMatrix();
+            }
+            this.vr.renderer.render(this.vr.scene, this.vr.cameraRight);
+            this.vr.renderer.setScissorTest(false);
+          } else {
+            this.vr.renderer.setScissorTest(false);
+            this.vr.renderer.setViewport(0, 0, w, h);
+            const fullAspect = w / h;
+            if (Math.abs(this.vr.camera.aspect - fullAspect) > 1e-4) {
+              this.vr.camera.aspect = fullAspect;
+              this.vr.camera.updateProjectionMatrix();
+            }
+            this.vr.renderer.render(this.vr.scene, this.vr.camera);
+          }
+        }
+        this.needsUpdate = false;
+      }
+    },
+    handleResize() {
+      if (this.viewMode !== 'vr') return;
+      const container = this.$el;
+      if (!container || !this.vr.renderer) return;
+      
+      // 全画面表示中かどうかを判定
+      const isFull = !!document.fullscreenElement;
+
+      let width, height;
+
+      if (isFull) {
+        // 全画面時はブラウザの表示領域いっぱいに設定
+        width = window.innerWidth;
+        height = window.innerHeight;
+      } else {
+        width = container.clientWidth;
+        height = container.clientHeight;
+        const maxHeight = window.innerHeight * 0.8;
+        if (height > maxHeight) height = maxHeight;
+      }
+      if (width === 0 || height === 0) return;
+
+      this.vr.renderer.setSize(width, height, false);
+      this.vr.camera.aspect = width / height;
+      this.vr.camera.updateProjectionMatrix();
+      this.needsUpdate = true;
+    },
+
+    updateSpriteParams(file) {
+      if (!file || !file.thumbnail_parameters) {
+        this.spriteConfig = null;
+        return;
+      }
+
+      const bust = file._thumbVersion ? `?v=${encodeURIComponent(file._thumbVersion)}` : '';
+      const thumbnailUrl = '/api_custom/thumbnail/image/' + file.id + bust;
+      const parsed = parseThumbnailParams(file.thumbnail_parameters);
+      const tileHeight = calculateTileHeight(file, parsed.resolution);
+
+      // --- 画像サイズを取得する処理 ---
+      const img = new Image();
+      img.crossOrigin = 'Anonymous';
+      img.src = thumbnailUrl;
+      
+      img.onload = () => {
+        // 画像全体のサイズを取得
+        const fullWidth = img.naturalWidth;
+        const fullHeight = img.naturalHeight;
+
+        // 画像サイズから列数・行数を逆算
+        const columns = Math.floor(fullWidth / parsed.resolution);
+        const rows = Math.floor(fullHeight / tileHeight);
+
+        // 確定した情報を保持
+        this.spriteConfig = {
+          url: thumbnailUrl,
+          duration: file.duration,
+          start: parsed.start,
+          interval: parsed.interval,
+          width: parsed.resolution, // 1コマの幅
+          height: tileHeight,       // 1コマの高さ
+          columns: columns,         // 計算された列数
+          rows: rows,               // 計算された行数
+          totalWidth: fullWidth,    // 画像全体の幅
+          totalHeight: fullHeight   // 画像全体の高さ
+        };
+        this._spriteImage = img;
+        if (this.isAutoEnhance) {
+          this.buildAutoEnhanceTimelineFromSprite(img, this.spriteConfig);
+        }
+      };
+
+      img.onerror = () => {
+        console.error("サムネイル画像の読み込みに失敗しました。");
+        this.spriteConfig = null;
+      };
+    },
+
+
+    updateThumbnail(e) {
+      const seekBar = this.$el.querySelector('.seek-bar');
+      const config = this.spriteConfig;
+      if (!seekBar || !config || !this.duration) return;
+
+      const rect = seekBar.getBoundingClientRect();
+      const parentEl = seekBar.closest('.vr-controls');
+      const parentRect = parentEl ? parentEl.getBoundingClientRect() : rect;
+      let seekBarPosX = e.clientX - rect.left;
+      seekBarPosX = Math.max(0, Math.min(seekBarPosX, rect.width));
+
+      // --- はみ出し防止ロジック ---
+      const halfThumbWidth = config.width / 2;
+      const barOffsetLeft = rect.left - parentRect.left;
+      let displayLeft = barOffsetLeft + seekBarPosX;
+      const minLeft = halfThumbWidth + 8;
+      const maxLeft = Math.max(minLeft, parentRect.width - halfThumbWidth - 8);
+      displayLeft = Math.max(minLeft, Math.min(displayLeft, maxLeft));
+
+      this.hoverTime = parseFloat(seekBarPosX * this.duration / rect.width);
+      
+      // マウス位置から求めた時間に、スプライトの開始オフセットを考慮
+      // 微小な誤差（0.0001）を加えることで、境界での切り捨てミスを防ぐ
+      const adjustedTime = Math.max(0, this.hoverTime - config.start);
+      const spriteIndex = Math.floor((adjustedTime + 0.0001) / config.interval);
+
+      // 総コマ数を超えないようにガード
+      const maxIndex = (config.columns * (config.rows || config.columns)) - 1;
+      const safeIndex = Math.max(0, Math.min(spriteIndex, maxIndex));
+
+      const col = safeIndex % config.columns;
+      const row = Math.floor(safeIndex / config.columns);
+
+      this.thumbnailStyle = {
+        display: 'block',
+        left: `${displayLeft}px`,
+        width: `${config.width}px`,
+        height: `${config.height}px`,
+        backgroundImage: `url(${config.url})`,
+        // 1コマのサイズ分だけ背景をマイナス方向にずらす
+        backgroundPosition: `-${col * config.width}px -${row * config.height}px`,
+        // 重要：背景全体のサイズを「1コマの幅 × 列数」に指定して拡大させる
+        backgroundSize: `${config.totalWidth}px ${config.totalHeight}px`,
+        opacity: 1,
+        pointerEvents: 'none'
+      };
+    },
+  }
+};
+</script>
+<style scoped>
+@import url('https://fonts.googleapis.com/icon?family=Material+Icons');
+
+.vr-player-wrapper {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 300px;
+  background-color: #000;
+  overflow: hidden;
+}
+
+.vr-canvas-container {
+  position: absolute;
+  top: 0; left: 0; right: 0; bottom: 0;
+  width: 100%; height: 100%;
+  background: #000;
+  cursor: grab;
+}
+
+.vr-canvas-container.is-flat {
+  cursor: default;
+}
+
+.flat-video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+  background: #000;
+}
+
+.mode-toggle-btn .mode-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  border-radius: 4px;
+  line-height: 1.2;
+}
+
+.vr-canvas {
+  display: block;
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.vr-debug-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 6;
+}
+
+/* UIのコンテナ: 透明部分はクリックを透過させる */
+.simple-controls {
+  position: absolute;
+  bottom: 20px;
+  left: 20px;
+  z-index: 100;
+  pointer-events: none; 
+}
+
+/* ボタン自体: クリックを有効にする */
+.play-btn {
+  pointer-events: auto;
+  background: rgba(0, 0, 0, 0.6);
+  color: white;
+  border: 1px solid #fff;
+  padding: 10px 20px;
+  cursor: pointer;
+  border-radius: 4px;
+  font-size: 14px;
+}
+
+.play-btn:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.vr-loading {
+  position: absolute;
+  top: 0; left: 0; width: 100%; height: 100%;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(0,0,0,0.8); z-index: 10;
+}
+
+
+.vr-controls {
+  position: absolute;
+  bottom: 0; left: 0; right: 0;
+  padding: 40px 20px 20px;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.8));
+  color: white;
+  z-index: 100;
+  pointer-events: none; /* 透明エリアは透過 */
+  transition: opacity 0.5s ease;
+}
+
+.vr-controls-hide { opacity: 0; }
+
+.control-row {
+  display: flex;
+  align-items: center;
+  pointer-events: auto; /* UIパーツは操作有効 */
+}
+
+/* シークバーの行 */
+.seek-bar-row {
+  margin-bottom: 10px;
+  gap: 10px;
+}
+.seek-bar::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+}
+.seek-bar {
+  flex: 1 1 auto;
+  min-width: 0;
+  cursor: pointer;
+  height: 4px;            /* 見た目の高さ */
+  padding: 15px 0;        /* 上下に透明な余白を作り、クリック・ホバー判定を広げる */
+  margin: -15px 0;        /* 外側への影響を打ち消す */
+}
+
+/* ボタンの行 */
+.button-row {
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.left-controls, .right-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ctrl-btn {
+  background: transparent; /* 背景をスッキリさせる */
+  color: white;
+  border: none; /* 枠線を消してモダンに */
+  padding: 4px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.1s ease, color 0.2s;
+}
+.ctrl-btn.is-active {
+  color: #00e5ff; /* アクティブ時はシアンブルー */
+  transform: scale(1.1); /* 少しだけ大きくする */
+  transition: all 0.2s ease;
+}
+
+.ctrl-btn.is-active .mode-badge {
+  border-color: #00e5ff;
+}
+
+.ctrl-btn:hover {
+  background: rgba(255, 255, 255, 0.15);
+  border-radius: 4px;
+}
+
+
+.time-display {
+  font-size: 13px;
+  font-family: monospace;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* ボリュームバーを少しスリムに */
+.volume-bar {
+  width: 68px;
+  height: 4px;
+  cursor: pointer;
+  accent-color: #00e5ff; /* スライダーの色も合わせる */
+}
+
+/* スプライト画像を表示するメインコンテナ */
+/* スプライト画像を表示するメインコンテナ */
+.thumbnail-preview {
+  position: absolute;
+  pointer-events: none !important; 
+  /* 1. 全体をさらに上に浮かせる (85px から 110px 程度へ) */
+  bottom: 110px; 
+  left: 0;
+  transform: translateX(-50%);
+  border: 2px solid rgba(255, 255, 255, 0.8);
+  border-radius: 8px;
+  z-index: 1000;
+  display: none;
+  box-sizing: border-box;
+  overflow: visible; /* 時間表示を枠外に出すために必須 */
+  box-shadow: 0 4px 15px rgba(0, 0, 0, 0.6);
+}
+
+/* 時間表示のコンテナ */
+.thumbnail-time-container {
+  position: absolute;
+  /* 2. 画像の下端から少し隙間を空けて配置 (例: -30px) */
+  bottom: -32px; 
+  left: 50%;
+  transform: translateX(-50%);
+  width: 100%;
+  text-align: center;
+}
+
+/* 時間テキスト自体のスタイル */
+.thumbnail-time {
+  background: rgba(0, 0, 0, 0.7); /* 少し濃くして視認性アップ */
+  color: #fff;
+  padding: 4px 10px; /* 少し大きくして画像に寄せすぎない */
+  border-radius: 4px;
+  font-size: 14px;
+  font-weight: bold;
+  font-family: monospace; /* 数字の幅を一定にする[cite: 1] */
+}
+
+.loading-overlay {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  background-color: rgba(0, 0, 0, 0.2); /* 軽く暗くする */
+  pointer-events: none; /* 下の要素のクリックを邪魔しない */
+  z-index: 2000;
+}
+
+/* シンプルなスピナーの例 */
+.spinner {
+  width: 50px;
+  height: 50px;
+  border: 5px solid rgba(255, 255, 255, 0.3);
+  border-top: 5px solid #fff;
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+}
+
+@keyframes spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
+}
+
+
+.material-icons {
+  font-size: 24px; /* アイコンの基本サイズ */
+}
+
+.bust-icon-svg {
+  display: block;
+  width: 24px;
+  height: 24px;
+}
+
+.zoom-tuning-btn {
+  gap: 3px;
+  padding: 0 5px;
+}
+
+.zoom-ratio-badge {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.zoom-tuning-hud {
+  position: absolute;
+  top: 10px;
+  right: 66px;
+  z-index: 120;
+  width: 328px;
+  max-width: calc(100% - 76px);
+  max-height: calc(100% - 86px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(56, 189, 248, 0.35) transparent;
+  background: rgba(13, 19, 27, 0.86);
+  border: 1px solid rgba(56, 189, 248, 0.34);
+  border-radius: 12px;
+  padding: 12px 14px;
+  color: #e2e8f0;
+  font-size: 12px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+}
+
+.zoom-tuning-hud::-webkit-scrollbar {
+  width: 5px;
+}
+
+.zoom-tuning-hud::-webkit-scrollbar-thumb {
+  background: rgba(56, 189, 248, 0.35);
+  border-radius: 999px;
+}
+
+.zoom-tuning-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.zoom-tuning-title {
+  font-weight: 700;
+  font-size: 12.5px;
+  color: #f8fafc;
+  letter-spacing: 0.02em;
+}
+
+.zoom-tuning-total {
+  margin-left: auto;
+  font-weight: 700;
+  font-size: 12px;
+  color: #38bdf8;
+  background: rgba(56, 189, 248, 0.12);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.zoom-tuning-reset {
+  background: rgba(30, 41, 59, 0.9);
+  border: 1px solid #334155;
+  border-radius: 5px;
+  color: #cbd5e1;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 3px 8px;
+  cursor: pointer;
+  outline: none;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.zoom-tuning-reset:hover {
+  border-color: #38bdf8;
+  color: #ffffff;
+}
+
+.zoom-tuning-close {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: #94a3b8;
+  font-size: 15px;
+  line-height: 1;
+  padding: 2px 5px;
+  cursor: pointer;
+  outline: none;
+  transition: all 0.15s ease;
+}
+
+.zoom-tuning-close:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+
+.zoom-tuning-row {
+  margin-bottom: 9px;
+}
+
+.zoom-tuning-label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: #cbd5e1;
+  margin-bottom: 3px;
+}
+
+.zoom-tuning-label > span:first-child {
+  white-space: nowrap;
+}
+
+.zoom-tuning-val {
+  color: #7dd3fc;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.zoom-tuning-slider {
+  width: 100%;
+  height: 4px;
+  accent-color: #0ea5e9;
+  cursor: pointer;
+  margin: 4px 0 2px;
+}
+
+.zoom-tuning-limits {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(148, 163, 184, 0.16);
+}
+
+.zoom-limit-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10px;
+  color: #94a3b8;
+}
+
+.zoom-limit-field input {
+  width: 100%;
+  background: rgba(9, 14, 21, 0.9);
+  border: 1px solid #334155;
+  border-radius: 5px;
+  color: #f1f5f9;
+  font-size: 11px;
+  padding: 3px 6px;
+  outline: none;
+  font-variant-numeric: tabular-nums;
+  transition: border-color 0.15s ease;
+}
+
+.zoom-limit-field input:focus {
+  border-color: #38bdf8;
+}
+
+.vr-interaction-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  flex-direction: row;
+  width: 100%;
+  height: 100%;
+}
+
+.vr-interaction-layer.is-resizing {
+  user-select: none;
+  cursor: col-resize;
+}
+
+.vr-pane-overlay {
+  height: 100%;
+  min-width: 0;
+  background: transparent;
+  touch-action: none;
+}
+
+.vr-split-bar {
+  width: 10px;
+  flex-shrink: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #0b0e14;
+  cursor: col-resize;
+  touch-action: none;
+}
+
+.vr-split-bar-handle {
+  width: 4px;
+  height: 48px;
+  border-radius: 999px;
+  background: #475569;
+  transition: background 0.14s ease, height 0.14s ease;
+}
+
+.vr-split-bar:hover .vr-split-bar-handle,
+.vr-interaction-layer.is-resizing .vr-split-bar-handle {
+  background: #00a8e1;
+  height: 64px;
+}
+
+.face-track-badges {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 1500;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: calc(100% - 76px);
+  pointer-events: none;
+}
+
+.face-track-badges > button {
+  pointer-events: auto;
+}
+
+.track-edge-stack {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 115;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  transition: opacity 0.35s ease;
+  pointer-events: none;
+}
+
+.track-edge-stack.is-left {
+  left: 12px;
+}
+
+.track-edge-stack.is-right {
+  right: 12px;
+}
+
+.track-edge-stack.vr-controls-hide {
+  opacity: 0;
+  visibility: hidden;
+}
+
+.track-edge-dock {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 14px;
+  background: rgba(13, 19, 27, 0.80);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42);
+  pointer-events: auto;
+}
+
+.track-edge-stack.vr-controls-hide .track-edge-dock,
+.track-edge-stack.vr-controls-hide .track-dock-standalone-btn {
+  pointer-events: none;
+}
+
+.track-dock-standalone-btn {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 12px;
+  background: rgba(13, 19, 27, 0.80);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42);
+  color: rgba(241, 245, 249, 0.88);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.14s ease, box-shadow 0.18s ease;
+}
+
+.track-dock-standalone-btn .material-icons {
+  font-size: 21px;
+}
+
+.track-dock-standalone-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(148, 163, 184, 0.45);
+  color: #ffffff;
+}
+
+.track-dock-standalone-btn.is-active {
+  color: #00e5ff;
+  background: rgba(0, 229, 255, 0.18);
+  border-color: rgba(0, 229, 255, 0.78);
+  box-shadow: 0 0 12px rgba(0, 229, 255, 0.32), 0 8px 22px rgba(0, 0, 0, 0.42);
+  transform: scale(1.04);
+}
+
+.track-dock-standalone-btn.is-person-switch {
+  flex-direction: column;
+  gap: 1px;
+  height: auto;
+  padding: 6px 4px;
+  color: #fde047;
+  border-color: rgba(250, 204, 21, 0.55);
+  background: rgba(13, 19, 27, 0.72);
+}
+
+.track-dock-standalone-btn.is-person-switch:hover {
+  background: rgba(250, 204, 21, 0.18);
+  border-color: rgba(250, 204, 21, 0.85);
+  color: #fef08a;
+}
+
+.person-switch-count {
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.02em;
+}
+
+.track-dock-pane-tag {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  padding: 3px 7px;
+  border-radius: 999px;
+  color: rgba(226, 232, 240, 0.78);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  user-select: none;
+}
+
+.track-dock-pane-tag.is-tracking-on {
+  color: #38bdf8;
+  border-color: rgba(56, 189, 248, 0.65);
+  background: rgba(56, 189, 248, 0.14);
+}
+
+.track-dock-btn {
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  color: rgba(241, 245, 249, 0.88);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease, transform 0.14s ease;
+}
+
+.track-dock-btn .material-icons {
+  font-size: 25px;
+}
+
+.track-dock-btn .bust-icon-svg {
+  width: 26px;
+  height: 26px;
+}
+
+.track-dock-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(148, 163, 184, 0.35);
+  color: #ffffff;
+}
+
+.track-dock-btn.is-active {
+  color: #00e5ff;
+  background: rgba(0, 229, 255, 0.16);
+  border-color: rgba(0, 229, 255, 0.75);
+  box-shadow: 0 0 10px rgba(0, 229, 255, 0.28);
+  transform: scale(1.04);
+}
+
+.face-track-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(15, 23, 30, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  border-radius: 999px;
+  padding: 4px 10px;
+  color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.pane-select-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: rgba(15, 23, 30, 0.55);
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  border-radius: 5px;
+  padding: 1px 2px;
+}
+
+.pane-select-btn .mode-badge {
+  font-size: 10px;
+  padding: 1px 5px;
+}
+
+.pane-select-btn.is-tracking-on .mode-badge {
+  box-shadow: inset 0 -2px 0 #22c55e;
+}
+
+.face-track-badge.is-locked {
+  border-color: rgba(34, 197, 94, 0.7);
+}
+
+.face-track-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f59e0b;
+}
+
+.face-track-badge.is-locked .face-track-dot {
+  background: #22c55e;
+  box-shadow: 0 0 6px rgba(34, 197, 94, 0.8);
+}
+
+.face-track-badge-ratio {
+  color: #7dd3fc;
+  font-variant-numeric: tabular-nums;
+}
+</style>
