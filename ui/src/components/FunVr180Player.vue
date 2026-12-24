@@ -10,6 +10,38 @@
       @contextmenu.prevent
       >
       <canvas v-show="viewMode === 'vr'" ref="vrCanvas" class="vr-canvas"></canvas>
+      <!-- Step 1: VRビューポート上の3D投影人物検出枠オーバーレイ -->
+      <canvas v-show="viewMode === 'vr' && isPersonDetEnabled" ref="detOverlayCanvas" class="fun-det-overlay"></canvas>
+
+      <!-- Step 1: 人物検出ステータス & 診断チップ（左上） -->
+      <div
+        v-if="viewMode === 'vr' && isPersonDetEnabled"
+        class="fun-det-hud"
+        @mousedown.stop
+        @pointerdown.stop
+        @click.stop
+      >
+        <div class="fun-det-chip">
+          <span class="fun-det-dot"></span>
+          <span>人物検出: {{ detPersonBoxes.length }}人</span>
+          <span>{{ detInferMs }}ms</span>
+          <span>{{ detFps }}fps</span>
+          <button
+            type="button"
+            class="fun-det-mini-toggle"
+            :class="{ 'is-active': showDetMinimap }"
+            @click.stop="showDetMinimap = !showDetMinimap"
+          >
+            {{ showDetMinimap ? 'ミニマップ ON' : 'ミニマップ OFF' }}
+          </button>
+        </div>
+
+        <!-- Step 1: 左眼元映像全体ミニマップ（画面外の人物検出＆表示視野確認用） -->
+        <div v-show="showDetMinimap" class="fun-det-minimap-wrap">
+          <div class="fun-det-minimap-title">左眼元映像 (AI解析範囲)</div>
+          <canvas ref="detMinimapCanvas" width="200" height="200" class="fun-det-minimap-canvas"></canvas>
+        </div>
+      </div>
 
       <!-- シングル/ダブルアングル用の独立操作オーバーレイ + スプリットバー -->
       <div
@@ -294,6 +326,18 @@
               <span class="mode-badge zoom-ratio-badge">{{ totalZoomLabel }}</span>
             </button>
 
+            <!-- Step 1: 人物検出デバッグ ON/OFF トグル (デフォルト OFF) -->
+            <button
+              v-if="viewMode === 'vr'"
+              class="ctrl-btn mode-toggle-btn"
+              :class="{ 'is-active': isPersonDetEnabled }"
+              @click.stop="togglePersonDetection"
+              :title="isPersonDetEnabled ? '人物検出 (左眼元映像解析): ON (クリックでOFF)' : '人物検出 (左眼元映像解析): OFF (クリックでON)'"
+            >
+              <span class="material-icons">person_search</span>
+              <span class="mode-badge">DET</span>
+            </button>
+
             <button
               class="ctrl-btn mode-toggle-btn"
               :class="{ 'is-active': isAutoEnhance }"
@@ -332,6 +376,9 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
 import { calculateTileHeight, parseThumbnailParams } from '@/utils/thumbnailSprite';
+import { FrameExtractor } from '@/utils/newplayer/frameExtractor';
+import { PersonDetector } from '@/utils/newplayer/personDetector';
+import { leftEyeImageToSpherePoint, directionToLeftEyeImage } from '@/utils/newplayer/projectionMapper';
 
 const ZOOM_TUNING_SETTINGS_STORAGE_KEY = 'xbvr_funplayer_zoom_tuning_v1';
 
@@ -457,7 +504,19 @@ export default {
         backgroundPosition: '0px 0px',
         width: '160px',
         height: '90px'
-      }
+      },
+      // Step 1: 左眼元映像抽出 + 人物検出状態 (デフォルト OFF)
+      isPersonDetEnabled: false,
+      showDetMinimap: true,
+      detPersonBoxes: [],
+      detInferMs: 0,
+      detFps: 0,
+      detIntervalMs: 260,
+      _detExtractor: null,
+      _personDetector: null,
+      _lastDetRunAt: 0,
+      _detFpsTimes: [],
+      _detBusy: false
     };
   },
   watch: {
@@ -532,6 +591,8 @@ export default {
     }
   },
   beforeDestroy() {
+    this._isDestroyed = true;
+    this.stopPersonDetection(true);
     this.stopAutoEnhanceLoop();
     window.removeEventListener("resize", this.handleResize);
     if (this.resizeObserver) this.resizeObserver.disconnect();
@@ -1689,6 +1750,225 @@ export default {
       }
     },
 
+    togglePersonDetection() {
+      this.isPersonDetEnabled = !this.isPersonDetEnabled;
+      if (this.isPersonDetEnabled) {
+        if (!this._detExtractor) this._detExtractor = new FrameExtractor();
+        if (!this._personDetector) this._personDetector = new PersonDetector({ preferWebGpu: false });
+        this._personDetector.warmup();
+        this._lastDetRunAt = 0;
+        this.needsUpdate = true;
+      } else {
+        this.stopPersonDetection(false);
+      }
+    },
+    stopPersonDetection(disposeWorker = false) {
+      this.detPersonBoxes = [];
+      this.detInferMs = 0;
+      this.detFps = 0;
+      this._detFpsTimes = [];
+      this.clearDetOverlay();
+      if (disposeWorker && this._personDetector) {
+        this._personDetector.dispose();
+        this._personDetector = null;
+      }
+    },
+    clearDetOverlay() {
+      const ov = this.$refs.detOverlayCanvas;
+      if (ov) {
+        const ctx = ov.getContext('2d');
+        if (ctx) ctx.clearRect(0, 0, ov.width, ov.height);
+      }
+      const mm = this.$refs.detMinimapCanvas;
+      if (mm) {
+        const ctx = mm.getContext('2d');
+        if (ctx) ctx.clearRect(0, 0, mm.width, mm.height);
+      }
+    },
+    async runPersonDetectionStep(video) {
+      if (!this.isPersonDetEnabled || this._detBusy || !video || video.readyState < 2) return;
+      const now = performance.now();
+      if (now - this._lastDetRunAt < this.detIntervalMs) return;
+      if (!this._detExtractor || !this._personDetector) return;
+
+      this._lastDetRunAt = now;
+      this._detBusy = true;
+      try {
+        const full = this._detExtractor.extractLeftEyeFull(video, 512, 512);
+        if (!full) return;
+        const t0 = performance.now();
+        const boxes = await this._personDetector.detect(full.canvas, 0.30, 0.45);
+        if (this._isDestroyed || !this.isPersonDetEnabled) return;
+        this.detInferMs = Math.round(performance.now() - t0);
+        if (Array.isArray(boxes)) {
+          this.detPersonBoxes = boxes.slice().sort((a, b) => (a.x1 + a.x2) - (b.x1 + b.x2));
+        }
+        const tDone = performance.now();
+        this._detFpsTimes.push(tDone);
+        while (this._detFpsTimes.length > 0 && tDone - this._detFpsTimes[0] > 3000) {
+          this._detFpsTimes.shift();
+        }
+        if (this._detFpsTimes.length >= 2) {
+          const span = (this._detFpsTimes[this._detFpsTimes.length - 1] - this._detFpsTimes[0]) / 1000;
+          this.detFps = span > 0 ? Number(((this._detFpsTimes.length - 1) / span).toFixed(1)) : 0;
+        }
+        this.drawDetMinimap(full.canvas);
+        this.needsUpdate = true;
+      } finally {
+        this._detBusy = false;
+      }
+    },
+    drawDetMinimap(fullLeftEyeCanvas) {
+      if (!this.showDetMinimap) return;
+      const mm = this.$refs.detMinimapCanvas;
+      if (!mm || !fullLeftEyeCanvas) return;
+      const ctx = mm.getContext('2d');
+      if (!ctx) return;
+      const mw = mm.width;
+      const mh = mm.height;
+      ctx.clearRect(0, 0, mw, mh);
+      ctx.drawImage(fullLeftEyeCanvas, 0, 0, mw, mh);
+
+      // 現在の表示カメラの視線中心・視野角をミニマップ上に可視化
+      const drawCamView = (cam, color, label) => {
+        if (!cam) return;
+        const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion).normalize();
+        const center = directionToLeftEyeImage(dir, this.vrProjectionMode);
+        if (!center.inBounds) return;
+        const halfV = ((cam.fov * 0.5) * Math.PI) / 180;
+        const halfH = Math.atan(Math.tan(halfV) * Math.max(0.5, cam.aspect || 1));
+        const right = new THREE.Vector3(1, 0, 0).applyQuaternion(cam.quaternion).normalize();
+        const up = new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion).normalize();
+        const corners = [
+          [-1, -1], [1, -1], [1, 1], [-1, 1]
+        ].map(([sx, sy]) => {
+          const v = dir.clone()
+            .addScaledVector(right, Math.tan(halfH) * sx)
+            .addScaledVector(up, Math.tan(halfV) * sy)
+            .normalize();
+          const pt = directionToLeftEyeImage(v, this.vrProjectionMode);
+          return [pt.x * mw, pt.y * mh];
+        });
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(corners[0][0], corners[0][1]);
+        for (let i = 1; i < corners.length; i++) ctx.lineTo(corners[i][0], corners[i][1]);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.setLineDash([]);
+        // 中心点
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(center.x * mw, center.y * mh, 3, 0, Math.PI * 2);
+        ctx.fill();
+        if (label) {
+          ctx.font = 'bold 10px sans-serif';
+          ctx.fillText(label, center.x * mw + 4, center.y * mh - 3);
+        }
+        ctx.restore();
+      };
+      if (this.vr) {
+        drawCamView(this.vr.camera, '#38bdf8', this.doubleAngle ? 'L' : '');
+        if (this.doubleAngle && this.vr.cameraRight) {
+          drawCamView(this.vr.cameraRight, '#f59e0b', 'R');
+        }
+      }
+
+      // 検出人物 Box 描画 (画面外も含む全員)
+      for (let i = 0; i < this.detPersonBoxes.length; i++) {
+        const b = this.detPersonBoxes[i];
+        const x = b.x1 * mw;
+        const y = b.y1 * mh;
+        const bw = (b.x2 - b.x1) * mw;
+        const bh = (b.y2 - b.y1) * mh;
+        ctx.strokeStyle = '#22c55e';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(x, y, bw, bh);
+        ctx.fillStyle = 'rgba(34, 197, 94, 0.85)';
+        ctx.fillRect(x, Math.max(0, y - 12), 46, 12);
+        ctx.fillStyle = '#052e16';
+        ctx.font = 'bold 9px sans-serif';
+        ctx.fillText(`P${i + 1} ${Math.round(b.score * 100)}%`, x + 2, Math.max(9, y - 3));
+      }
+    },
+    drawDetOverlay(w, h, leftW, rightX, rightW) {
+      const ov = this.$refs.detOverlayCanvas;
+      if (!ov) return;
+      if (ov.width !== w || ov.height !== h) {
+        ov.width = w;
+        ov.height = h;
+      }
+      const ctx = ov.getContext('2d');
+      if (!ctx) return;
+      ctx.clearRect(0, 0, w, h);
+      if (!this.isPersonDetEnabled || this.detPersonBoxes.length === 0) return;
+
+      const drawForViewport = (cam, vpX, vpW, vpH) => {
+        if (!cam || vpW <= 0 || vpH <= 0) return;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(vpX, 0, vpW, vpH);
+        ctx.clip();
+
+        for (let i = 0; i < this.detPersonBoxes.length; i++) {
+          const b = this.detPersonBoxes[i];
+          const cx = (b.x1 + b.x2) * 0.5;
+          const cy = (b.y1 + b.y2) * 0.5;
+          const samples = [
+            [b.x1, b.y1], [cx, b.y1], [b.x2, b.y1],
+            [b.x2, cy], [b.x2, b.y2], [cx, b.y2],
+            [b.x1, b.y2], [b.x1, cy]
+          ];
+          let minX = Infinity;
+          let minY = Infinity;
+          let maxX = -Infinity;
+          let maxY = -Infinity;
+          let visibleCount = 0;
+          for (let s = 0; s < samples.length; s++) {
+            const sp = leftEyeImageToSpherePoint(samples[s][0], samples[s][1], this.vrProjectionMode);
+            const proj = sp.project(cam);
+            if (proj.z >= -1 && proj.z <= 1) {
+              const px = vpX + (proj.x * 0.5 + 0.5) * vpW;
+              const py = (-proj.y * 0.5 + 0.5) * vpH;
+              if (px < minX) minX = px;
+              if (px > maxX) maxX = px;
+              if (py < minY) minY = py;
+              if (py > maxY) maxY = py;
+              visibleCount++;
+            }
+          }
+          if (visibleCount < 2) continue;
+          const rx = Math.max(vpX, minX);
+          const ry = Math.max(0, minY);
+          const rw = Math.min(vpX + vpW, maxX) - rx;
+          const rh = Math.min(vpH, maxY) - ry;
+          if (rw < 8 || rh < 8) continue;
+
+          ctx.strokeStyle = '#22c55e';
+          ctx.lineWidth = 2;
+          ctx.strokeRect(rx, ry, rw, rh);
+
+          const label = `P${i + 1} (${Math.round(b.score * 100)}%)`;
+          ctx.font = 'bold 12px sans-serif';
+          const tw = ctx.measureText(label).width + 10;
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
+          ctx.fillRect(rx, Math.max(0, ry - 20), tw, 18);
+          ctx.fillStyle = '#4ade80';
+          ctx.fillText(label, rx + 5, Math.max(13, ry - 6));
+        }
+        ctx.restore();
+      };
+
+      if (this.doubleAngle && this.vr.cameraRight) {
+        drawForViewport(this.vr.camera, 0, leftW, h);
+        drawForViewport(this.vr.cameraRight, rightX, rightW, h);
+      } else {
+        drawForViewport(this.vr.camera, 0, w, h);
+      }
+    },
     animate() {
       this.vr.animationId = requestAnimationFrame(this.animate);
 
@@ -1772,6 +2052,10 @@ export default {
             }
             this.vr.renderer.render(this.vr.scene, this.vr.cameraRight);
             this.vr.renderer.setScissorTest(false);
+            if (this.isPersonDetEnabled) {
+              this.drawDetOverlay(w, h, leftW, rightX, rightW);
+              this.runPersonDetectionStep(video);
+            }
           } else {
             this.vr.renderer.setScissorTest(false);
             this.vr.renderer.setViewport(0, 0, w, h);
@@ -1781,6 +2065,10 @@ export default {
               this.vr.camera.updateProjectionMatrix();
             }
             this.vr.renderer.render(this.vr.scene, this.vr.camera);
+            if (this.isPersonDetEnabled) {
+              this.drawDetOverlay(w, h, w, 0, 0);
+              this.runPersonDetectionStep(video);
+            }
           }
         }
         this.needsUpdate = false;
@@ -2624,5 +2912,87 @@ export default {
 .face-track-badge-ratio {
   color: #7dd3fc;
   font-variant-numeric: tabular-nums;
+}
+/* Step 1: 人物検出オーバーレイ & 左眼元映像ミニマップ */
+.fun-det-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 6;
+}
+
+.fun-det-hud {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.fun-det-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(34, 197, 94, 0.55);
+  color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  pointer-events: auto;
+}
+
+.fun-det-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #22c55e;
+}
+
+.fun-det-mini-toggle {
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  background: rgba(30, 41, 59, 0.9);
+  color: #cbd5e1;
+  font-size: 10px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.fun-det-mini-toggle.is-active {
+  border-color: #38bdf8;
+  color: #7dd3fc;
+}
+
+.fun-det-minimap-wrap {
+  width: fit-content;
+  padding: 5px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  pointer-events: auto;
+}
+
+.fun-det-minimap-title {
+  font-size: 10px;
+  font-weight: 700;
+  color: #94a3b8;
+  margin-bottom: 4px;
+}
+
+.fun-det-minimap-canvas {
+  display: block;
+  width: 200px;
+  height: 200px;
+  border-radius: 4px;
+  background: #000;
 }
 </style>
