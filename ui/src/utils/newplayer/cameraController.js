@@ -143,19 +143,18 @@ export class CameraController {
     const camOffset = spec.centerDir.clone().negate().multiplyScalar(desiredDist)
     const sph = new THREE.Spherical().setFromVector3(camOffset)
 
-    // 投影境界クランプ（VR180 背面・黒帯に入り込まない範囲）
-    const reqEffectiveFov = Math.max(8, Math.min(110, (rawBaseAngleDeg / Math.max(0.35, effFill))))
-    const halfFovRad = ((reqEffectiveFov * 0.5) * Math.PI) / 180
-    const minPhi = Math.max(0.18, halfFovRad * 0.65)
-    const maxPhi = Math.min(Math.PI - 0.18, Math.PI - halfFovRad * 0.65)
+    // 投影境界クランプ（実際のカメラFOV基準で緩和し、下向きのトルソー/Vゾーンが上に押し戻されるのを防止）
+    const clampHalfFovRad = ((Math.min(100, desiredFov) * 0.5) * Math.PI) / 180
+    const minPhi = Math.max(0.12, clampHalfFovRad * 0.48)
+    const maxPhi = Math.min(Math.PI - 0.12, Math.PI - clampHalfFovRad * 0.48)
     const clampedPhi = Math.max(minPhi, Math.min(maxPhi, sph.phi))
 
     // 前面方向は -X → OrbitControls カメラ位置は +X (theta ≈ +PI/2)
-    // 有効範囲: theta ∈ [0.12, PI - 0.12]
+    // 有効範囲: theta ∈ [0.10, PI - 0.10]
     let theta = sph.theta
     if (theta < 0) theta += Math.PI * 2
-    const minTheta = Math.max(0.10, halfFovRad * 0.45)
-    const maxTheta = Math.min(Math.PI - 0.10, Math.PI - halfFovRad * 0.45)
+    const minTheta = Math.max(0.10, clampHalfFovRad * 0.42)
+    const maxTheta = Math.min(Math.PI - 0.10, Math.PI - clampHalfFovRad * 0.42)
     const clampedTheta = Math.max(minTheta, Math.min(maxTheta, theta))
 
     this.clampedAtBoundary = (Math.abs(clampedPhi - sph.phi) > 0.02 || Math.abs(clampedTheta - theta) > 0.02)

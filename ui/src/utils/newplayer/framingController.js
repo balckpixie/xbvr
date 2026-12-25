@@ -152,49 +152,69 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
   // 5. トルソー (torso: 胸〜Vゾーン)
   if (mode === 'torso') {
     const pts = []
+    const topAnchorY = parts.bustBox
+      ? parts.bustBox.y1
+      : ((lSh && rSh) ? (lSh.y + rSh.y) * 0.5 : (lSh ? lSh.y : (rSh ? rSh.y : tb.y1 + th * 0.22)))
+    const bottomAnchorY = parts.vzoneBox
+      ? parts.vzoneBox.y2
+      : ((lHip && rHip) ? (lHip.y + rHip.y) * 0.5 : (lHip ? lHip.y : (rHip ? rHip.y : tb.y1 + th * 0.72)))
+    const torsoSpanY = Math.max(0.08, bottomAnchorY - topAnchorY)
+
     if (parts.bustBox) {
       const bh = Math.max(0.04, parts.bustBox.y2 - parts.bustBox.y1)
-      // バスト検出時は肩まで広げすぎず、バスト上端に少し余裕を持たせることで中心が上へ寄るのを防ぐ
+      // バスト上端は控えめにし、中心が上方向へ引き上げられるのを防ぐ
       pts.push(
-        { x: parts.bustBox.x1, y: Math.max(tb.y1, parts.bustBox.y1 - bh * 0.22) },
+        { x: parts.bustBox.x1, y: Math.max(tb.y1, parts.bustBox.y1 - bh * 0.12) },
         { x: parts.bustBox.x2, y: parts.bustBox.y2 }
       )
     } else {
-      if (lSh) pts.push(lSh)
-      if (rSh) pts.push(rSh)
+      // 肩ランドマークはバストよりかなり上にあるため、下方向へ補正して胸上端付近へ合わせる
+      if (lSh) pts.push({ x: lSh.x, y: Math.min(tb.y2, lSh.y + torsoSpanY * 0.16) })
+      if (rSh) pts.push({ x: rSh.x, y: Math.min(tb.y2, rSh.y + torsoSpanY * 0.16) })
     }
     if (parts.vzoneBox) {
       const vh = Math.max(0.04, parts.vzoneBox.y2 - parts.vzoneBox.y1)
       // Vゾーン下端に余裕を持たせて下方向へ拡張（下端が見切れず中心も適正位置へ）
       pts.push(
         { x: parts.vzoneBox.x1, y: parts.vzoneBox.y1 },
-        { x: parts.vzoneBox.x2, y: Math.min(tb.y2, parts.vzoneBox.y2 + vh * 0.38) }
+        { x: parts.vzoneBox.x2, y: Math.min(tb.y2, parts.vzoneBox.y2 + vh * 0.42) }
       )
     } else if (lHip || rHip) {
-      const hipY = (lHip && rHip) ? ((lHip.y + rHip.y) * 0.5) : (lHip ? lHip.y : rHip.y)
-      const topRefY = parts.bustBox ? parts.bustBox.y1 : ((lSh && rSh) ? (lSh.y + rSh.y) * 0.5 : tb.y1 + th * 0.2)
-      const spanY = Math.max(0.10, hipY - topRefY)
       // 骨格の腰(hip)はVゾーンより上にあるため下端を下方へ補正
-      if (lHip) pts.push({ x: lHip.x, y: Math.min(tb.y2, lHip.y + spanY * 0.26) })
-      if (rHip) pts.push({ x: rHip.x, y: Math.min(tb.y2, rHip.y + spanY * 0.26) })
+      if (lHip) pts.push({ x: lHip.x, y: Math.min(tb.y2, lHip.y + torsoSpanY * 0.32) })
+      if (rHip) pts.push({ x: rHip.x, y: Math.min(tb.y2, rHip.y + torsoSpanY * 0.32) })
     }
     // バストまたはVゾーンの片方＋骨格が不足している場合は相方を推定補完して上下バランスを保つ
     if (parts.vzoneBox && !parts.bustBox && !lSh && !rSh) {
       const vw = Math.max(0.05, parts.vzoneBox.x2 - parts.vzoneBox.x1)
       const vh = Math.max(0.05, parts.vzoneBox.y2 - parts.vzoneBox.y1)
       const vcx = (parts.vzoneBox.x1 + parts.vzoneBox.x2) * 0.5
-      pts.push({ x: vcx - vw * 0.75, y: Math.max(tb.y1, parts.vzoneBox.y1 - vh * 1.95) })
-      pts.push({ x: vcx + vw * 0.75, y: Math.max(tb.y1, parts.vzoneBox.y1 - vh * 1.95) })
+      pts.push({ x: vcx - vw * 0.75, y: Math.max(tb.y1, parts.vzoneBox.y1 - vh * 1.75) })
+      pts.push({ x: vcx + vw * 0.75, y: Math.max(tb.y1, parts.vzoneBox.y1 - vh * 1.75) })
     } else if (parts.bustBox && !parts.vzoneBox && !lHip && !rHip) {
       const bw = Math.max(0.06, parts.bustBox.x2 - parts.bustBox.x1)
       const bh = Math.max(0.05, parts.bustBox.y2 - parts.bustBox.y1)
       const bcx = (parts.bustBox.x1 + parts.bustBox.x2) * 0.5
-      pts.push({ x: bcx - bw * 0.5, y: Math.min(tb.y2, parts.bustBox.y2 + bh * 2.15) })
-      pts.push({ x: bcx + bw * 0.5, y: Math.min(tb.y2, parts.bustBox.y2 + bh * 2.15) })
+      pts.push({ x: bcx - bw * 0.5, y: Math.min(tb.y2, parts.bustBox.y2 + bh * 2.30) })
+      pts.push({ x: bcx + bw * 0.5, y: Math.min(tb.y2, parts.bustBox.y2 + bh * 2.30) })
     }
     const b = boundingBoxOfPoints(pts, 0.12, 0.03)
-    if (b) return { ...b, source: parts.vzoneBox ? 'onnx-pose-torso' : 'pose-torso', isFallback: false }
-    return { ...clampBox(tb.x1 + tw * 0.1, tb.y1 + th * 0.22, tb.x2 - tw * 0.1, tb.y1 + th * 0.72), source: 'box-torso-fallback', isFallback: true }
+    if (b) {
+      // 視聴者の俯角（yが0.5より下＝見下ろし）や横向き・座り姿勢（縦横比が低い）に応じて
+      // 中心が上へ寄らないようわずかに下方へシフト
+      const bh = b.y2 - b.y1
+      const bw = b.x2 - b.x1
+      const midY = (b.y1 + b.y2) * 0.5
+      const downwardPitch = Math.max(0, midY - 0.5)
+      const crouchFactor = Math.max(0, Math.min(1, (bw / Math.max(0.04, bh) - 0.65) * 1.2))
+      const shiftDown = bh * (0.04 + downwardPitch * 0.18 + crouchFactor * 0.05)
+      return {
+        ...clampBox(b.x1, b.y1 + shiftDown, b.x2, b.y2 + shiftDown),
+        source: parts.vzoneBox ? 'onnx-pose-torso' : 'pose-torso',
+        isFallback: false
+      }
+    }
+    return { ...clampBox(tb.x1 + tw * 0.1, tb.y1 + th * 0.25, tb.x2 - tw * 0.1, tb.y1 + th * 0.76), source: 'box-torso-fallback', isFallback: true }
   }
 
   // 6. バストトップ / バストアップ (busttop)
