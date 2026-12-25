@@ -239,7 +239,7 @@
                   >
                     <b-icon pack="mdi" icon="play-circle-outline" size="is-small" />
                     <span>Player</span>
-                    <span v-if="currentPlayingFile" class="media-playing-dot" title="Playing"></span>
+                    <span v-if="currentPlayingFile && activeMedia === 1" class="media-playing-dot" title="Playing"></span>
                   </button>
                   <button
                     type="button"
@@ -1615,7 +1615,7 @@ export default {
         this.doubleAngleLeftRatio = 30
         this.isDoubleAngle = true
         if (this.activeMedia === 0) {
-          this.activeMedia = 1
+          this.activeMedia = 2
         }
       } else {
         this.isDoubleAngle = false
@@ -1967,7 +1967,7 @@ export default {
       }
       const isSameFile = this.currentPlayingFile && this.currentPlayingFile.id === file.id
       const wasPlayerActive = this.activeMedia === 1 || this.activeMedia === 2
-      const targetMedia = this.activeMedia === 2 ? 2 : 1
+      const targetMedia = this.activeMedia === 1 ? 1 : 2
 
       this.selectedScene = scene
       this.currentPlayingScene = scene
@@ -2267,7 +2267,7 @@ export default {
       this.scrollToActiveIndicator(idx)
     },
     toggleGallery () {
-      this.activeMedia = this.activeMedia === 0 ? 1 : 0
+      this.activeMedia = this.activeMedia === 0 ? 2 : 0
     },
     onGalleryWheel (event) {
       if (event.deltaY > 0) {
