@@ -19,6 +19,7 @@ export class PersonDetector {
     this.padCtx = null
     this.lastInferMs = 0
     this.provider = 'wasm'
+    this.lastFallbackReason = null
   }
 
   setPreferWebGpu (prefer) {
@@ -46,7 +47,7 @@ export class PersonDetector {
     try {
       this.worker = new Worker(new URL('./personDet.worker.js', import.meta.url), { type: 'module' })
       this.worker.onmessage = (event) => {
-        const { id, ok, boxes, inferMs, provider, error } = event.data || {}
+        const { id, ok, boxes, inferMs, provider, fallbackReason, error } = event.data || {}
         const p = this.pending.get(id)
         if (!p) return
         if (p.timer) clearTimeout(p.timer)
@@ -55,6 +56,7 @@ export class PersonDetector {
           this.workerFailCount = 0
           if (typeof inferMs === 'number') this.lastInferMs = inferMs
           if (provider) this.provider = provider
+          if (fallbackReason !== undefined) this.lastFallbackReason = fallbackReason
           p.resolve(boxes || [])
         } else {
           p.reject(new Error(error || 'personDet worker failed'))

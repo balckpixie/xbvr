@@ -198,10 +198,11 @@
               type="button"
               class="fun-track-action-btn"
               :class="{ 'is-active': detPreferWebGpu && detActiveProvider === 'webgpu' }"
-              :title="`推論バックエンド切替 (現在: ${detActiveProvider.toUpperCase()})`"
+              :disabled="detProviderSwitching"
+              :title="detProviderNote ? `WebGPU切替失敗: ${detProviderNote}` : `推論バックエンド切替 (現在: ${detActiveProvider.toUpperCase()})`"
               @click.stop="toggleDetWebGpu"
             >
-              {{ detActiveProvider === 'webgpu' ? 'GPU' : 'WASM' }}
+              {{ detProviderSwitching ? '切替中...' : (detActiveProvider === 'webgpu' ? 'GPU' : (detProviderNote ? 'WASM (GPU不可)' : 'WASM')) }}
             </button>
             <button
               type="button"
@@ -1046,7 +1047,7 @@ export default {
       isPersonDetEnabled: false,
       funDefaultFillRatio: 0.88,
       showDetMinimap: true,
-      showDetOverlay: true,
+      showDetOverlay: false,
       showTrackTuning: false,
       trackDirSpeed: savedTrackTuning.trackDirSpeed,
       trackZoomSpeed: savedTrackTuning.trackZoomSpeed,
@@ -1060,6 +1061,8 @@ export default {
       detStatusMsg: '',
       detPreferWebGpu: false,
       detActiveProvider: 'wasm',
+      detProviderSwitching: false,
+      detProviderNote: '',
       paneTrackState: {
         left: TRACK_STATE.UNSELECTED,
         right: TRACK_STATE.UNSELECTED
@@ -3110,17 +3113,31 @@ export default {
       this.liveTrackThumbs = thumbs;
       this.revokeLiveTrackThumbUrls(prev);
     },
-    toggleDetWebGpu() {
-      this.detPreferWebGpu = !this.detPreferWebGpu;
-      if (this.personDetector) {
-        this.personDetector.setPreferWebGpu(this.detPreferWebGpu);
-        this.detStatusMsg = this.detPreferWebGpu ? 'GPU切替中...' : 'WASM切替中...';
-        this.personDetector.warmup().then(() => {
-          if (!this.isComponentDestroyed && this.personDetector) {
-            this.detActiveProvider = this.personDetector.provider || 'wasm';
+    async toggleDetWebGpu() {
+      if (this.detProviderSwitching) return;
+      const wantGpu = this.detActiveProvider !== 'webgpu';
+      this.detPreferWebGpu = wantGpu;
+      this.detProviderNote = '';
+      if (!this.personDetector) return;
+      this.detProviderSwitching = true;
+      this.personDetector.setPreferWebGpu(wantGpu);
+      this.detStatusMsg = wantGpu ? 'GPU切替中...' : 'WASM切替中...';
+      try {
+        await this.personDetector.warmup();
+        if (!this.isComponentDestroyed && this.personDetector) {
+          this.detActiveProvider = this.personDetector.provider || 'wasm';
+          if (wantGpu && this.detActiveProvider !== 'webgpu') {
+            this.detPreferWebGpu = false;
+            this.detProviderNote = this.personDetector.lastFallbackReason || 'WebGPU利用不可';
+            this.detStatusMsg = 'GPU不可 (WASM継続)';
+          } else {
             this.detStatusMsg = '';
           }
-        });
+        }
+      } finally {
+        if (!this.isComponentDestroyed) {
+          this.detProviderSwitching = false;
+        }
       }
     },
     resetMotTracks() {
@@ -3215,7 +3232,7 @@ export default {
       }
     },
     async runPersonDetectionStep(video) {
-      if (!this.isPersonDetEnabled || this.detBusy || !video || video.readyState < 2) return;
+      if (!this.isPersonDetEnabled || this.detBusy || this.detProviderSwitching || !video || video.readyState < 2) return;
       const now = performance.now();
       if (now - (this.lastDetRunAt || 0) < this.detIntervalMs) return;
       if (!this.detExtractor || !this.personDetector) return;

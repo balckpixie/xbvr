@@ -8,29 +8,44 @@ const PERSON_CLASS_ID = 0
 let sessionPromise = null
 let sessionProvider = null
 let activeProvider = 'wasm'
+let lastFallbackReason = null
 let padCanvas = null
 let padCtx = null
 
 async function getSession (preferWebGpu = true) {
   const want = preferWebGpu ? 'webgpu' : 'wasm'
   if (sessionPromise && sessionProvider === want) return sessionPromise
+  const prevPromise = sessionPromise
   sessionProvider = want
+  lastFallbackReason = null
   sessionPromise = (async () => {
     ort.env.wasm.wasmPaths = '/ui/onnx/'
     ort.env.wasm.numThreads = 1
     ort.env.wasm.proxy = false
+    let nextSession = null
     if (preferWebGpu) {
       try {
-        const s = await ort.InferenceSession.create(MODEL_URL, { executionProviders: ['webgpu'] })
+        nextSession = await ort.InferenceSession.create(MODEL_URL, { executionProviders: ['webgpu'] })
         activeProvider = 'webgpu'
-        return s
+        lastFallbackReason = null
       } catch (err) {
-        console.warn('[personDet.worker] WebGPU unavailable, falling back to WASM:', err && err.message ? err.message : err)
+        const msg = err && err.message ? err.message : String(err)
+        lastFallbackReason = msg
+        console.warn('[personDet.worker] WebGPU unavailable, falling back to WASM:', msg)
       }
     }
-    const s = await ort.InferenceSession.create(MODEL_URL, { executionProviders: ['wasm'] })
-    activeProvider = 'wasm'
-    return s
+    if (!nextSession) {
+      nextSession = await ort.InferenceSession.create(MODEL_URL, { executionProviders: ['wasm'] })
+      activeProvider = 'wasm'
+    }
+    if (prevPromise) {
+      prevPromise.then(old => {
+        if (old && old !== nextSession && typeof old.release === 'function') {
+          try { old.release() } catch (e) {}
+        }
+      }).catch(() => {})
+    }
+    return nextSession
   })().catch(err => {
     sessionPromise = null
     sessionProvider = null
@@ -150,7 +165,7 @@ self.onmessage = async (event) => {
   if (type === 'warmup') {
     try {
       await getSession(preferWebGpu)
-      self.postMessage({ id, ok: true, provider: activeProvider })
+      self.postMessage({ id, ok: true, provider: activeProvider, fallbackReason: lastFallbackReason })
     } catch (err) {
       self.postMessage({ id, ok: false, error: err && err.message ? err.message : String(err) })
     }
