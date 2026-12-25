@@ -605,7 +605,7 @@ import { MultiObjectTracker } from '@/utils/newplayer/tracker';
 import { TargetManager, TRACK_STATE } from '@/utils/newplayer/targetManager';
 import { CameraController } from '@/utils/newplayer/cameraController';
 import { leftEyeImageToSpherePoint, directionToLeftEyeImage, raycastClickToLeftEyeImage } from '@/utils/newplayer/projectionMapper';
-import { detectFacesWithYuNet } from '@/utils/yunetDetector';
+import { detectFacesWithYuNet, detectFacesWithYuNetBitmap } from '@/utils/yunetDetector';
 import {
   extractFaceRecEmbedding,
   extractFaceRecEmbeddingFromImage,
@@ -875,6 +875,8 @@ export default {
     this.paneTargetRegion = { left: null, right: null };
     this.paneTargetRegionTime = { left: 0, right: 0 };
     this.paneTrackZoomScale = { left: 1.0, right: 1.0 };
+    this.paneFaceAnchor = { left: null, right: null };
+    this.paneFaceAnchorBusy = { left: false, right: false };
     this.lastThumbAt = 0;
     this.lastAnimateAt = performance.now();
     this.lastDetRunAt = 0;
@@ -1499,6 +1501,7 @@ export default {
         this.paneCamCtrl.left.reset();
         this.paneCamCtrl.right.reset();
         this.paneTargetRegion = { left: null, right: null };
+        this.paneFaceAnchor = { left: null, right: null };
         this.syncFunTrackingUi();
         if (this.isPersonDetEnabled && Array.isArray(this.castActors) && this.castActors.length === 1) {
           this.selectFunCastActor(this.castActors[0]);
@@ -2380,6 +2383,7 @@ export default {
       this.paneTargets[paneKey].reset();
       this.paneCamCtrl[paneKey].reset();
       this.paneTargetRegion[paneKey] = null;
+      if (this.paneFaceAnchor) this.paneFaceAnchor[paneKey] = null;
       const ctrl = paneKey === 'right' ? this.vr.controlsRight : this.vr.controls;
       if (ctrl && !this.isFovZoomMode) ctrl.enableZoom = true;
       this.syncFunTrackingUi();
@@ -2395,6 +2399,7 @@ export default {
           const tm = this.paneTargets[k];
           this.paneCamCtrl[k].reset();
           this.paneTargetRegion[k] = null;
+          if (this.paneFaceAnchor) this.paneFaceAnchor[k] = null;
           if (tm.refEmbeddings.length > 0 && tm.state !== TRACK_STATE.UNSELECTED) {
             tm.targetTrackId = null;
             tm.trackFaceStats.clear();
@@ -2668,6 +2673,7 @@ export default {
         this.paneCamCtrl.right.reset();
         this.paneTargetRegion = { left: null, right: null };
         this.paneTrackZoomScale = { left: 1.0, right: 1.0 };
+        this.paneFaceAnchor = { left: null, right: null };
         if (this.vr && !this.isFovZoomMode) {
           if (this.vr.controls) this.vr.controls.enableZoom = true;
           if (this.vr.controlsRight) this.vr.controlsRight.enableZoom = true;
@@ -2754,8 +2760,9 @@ export default {
             }
             const confirmed = tm.step(this.detTracks, tStep);
             if (confirmed) {
-              this.paneTargetRegion[pk] = confirmed.box;
+              this.paneTargetRegion[pk] = this.buildFaceAnchoredRegion(pk, confirmed, tStep);
               this.paneTargetRegionTime[pk] = mediaTime;
+              this.updatePaneFaceAnchor(video, pk, confirmed, tStep);
             } else {
               this.paneTargetRegion[pk] = null;
             }
@@ -2780,6 +2787,96 @@ export default {
         this.detStatusMsg = '推論エラー';
       } finally {
         this.detBusy = false;
+      }
+    },
+    buildFaceAnchoredRegion(pk, confirmed, nowMs) {
+      const b = confirmed.box;
+      const bw = Math.max(0.02, b.x2 - b.x1);
+      const bh = Math.max(0.02, b.y2 - b.y1);
+      const isUpright = bh >= bw * 0.85;
+      const anchor = this.paneFaceAnchor && this.paneFaceAnchor[pk];
+      if (
+        isUpright &&
+        anchor &&
+        anchor.trackId === confirmed.id &&
+        (nowMs - anchor.at) < 1500 &&
+        anchor.cx >= b.x1 - 0.05 &&
+        anchor.cx <= b.x2 + 0.05
+      ) {
+        // 人物が縦向きの場合は手足の広がりによる左右ズレを防ぎ、顔のX座標を中心に据える
+        const halfW = Math.min(bw * 0.5, bh * 0.35);
+        return {
+          x1: Math.max(0, anchor.cx - halfW),
+          y1: b.y1,
+          x2: Math.min(1, anchor.cx + halfW),
+          y2: b.y2
+        };
+      }
+      return b;
+    },
+    async updatePaneFaceAnchor(video, pk, confirmed, nowMs) {
+      if (!video || !this.detExtractor || !confirmed || !confirmed.box) return;
+      if (!this.paneFaceAnchorBusy) this.paneFaceAnchorBusy = { left: false, right: false };
+      if (this.paneFaceAnchorBusy[pk]) return;
+      const b = confirmed.box;
+      const bw = Math.max(0.02, b.x2 - b.x1);
+      const bh = Math.max(0.02, b.y2 - b.y1);
+      if (bh < bw * 0.85) return; // 横向き姿勢は全身中心を使用
+      const prev = this.paneFaceAnchor && this.paneFaceAnchor[pk];
+      if (prev && prev.trackId === confirmed.id && (nowMs - prev.at) < 220) return;
+
+      this.paneFaceAnchorBusy[pk] = true;
+      try {
+        // 対象人物の上部60%から非同期 ImageBitmap で顔位置を高速検出（メインスレッド負荷ゼロ）
+        const headRegion = {
+          x1: b.x1,
+          y1: b.y1,
+          x2: b.x2,
+          y2: b.y1 + bh * 0.60
+        };
+        const roi = await this.detExtractor.extractLeftEyeRoiBitmap(video, headRegion, 0.12, 360);
+        if (!roi || !roi.bitmap) return;
+        const dets = await detectFacesWithYuNetBitmap(roi.bitmap, 0.35, 0.35);
+        if (!Array.isArray(dets) || dets.length === 0 || this.isComponentDestroyed) return;
+
+        // 最も信頼度・面積の大きい顔を採用
+        let best = dets[0];
+        let bestScore = -1;
+        for (let i = 0; i < dets.length; i++) {
+          const fb = dets[i].boundingBox;
+          const area = fb ? fb.width * fb.height : 0;
+          const sc = (dets[i].score || 0.5) * Math.sqrt(Math.max(1, area));
+          if (sc > bestScore) {
+            bestScore = sc;
+            best = dets[i];
+          }
+        }
+        const fb = best.boundingBox;
+        if (!fb) return;
+        const localCx = (fb.originX + fb.width * 0.5) / roi.outW;
+        const localCy = (fb.originY + fb.height * 0.5) / roi.outH;
+        const rb = roi.roiBox;
+        const faceCx = rb.x1 + localCx * (rb.x2 - rb.x1);
+        const faceCy = rb.y1 + localCy * (rb.y2 - rb.y1);
+
+        if (!this.paneFaceAnchor) this.paneFaceAnchor = { left: null, right: null };
+        const tDone = performance.now();
+        this.paneFaceAnchor[pk] = {
+          trackId: confirmed.id,
+          cx: Math.max(0, Math.min(1, faceCx)),
+          cy: Math.max(0, Math.min(1, faceCy)),
+          at: tDone
+        };
+        // 同一ターゲット追従中なら即座に顔中心アンカーを反映
+        const tm = this.paneTargets && this.paneTargets[pk];
+        if (tm && tm.targetTrackId === confirmed.id && tm.state === TRACK_STATE.TRACKING) {
+          this.paneTargetRegion[pk] = this.buildFaceAnchoredRegion(pk, confirmed, tDone);
+          this.needsUpdate = true;
+        }
+      } catch (e) {
+        // ignore transient face anchor errors
+      } finally {
+        this.paneFaceAnchorBusy[pk] = false;
       }
     },
     drawDetMinimap(fullLeftEyeCanvas) {

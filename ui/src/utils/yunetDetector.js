@@ -41,6 +41,42 @@ function ensureWorker () {
 }
 
 /**
+ * ImageBitmap を直接 YuNet Worker へ転送して顔検出する（メインスレッド描画・リードバック完全ゼロ）
+ */
+export async function detectFacesWithYuNetBitmap (bitmap, scoreThreshold = 0.40, nmsThreshold = 0.35) {
+  if (!bitmap || !bitmap.width || !bitmap.height) return null
+  if (isRunning) {
+    try { bitmap.close() } catch (e) {}
+    return null
+  }
+  const w = ensureWorker()
+  if (!w || typeof OffscreenCanvas === 'undefined') {
+    try { bitmap.close() } catch (e) {}
+    return null
+  }
+  isRunning = true
+  try {
+    const id = ++workerSeq
+    return await new Promise((resolve, reject) => {
+      workerPending.set(id, { resolve, reject })
+      w.postMessage({
+        id,
+        imageBitmap: bitmap,
+        inputW: INPUT_W,
+        inputH: INPUT_H,
+        scoreThreshold,
+        nmsThreshold
+      }, [bitmap])
+    })
+  } catch (err) {
+    console.warn('[yunetDetector] detectBitmap error:', err)
+    return null
+  } finally {
+    isRunning = false
+  }
+}
+
+/**
  * YuNet (face_detection_yunet_2023mar.onnx) を Web Worker で実行し画面内の全顔を検出する
  * メインスレッドを WASM 推論でブロックしない
  */

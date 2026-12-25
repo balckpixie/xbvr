@@ -115,6 +115,48 @@ export class FrameExtractor {
   }
 
   /**
+   * 左眼元映像の生解像度から、対象1人の正規化ROIを非同期 ImageBitmap として切り出す（メインスレッド負荷ゼロ）。
+   */
+  async extractLeftEyeRoiBitmap (video, normBox, padRatio = 0.12, maxSize = 360) {
+    if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight || !normBox) return null
+    if (typeof createImageBitmap !== 'function') return null
+    const eyeW = Math.floor(video.videoWidth * 0.5)
+    const eyeH = video.videoHeight
+    if (eyeW < 32 || eyeH < 32) return null
+
+    const bw = Math.max(0.02, normBox.x2 - normBox.x1)
+    const bh = Math.max(0.02, normBox.y2 - normBox.y1)
+    const rx1 = Math.max(0, normBox.x1 - bw * padRatio)
+    const ry1 = Math.max(0, normBox.y1 - bh * padRatio)
+    const rx2 = Math.min(1, normBox.x2 + bw * padRatio)
+    const ry2 = Math.min(1, normBox.y2 + bh * padRatio)
+
+    const sx = Math.floor(rx1 * eyeW)
+    const sy = Math.floor(ry1 * eyeH)
+    const sw = Math.max(16, Math.floor((rx2 - rx1) * eyeW))
+    const sh = Math.max(16, Math.floor((ry2 - ry1) * eyeH))
+    const scale = Math.min(1, maxSize / Math.max(sw, sh))
+    const outW = Math.max(32, Math.round(sw * scale))
+    const outH = Math.max(32, Math.round(sh * scale))
+
+    try {
+      const bitmap = await createImageBitmap(video, sx, sy, sw, sh, {
+        resizeWidth: outW,
+        resizeHeight: outH,
+        resizeQuality: 'low'
+      })
+      return {
+        bitmap,
+        roiBox: { x1: rx1, y1: ry1, x2: rx2, y2: ry2 },
+        outW,
+        outH
+      }
+    } catch (e) {
+      return null
+    }
+  }
+
+  /**
    * 左眼元映像の生解像度から、対象1人の正規化ROI (x1, y1, x2, y2) を高解像度で切り出す。
    *
    * @param {HTMLVideoElement} video
