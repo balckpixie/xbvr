@@ -73,6 +73,42 @@ export class PersonDetector {
   }
 
   /**
+   * 既に生成済みの ImageBitmap をそのまま Worker へ Zero-Copy 転送して検出する（最軽量パス）。
+   */
+  async detectBitmap (bitmap, scoreThreshold = 0.32, nmsThreshold = 0.45) {
+    if (!bitmap) return null
+    if (this.isRunning) {
+      try { bitmap.close() } catch (e) {}
+      return null
+    }
+    const w = this._ensureWorker()
+    if (!w) {
+      try { bitmap.close() } catch (e) {}
+      return null
+    }
+    this.isRunning = true
+    try {
+      const id = ++this.seq
+      return await new Promise((resolve, reject) => {
+        this.pending.set(id, { resolve, reject })
+        w.postMessage({
+          id,
+          type: 'detect',
+          imageBitmap: bitmap,
+          scoreThreshold,
+          nmsThreshold,
+          preferWebGpu: this.preferWebGpu
+        }, [bitmap])
+      })
+    } catch (err) {
+      console.warn('[PersonDetector] detectBitmap error:', err)
+      return null
+    } finally {
+      this.isRunning = false
+    }
+  }
+
+  /**
    * 左眼元映像全体から人物 Box[] (正規化 0..1) を検出する。
    *
    * @param {HTMLCanvasElement} canvas

@@ -16,13 +16,70 @@ export class FrameExtractor {
   _ensureCanvas (prop, ctxProp, w, h) {
     if (!this[prop]) {
       this[prop] = document.createElement('canvas')
-      this[ctxProp] = this[prop].getContext('2d', { willReadFrequently: true })
+      // willReadFrequently: true は 8K VR動画の drawImage(video) で毎回メインスレッド同期リードバックを発生させるため使用しない
+      this[ctxProp] = this[prop].getContext('2d')
     }
     if (this[prop].width !== w || this[prop].height !== h) {
       this[prop].width = w
       this[prop].height = h
     }
     return { canvas: this[prop], ctx: this[ctxProp] }
+  }
+
+  /**
+   * 動画の左半分（左眼元映像全体）を非同期 ImageBitmap として抽出する（メインスレッド同期リードバックなし）。
+   */
+  async extractLeftEyeBitmap (video, maxW = 512, maxH = 512) {
+    if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return null
+    if (typeof createImageBitmap !== 'function') return null
+    const eyeW = Math.floor(video.videoWidth * 0.5)
+    const eyeH = video.videoHeight
+    if (eyeW < 32 || eyeH < 32) return null
+    const scale = Math.min(1, maxW / eyeW, maxH / eyeH)
+    const outW = Math.max(64, Math.round(eyeW * scale))
+    const outH = Math.max(64, Math.round(eyeH * scale))
+    try {
+      const bitmap = await createImageBitmap(video, 0, 0, eyeW, eyeH, {
+        resizeWidth: outW,
+        resizeHeight: outH,
+        resizeQuality: 'low'
+      })
+      return { bitmap, mediaTime: video.currentTime || 0, eyeW, eyeH }
+    } catch (e) {
+      return null
+    }
+  }
+
+  /**
+   * 左眼元映像から正方形サムネイルを非同期 Blob URL として生成する（同期 toDataURL のカクつきを排除）。
+   */
+  async cropLeftEyeThumbBlobUrl (video, normBox, size = 160) {
+    if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight || !normBox) return ''
+    const eyeW = Math.floor(video.videoWidth * 0.5)
+    const eyeH = video.videoHeight
+    if (eyeW < 32 || eyeH < 32) return ''
+
+    const cx = ((normBox.x1 + normBox.x2) * 0.5) * eyeW
+    const cy = ((normBox.y1 + normBox.y2) * 0.5) * eyeH
+    const bw = Math.max(12, (normBox.x2 - normBox.x1) * eyeW)
+    const bh = Math.max(12, (normBox.y2 - normBox.y1) * eyeH)
+    const sq = Math.min(Math.max(bw, bh) * 1.25, eyeW, eyeH)
+    const sx = Math.max(0, Math.min(eyeW - sq, Math.round(cx - sq * 0.5)))
+    const sy = Math.max(0, Math.min(eyeH - sq, Math.round(cy - sq * 0.5)))
+
+    const { canvas, ctx } = this._ensureCanvas('thumbCanvas', 'thumbCtx', size, size)
+    if (!ctx) return ''
+    try {
+      ctx.clearRect(0, 0, size, size)
+      ctx.drawImage(video, sx, sy, sq, sq, 0, 0, size, size)
+      if (typeof canvas.toBlob === 'function') {
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.82))
+        return blob ? URL.createObjectURL(blob) : ''
+      }
+      return canvas.toDataURL('image/jpeg', 0.82)
+    } catch (e) {
+      return ''
+    }
   }
 
   /**

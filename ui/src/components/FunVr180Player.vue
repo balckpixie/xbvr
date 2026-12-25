@@ -675,9 +675,9 @@ export default {
       detTracks: [],
       detInferMs: 0,
       detFps: 0,
-      detIntervalMs: 260,
+      detIntervalMs: 360,
       detStatusMsg: '',
-      detPreferWebGpu: true,
+      detPreferWebGpu: false,
       detActiveProvider: 'wasm',
       paneTrackState: {
         left: TRACK_STATE.UNSELECTED,
@@ -2211,22 +2211,34 @@ export default {
       this.clickCandidates = [];
       this.selectFunTrackById(cand.id, this.doubleAngle ? this.activePane : 'left');
     },
+    revokeLiveTrackThumbUrls(thumbs) {
+      if (!Array.isArray(thumbs)) return;
+      for (let i = 0; i < thumbs.length; i++) {
+        const u = thumbs[i] && thumbs[i].dataUrl;
+        if (u && typeof u === 'string' && u.startsWith('blob:')) {
+          try { URL.revokeObjectURL(u); } catch (e) {}
+        }
+      }
+    },
     async updateLiveTrackThumbs(video, now) {
       if (!video || !this.detExtractor || this.detTracks.length === 0) {
+        this.revokeLiveTrackThumbUrls(this.liveTrackThumbs);
         this.liveTrackThumbs = [];
         return;
       }
-      if (now - (this.lastThumbAt || 0) < 1400) return;
+      if (now - (this.lastThumbAt || 0) < 1600) return;
       this.lastThumbAt = now;
       const activeKey = this.doubleAngle ? this.activePane : 'left';
       const tm = this.paneTargets[activeKey];
       const tracksSnapshot = this.detTracks.slice();
       const thumbs = [];
       for (let i = 0; i < tracksSnapshot.length; i++) {
-        // 複数人の toDataURL 同期エンコードをフレームまたぎで分散しカクつきを防止
         if (i > 0) {
           await new Promise(resolve => requestAnimationFrame(() => resolve()));
-          if (this.isComponentDestroyed || !this.isPersonDetEnabled) return;
+          if (this.isComponentDestroyed || !this.isPersonDetEnabled) {
+            this.revokeLiveTrackThumbUrls(thumbs);
+            return;
+          }
         }
         const tr = tracksSnapshot[i];
         const stat = tm.trackFaceStats.get(tr.id);
@@ -2236,7 +2248,7 @@ export default {
           x2: tr.box.x2 - (tr.box.x2 - tr.box.x1) * 0.14,
           y2: tr.box.y1 + (tr.box.y2 - tr.box.y1) * 0.36
         };
-        const dataUrl = this.detExtractor.cropLeftEyeThumbnail(video, cropBox, 160);
+        const dataUrl = await this.detExtractor.cropLeftEyeThumbBlobUrl(video, cropBox, 160);
         if (!dataUrl) continue;
         const isTarget = tm.targetTrackId === tr.id;
         thumbs.push({
@@ -2249,7 +2261,9 @@ export default {
           frontality: stat && stat.frontality != null ? stat.frontality : null
         });
       }
+      const prev = this.liveTrackThumbs;
       this.liveTrackThumbs = thumbs;
+      this.revokeLiveTrackThumbUrls(prev);
     },
     toggleDetWebGpu() {
       this.detPreferWebGpu = !this.detPreferWebGpu;
@@ -2297,6 +2311,7 @@ export default {
     stopPersonDetection(disposeWorker = false) {
       this.detPersonBoxes = [];
       this.detTracks = [];
+      this.revokeLiveTrackThumbUrls(this.liveTrackThumbs);
       this.liveTrackThumbs = [];
       this.clickCandidates = [];
       this.funPersonPreview = null;
@@ -2341,13 +2356,35 @@ export default {
       this.lastDetRunAt = now;
       this.detBusy = true;
       try {
-        const full = this.detExtractor.extractLeftEyeFull(video, 512, 512);
-        if (!full) return;
-        // 推論完了前でも左眼元映像ミニマップは即座に描画して真っ黒にならないようにする
-        this.drawDetMinimap(full.canvas);
+        // 非同期 ImageBitmap 抽出でメインスレッドの 8K 動画同期リードバックを完全に回避
+        const asyncFrame = await this.detExtractor.extractLeftEyeBitmap(video, 512, 512);
+        if (this.isComponentDestroyed || !this.isPersonDetEnabled) {
+          if (asyncFrame && asyncFrame.bitmap) {
+            try { asyncFrame.bitmap.close(); } catch (e) {}
+          }
+          return;
+        }
 
+        let boxes = null;
+        let mediaTime = video.currentTime || 0;
         const t0 = performance.now();
-        const boxes = await this.personDetector.detect(full.canvas, 0.30, 0.45);
+
+        if (asyncFrame && asyncFrame.bitmap) {
+          mediaTime = asyncFrame.mediaTime;
+          if (this.showDetMinimap) {
+            this.drawDetMinimap(asyncFrame.bitmap);
+          }
+          boxes = await this.personDetector.detectBitmap(asyncFrame.bitmap, 0.30, 0.45);
+        } else {
+          const full = this.detExtractor.extractLeftEyeFull(video, 512, 512);
+          if (!full) return;
+          mediaTime = full.mediaTime;
+          if (this.showDetMinimap) {
+            this.drawDetMinimap(full.canvas);
+          }
+          boxes = await this.personDetector.detect(full.canvas, 0.30, 0.45);
+        }
+
         if (this.isComponentDestroyed || !this.isPersonDetEnabled) return;
         this.detStatusMsg = '';
         this.detActiveProvider = this.personDetector.provider || 'wasm';
@@ -2355,7 +2392,7 @@ export default {
         if (Array.isArray(boxes)) {
           this.detPersonBoxes = boxes.slice().sort((a, b) => (a.x1 + a.x2) - (b.x1 + b.x2));
           if (!this.motTracker) this.motTracker = new MultiObjectTracker();
-          this.detTracks = this.motTracker.update(boxes, full.mediaTime, this.vrProjectionMode);
+          this.detTracks = this.motTracker.update(boxes, mediaTime, this.vrProjectionMode);
 
           // Step 3: ペイン別の顔照合(Re-ID) + 状態遷移 + 中央追従ターゲット更新
           const panesToRun = this.doubleAngle ? ['left', 'right'] : ['left'];
@@ -2369,7 +2406,7 @@ export default {
             const confirmed = tm.step(this.detTracks, tStep);
             if (confirmed) {
               this.paneTargetRegion[pk] = confirmed.box;
-              this.paneTargetRegionTime[pk] = full.mediaTime;
+              this.paneTargetRegionTime[pk] = mediaTime;
             } else {
               this.paneTargetRegion[pk] = null;
             }
@@ -2380,6 +2417,7 @@ export default {
         const tDone = performance.now();
         if (!Array.isArray(this.detFpsTimes)) this.detFpsTimes = [];
         this.detFpsTimes.push(tDone);
+        while (this._detFpsTimes && this._detFpsTimes.length > 0) this._detFpsTimes.pop();
         while (this.detFpsTimes.length > 0 && tDone - this.detFpsTimes[0] > 3000) {
           this.detFpsTimes.shift();
         }
@@ -2387,7 +2425,6 @@ export default {
           const span = (this.detFpsTimes[this.detFpsTimes.length - 1] - this.detFpsTimes[0]) / 1000;
           this.detFps = span > 0 ? Number(((this.detFpsTimes.length - 1) / span).toFixed(1)) : 0;
         }
-        this.drawDetMinimap(full.canvas);
         this.needsUpdate = true;
       } catch (err) {
         console.warn('[FunPlayer] person detection step error:', err);
