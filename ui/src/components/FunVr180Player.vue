@@ -1936,51 +1936,71 @@ export default {
         ctx.rect(vpX, 0, vpW, vpH);
         ctx.clip();
 
+        const projectPoint = (u, v) => {
+          const sp = leftEyeImageToSpherePoint(u, v, this.vrProjectionMode);
+          // カメラローカル空間で前面 (z < -1) にある点のみ投影（背面反転による飛びを防止）
+          const local = sp.clone().applyMatrix4(cam.matrixWorldInverse);
+          if (local.z >= -1) return null;
+          const proj = sp.project(cam);
+          if (!Number.isFinite(proj.x) || !Number.isFinite(proj.y)) return null;
+          return {
+            x: vpX + (proj.x * 0.5 + 0.5) * vpW,
+            y: (-proj.y * 0.5 + 0.5) * vpH
+          };
+        };
+
         for (let i = 0; i < this.detPersonBoxes.length; i++) {
           const b = this.detPersonBoxes[i];
-          const cx = (b.x1 + b.x2) * 0.5;
-          const cy = (b.y1 + b.y2) * 0.5;
-          const samples = [
-            [b.x1, b.y1], [cx, b.y1], [b.x2, b.y1],
-            [b.x2, cy], [b.x2, b.y2], [cx, b.y2],
-            [b.x1, b.y2], [b.x1, cy]
-          ];
-          let minX = Infinity;
-          let minY = Infinity;
-          let maxX = -Infinity;
-          let maxY = -Infinity;
-          let visibleCount = 0;
-          for (let s = 0; s < samples.length; s++) {
-            const sp = leftEyeImageToSpherePoint(samples[s][0], samples[s][1], this.vrProjectionMode);
-            const proj = sp.project(cam);
-            if (proj.z >= -1 && proj.z <= 1) {
-              const px = vpX + (proj.x * 0.5 + 0.5) * vpW;
-              const py = (-proj.y * 0.5 + 0.5) * vpH;
-              if (px < minX) minX = px;
-              if (px > maxX) maxX = px;
-              if (py < minY) minY = py;
-              if (py > maxY) maxY = py;
-              visibleCount++;
-            }
-          }
-          if (visibleCount < 2) continue;
-          const rx = Math.max(vpX, minX);
-          const ry = Math.max(0, minY);
-          const rw = Math.min(vpX + vpW, maxX) - rx;
-          const rh = Math.min(vpH, maxY) - ry;
-          if (rw < 8 || rh < 8) continue;
+          const steps = 8;
+          const perimeter = [];
+          // 上辺 (左→右)
+          for (let s = 0; s < steps; s++) perimeter.push([b.x1 + ((b.x2 - b.x1) * s) / steps, b.y1]);
+          // 右辺 (上→下)
+          for (let s = 0; s < steps; s++) perimeter.push([b.x2, b.y1 + ((b.y2 - b.y1) * s) / steps]);
+          // 下辺 (右→左)
+          for (let s = 0; s < steps; s++) perimeter.push([b.x2 - ((b.x2 - b.x1) * s) / steps, b.y2]);
+          // 左辺 (下→上)
+          for (let s = 0; s < steps; s++) perimeter.push([b.x1, b.y2 - ((b.y2 - b.y1) * s) / steps]);
 
+          const projected = perimeter.map(([u, v]) => projectPoint(u, v));
+          const visiblePts = projected.filter(Boolean);
+          if (visiblePts.length < 3) continue;
+
+          // 球面投影された正確な曲線ポリゴンとして枠を描画（上下チルト時のズレを解消）
           ctx.strokeStyle = '#22c55e';
           ctx.lineWidth = 2;
-          ctx.strokeRect(rx, ry, rw, rh);
+          ctx.beginPath();
+          let started = false;
+          for (let k = 0; k <= projected.length; k++) {
+            const pt = projected[k % projected.length];
+            if (!pt) {
+              started = false;
+              continue;
+            }
+            if (!started) {
+              ctx.moveTo(pt.x, pt.y);
+              started = true;
+            } else {
+              ctx.lineTo(pt.x, pt.y);
+            }
+          }
+          ctx.stroke();
 
+          // ラベルは頭上中央 ([cx, b.y1]) に配置（画面外なら可視点の最上端）
+          const topCenter = projectPoint((b.x1 + b.x2) * 0.5, b.y1);
+          let labelPt = topCenter;
+          if (!labelPt || labelPt.x < vpX || labelPt.x > vpX + vpW || labelPt.y < 18 || labelPt.y > vpH) {
+            labelPt = visiblePts.reduce((best, p) => (p.y < best.y ? p : best), visiblePts[0]);
+          }
           const label = `P${i + 1} (${Math.round(b.score * 100)}%)`;
           ctx.font = 'bold 12px sans-serif';
           const tw = ctx.measureText(label).width + 10;
-          ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
-          ctx.fillRect(rx, Math.max(0, ry - 20), tw, 18);
+          const lx = Math.max(vpX + 2, Math.min(vpX + vpW - tw - 2, labelPt.x - tw * 0.5));
+          const ly = Math.max(20, Math.min(vpH - 4, labelPt.y - 4));
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+          ctx.fillRect(lx, ly - 18, tw, 18);
           ctx.fillStyle = '#4ade80';
-          ctx.fillText(label, rx + 5, Math.max(13, ry - 6));
+          ctx.fillText(label, lx + 5, ly - 5);
         }
         ctx.restore();
       };
