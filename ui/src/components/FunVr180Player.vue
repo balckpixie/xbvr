@@ -225,13 +225,13 @@
             <label class="fun-track-tuning-row">
               <div class="fun-track-tuning-row-head">
                 <span class="fun-track-tuning-label">追従スピード</span>
-                <span class="fun-track-tuning-val">{{ trackDirSpeed.toFixed(4) }}</span>
+                <span class="fun-track-tuning-val">{{ speedToSlider(trackDirSpeed) }}</span>
               </div>
               <input
                 type="range"
                 class="fun-track-slider"
-                min="0"
-                max="100"
+                min="1"
+                max="20"
                 step="1"
                 :value="speedToSlider(trackDirSpeed)"
                 @input="onTrackDirSpeedSlider($event.target.value)"
@@ -240,13 +240,13 @@
             <label class="fun-track-tuning-row">
               <div class="fun-track-tuning-row-head">
                 <span class="fun-track-tuning-label">ズームスピード</span>
-                <span class="fun-track-tuning-val">{{ trackZoomSpeed.toFixed(4) }}</span>
+                <span class="fun-track-tuning-val">{{ speedToSlider(trackZoomSpeed) }}</span>
               </div>
               <input
                 type="range"
                 class="fun-track-slider"
-                min="0"
-                max="100"
+                min="1"
+                max="20"
                 step="1"
                 :value="speedToSlider(trackZoomSpeed)"
                 @input="onTrackZoomSpeedSlider($event.target.value)"
@@ -1491,10 +1491,12 @@ export default {
     speedToSlider(val) {
       const clamped = Math.max(TRACK_SPEED_MIN, Math.min(TRACK_SPEED_MAX, Number(val) || TRACK_SPEED_MIN));
       const ratio = TRACK_SPEED_MAX / TRACK_SPEED_MIN;
-      return Math.round((Math.log(clamped / TRACK_SPEED_MIN) / Math.log(ratio)) * 100);
+      const t = Math.log(clamped / TRACK_SPEED_MIN) / Math.log(ratio);
+      return Math.max(1, Math.min(20, Math.round(1 + t * 19)));
     },
     sliderToSpeed(sliderVal) {
-      const t = Math.max(0, Math.min(100, Number(sliderVal) || 0)) / 100;
+      const level = Math.max(1, Math.min(20, Number(sliderVal) || 1));
+      const t = (level - 1) / 19;
       const ratio = TRACK_SPEED_MAX / TRACK_SPEED_MIN;
       const v = TRACK_SPEED_MIN * Math.pow(ratio, t);
       return Math.round(v * 10000) / 10000;
