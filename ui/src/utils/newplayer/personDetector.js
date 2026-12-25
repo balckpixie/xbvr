@@ -10,7 +10,8 @@ export class PersonDetector {
   constructor (options = {}) {
     this.preferWebGpu = options.preferWebGpu !== false
     this.worker = null
-    this.workerFailed = false
+    this.workerRetryAfter = 0
+    this.workerFailCount = 0
     this.seq = 0
     this.pending = new Map()
     this.isRunning = false
@@ -24,17 +25,34 @@ export class PersonDetector {
     this.preferWebGpu = Boolean(prefer)
   }
 
+  _resetWorker (reason = 'personDet worker crashed') {
+    if (this.worker) {
+      try { this.worker.terminate() } catch (e) {}
+      this.worker = null
+    }
+    this.workerFailCount++
+    this.workerRetryAfter = performance.now() + Math.min(8000, 1500 * this.workerFailCount)
+    this.pending.forEach(p => {
+      if (p.timer) clearTimeout(p.timer)
+      p.reject(new Error(reason))
+    })
+    this.pending.clear()
+  }
+
   _ensureWorker () {
     if (this.worker) return this.worker
-    if (this.workerFailed || typeof Worker === 'undefined') return null
+    if (typeof Worker === 'undefined') return null
+    if (performance.now() < this.workerRetryAfter) return null
     try {
       this.worker = new Worker(new URL('./personDet.worker.js', import.meta.url), { type: 'module' })
       this.worker.onmessage = (event) => {
         const { id, ok, boxes, inferMs, provider, error } = event.data || {}
         const p = this.pending.get(id)
         if (!p) return
+        if (p.timer) clearTimeout(p.timer)
         this.pending.delete(id)
         if (ok) {
+          this.workerFailCount = 0
           if (typeof inferMs === 'number') this.lastInferMs = inferMs
           if (provider) this.provider = provider
           p.resolve(boxes || [])
@@ -43,16 +61,13 @@ export class PersonDetector {
         }
       }
       this.worker.onerror = (err) => {
-        console.warn('[PersonDetector] worker error:', err)
-        this.workerFailed = true
-        this.pending.forEach(p => p.reject(new Error('personDet worker crashed')))
-        this.pending.clear()
-        this.worker = null
+        console.warn('[PersonDetector] worker error, scheduling recovery:', err)
+        this._resetWorker('personDet worker crashed')
       }
       return this.worker
     } catch (err) {
       console.warn('[PersonDetector] worker init failed:', err)
-      this.workerFailed = true
+      this._resetWorker('personDet worker init failed')
       return null
     }
   }
@@ -63,7 +78,12 @@ export class PersonDetector {
     const id = ++this.seq
     try {
       await new Promise((resolve, reject) => {
-        this.pending.set(id, { resolve, reject })
+        const timer = setTimeout(() => {
+          if (this.pending.has(id)) {
+            this._resetWorker('personDet warmup timeout')
+          }
+        }, 20000)
+        this.pending.set(id, { resolve, reject, timer })
         w.postMessage({ id, type: 'warmup', preferWebGpu: this.preferWebGpu })
       })
       return true
@@ -90,7 +110,13 @@ export class PersonDetector {
     try {
       const id = ++this.seq
       return await new Promise((resolve, reject) => {
-        this.pending.set(id, { resolve, reject })
+        const timer = setTimeout(() => {
+          if (this.pending.has(id)) {
+            console.warn('[PersonDetector] detectBitmap timed out, restarting worker')
+            this._resetWorker('personDet timeout')
+          }
+        }, 12000)
+        this.pending.set(id, { resolve, reject, timer })
         w.postMessage({
           id,
           type: 'detect',

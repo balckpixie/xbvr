@@ -13,7 +13,9 @@ const ARCFACE_EYE_DIST = Math.hypot(
 )
 
 let worker = null
-let workerFailed = false
+let workerRetryAfter = 0
+let workerFailCount = 0
+const MAX_WORKER_RETRIES = 5
 let workerSeq = 0
 const workerPending = new Map()
 let inferQueue = Promise.resolve()
@@ -21,33 +23,48 @@ let alignCanvas = null
 let alignCtx = null
 const actorEmbeddingCache = new Map()
 
+function resetWorker (reason = 'worker crashed') {
+  if (worker) {
+    try { worker.terminate() } catch (e) {}
+    worker = null
+  }
+  workerFailCount++
+  workerRetryAfter = performance.now() + Math.min(8000, 1500 * workerFailCount)
+  workerPending.forEach(p => {
+    if (p.timer) clearTimeout(p.timer)
+    p.reject(new Error(reason))
+  })
+  workerPending.clear()
+}
+
 function ensureWorker () {
   if (worker) return worker
-  if (workerFailed || typeof Worker === 'undefined') return null
+  if (typeof Worker === 'undefined') return null
+  if (workerFailCount >= MAX_WORKER_RETRIES && performance.now() < workerRetryAfter) return null
+  if (performance.now() < workerRetryAfter) return null
   try {
     worker = new Worker(new URL('./faceRec.worker.js', import.meta.url), { type: 'module' })
     worker.onmessage = (event) => {
       const { id, ok, embedding, error } = event.data || {}
       const pending = workerPending.get(id)
       if (!pending) return
+      if (pending.timer) clearTimeout(pending.timer)
       workerPending.delete(id)
       if (ok) {
+        workerFailCount = 0
         pending.resolve(embedding || null)
       } else {
         pending.reject(new Error(error || 'worker inference failed'))
       }
     }
     worker.onerror = (err) => {
-      console.warn('[faceRecognizer] Worker error, disabling worker:', err)
-      workerFailed = true
-      workerPending.forEach(p => p.reject(new Error('worker crashed')))
-      workerPending.clear()
-      worker = null
+      console.warn('[faceRecognizer] Worker error, scheduling recovery:', err)
+      resetWorker('worker crashed')
     }
     return worker
   } catch (err) {
     console.warn('[faceRecognizer] Worker unavailable:', err)
-    workerFailed = true
+    resetWorker('worker unavailable')
     return null
   }
 }
@@ -57,7 +74,13 @@ function callWorker (type, inputBuffer = null) {
   if (!w) return Promise.reject(new Error('worker unavailable'))
   const id = ++workerSeq
   return new Promise((resolve, reject) => {
-    workerPending.set(id, { resolve, reject })
+    const timer = setTimeout(() => {
+      if (workerPending.has(id)) {
+        console.warn('[faceRecognizer] Worker timed out, restarting worker')
+        resetWorker('worker timeout')
+      }
+    }, 15000)
+    workerPending.set(id, { resolve, reject, timer })
     if (inputBuffer) {
       w.postMessage({ id, type, inputBuffer }, [inputBuffer.buffer])
     } else {

@@ -2,40 +2,55 @@ const INPUT_W = 640
 const INPUT_H = 640
 
 let worker = null
-let workerFailed = false
+let workerRetryAfter = 0
+let workerFailCount = 0
 let workerSeq = 0
 const workerPending = new Map()
 let isRunning = false
 let padCanvas = null
 let padCtx = null
 
+function resetWorker (reason = 'yunet worker crashed') {
+  if (worker) {
+    try { worker.terminate() } catch (e) {}
+    worker = null
+  }
+  workerFailCount++
+  workerRetryAfter = performance.now() + Math.min(8000, 1500 * workerFailCount)
+  workerPending.forEach(p => {
+    if (p.timer) clearTimeout(p.timer)
+    p.reject(new Error(reason))
+  })
+  workerPending.clear()
+}
+
 function ensureWorker () {
   if (worker) return worker
-  if (workerFailed || typeof Worker === 'undefined') return null
+  if (typeof Worker === 'undefined') return null
+  if (performance.now() < workerRetryAfter) return null
   try {
     worker = new Worker(new URL('./yunet.worker.js', import.meta.url), { type: 'module' })
     worker.onmessage = (event) => {
       const { id, ok, detections, error } = event.data || {}
       const pending = workerPending.get(id)
       if (!pending) return
+      if (pending.timer) clearTimeout(pending.timer)
       workerPending.delete(id)
       if (ok) {
+        workerFailCount = 0
         pending.resolve(detections || [])
       } else {
         pending.reject(new Error(error || 'yunet worker error'))
       }
     }
     worker.onerror = (err) => {
-      console.warn('[yunetDetector] Worker error, disabling worker:', err)
-      workerFailed = true
-      workerPending.forEach(p => p.reject(new Error('yunet worker crashed')))
-      workerPending.clear()
-      worker = null
+      console.warn('[yunetDetector] Worker error, scheduling recovery:', err)
+      resetWorker('yunet worker crashed')
     }
     return worker
   } catch (err) {
     console.warn('[yunetDetector] Worker unavailable:', err)
-    workerFailed = true
+    resetWorker('yunet worker unavailable')
     return null
   }
 }
@@ -58,7 +73,13 @@ export async function detectFacesWithYuNetBitmap (bitmap, scoreThreshold = 0.40,
   try {
     const id = ++workerSeq
     return await new Promise((resolve, reject) => {
-      workerPending.set(id, { resolve, reject })
+      const timer = setTimeout(() => {
+        if (workerPending.has(id)) {
+          console.warn('[yunetDetector] Worker timed out, restarting')
+          resetWorker('yunet worker timeout')
+        }
+      }, 12000)
+      workerPending.set(id, { resolve, reject, timer })
       w.postMessage({
         id,
         imageBitmap: bitmap,
@@ -82,7 +103,14 @@ export async function detectFacesWithYuNetBitmap (bitmap, scoreThreshold = 0.40,
  */
 export async function detectFacesWithYuNet (canvas, scoreThreshold = 0.45, nmsThreshold = 0.35) {
   if (!canvas || canvas.width === 0 || canvas.height === 0) return null
-  if (isRunning) return null
+  // 出演者写真等の同期的な顔検出呼び出しは、直前の非同期検出完了を最大400ms待機して衝突を回避
+  if (isRunning) {
+    const waitStart = performance.now()
+    while (isRunning && (performance.now() - waitStart) < 400) {
+      await new Promise(resolve => setTimeout(resolve, 25))
+    }
+    if (isRunning) return null
+  }
   const w = ensureWorker()
   if (!w) return null
 
@@ -94,7 +122,13 @@ export async function detectFacesWithYuNet (canvas, scoreThreshold = 0.45, nmsTh
       const bitmap = await createImageBitmap(canvas)
       const id = ++workerSeq
       return await new Promise((resolve, reject) => {
-        workerPending.set(id, { resolve, reject })
+        const timer = setTimeout(() => {
+          if (workerPending.has(id)) {
+            console.warn('[yunetDetector] Worker timed out, restarting')
+            resetWorker('yunet worker timeout')
+          }
+        }, 12000)
+        workerPending.set(id, { resolve, reject, timer })
         w.postMessage({
           id,
           imageBitmap: bitmap,
