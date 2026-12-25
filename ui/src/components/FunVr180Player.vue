@@ -50,11 +50,83 @@
           <button
             type="button"
             class="fun-det-mini-toggle"
+            :class="{ 'is-active': showTrackTuning }"
+            title="追従スピード・不感帯（遊び）を調整"
+            @click.stop="showTrackTuning = !showTrackTuning"
+          >
+            追従設定
+          </button>
+          <button
+            type="button"
+            class="fun-det-mini-toggle"
             :class="{ 'is-active': showDetMinimap }"
             @click.stop="showDetMinimap = !showDetMinimap"
           >
             {{ showDetMinimap ? 'ミニマップ ON' : 'ミニマップ OFF' }}
           </button>
+        </div>
+
+        <!-- 追従パラメータ調整パネル（スピード・遊び/不感帯） -->
+        <div
+          v-if="showTrackTuning"
+          class="fun-track-tuning-panel"
+          @mousedown.stop
+          @pointerdown.stop
+          @wheel.stop
+          @click.stop
+        >
+          <div class="fun-track-tuning-header">
+            <span>追従パラメータ</span>
+            <button type="button" class="fun-track-tuning-reset" @click.stop="resetTrackTuning">リセット</button>
+          </div>
+          <label class="fun-track-tuning-row">
+            <span class="fun-track-tuning-label">追従スピード</span>
+            <input
+              type="range"
+              min="0.02"
+              max="0.35"
+              step="0.01"
+              v-model.number="trackDirSpeed"
+              @input="saveTrackTuningSettings"
+            />
+            <span class="fun-track-tuning-val">{{ trackDirSpeed.toFixed(2) }}</span>
+          </label>
+          <label class="fun-track-tuning-row">
+            <span class="fun-track-tuning-label">ズームスピード</span>
+            <input
+              type="range"
+              min="0.02"
+              max="0.35"
+              step="0.01"
+              v-model.number="trackZoomSpeed"
+              @input="saveTrackTuningSettings"
+            />
+            <span class="fun-track-tuning-val">{{ trackZoomSpeed.toFixed(2) }}</span>
+          </label>
+          <label class="fun-track-tuning-row">
+            <span class="fun-track-tuning-label">遊び：ズーム不感帯</span>
+            <input
+              type="range"
+              min="0"
+              max="30"
+              step="1"
+              v-model.number="trackZoomDeadband"
+              @input="saveTrackTuningSettings"
+            />
+            <span class="fun-track-tuning-val">{{ trackZoomDeadband }}%</span>
+          </label>
+          <label class="fun-track-tuning-row">
+            <span class="fun-track-tuning-label">遊び：位置不感帯</span>
+            <input
+              type="range"
+              min="0"
+              max="15"
+              step="0.5"
+              v-model.number="trackPosDeadband"
+              @input="saveTrackTuningSettings"
+            />
+            <span class="fun-track-tuning-val">{{ trackPosDeadband.toFixed(1) }}°</span>
+          </label>
         </div>
 
         <!-- Step 3: ペイン別 追従状態ピル (TRACKING / RECONFIRMING / LOST / MANUAL_VIEW) -->
@@ -544,6 +616,30 @@ import {
 const TRACK_COLORS = ['#22c55e', '#38bdf8', '#f59e0b', '#f472b6', '#a78bfa', '#84cc16', '#fb923c', '#2dd4bf'];
 
 const ZOOM_TUNING_SETTINGS_STORAGE_KEY = 'xbvr_funplayer_zoom_tuning_v1';
+const TRACK_TUNING_SETTINGS_STORAGE_KEY = 'xbvr_funplayer_track_tuning_v1';
+
+function loadTrackTuningSettings () {
+  const defaults = {
+    trackDirSpeed: 0.10,
+    trackZoomSpeed: 0.08,
+    trackZoomDeadband: 8,
+    trackPosDeadband: 2.5
+  };
+  try {
+    const raw = localStorage.getItem(TRACK_TUNING_SETTINGS_STORAGE_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return defaults;
+    return {
+      trackDirSpeed: typeof parsed.trackDirSpeed === 'number' ? Math.max(0.02, Math.min(0.35, parsed.trackDirSpeed)) : defaults.trackDirSpeed,
+      trackZoomSpeed: typeof parsed.trackZoomSpeed === 'number' ? Math.max(0.02, Math.min(0.35, parsed.trackZoomSpeed)) : defaults.trackZoomSpeed,
+      trackZoomDeadband: typeof parsed.trackZoomDeadband === 'number' ? Math.max(0, Math.min(30, parsed.trackZoomDeadband)) : defaults.trackZoomDeadband,
+      trackPosDeadband: typeof parsed.trackPosDeadband === 'number' ? Math.max(0, Math.min(15, parsed.trackPosDeadband)) : defaults.trackPosDeadband
+    };
+  } catch (e) {
+    return defaults;
+  }
+}
 
 function loadZoomTuningSettings () {
   const defaults = {
@@ -586,6 +682,7 @@ export default {
   },
   data() {
     const savedZoomTuning = loadZoomTuningSettings();
+    const savedTrackTuning = loadTrackTuningSettings();
     return {
       isReady: false,
       isPaused: true,
@@ -673,6 +770,11 @@ export default {
       isPersonDetEnabled: false,
       funDefaultFillRatio: 0.88,
       showDetMinimap: true,
+      showTrackTuning: false,
+      trackDirSpeed: savedTrackTuning.trackDirSpeed,
+      trackZoomSpeed: savedTrackTuning.trackZoomSpeed,
+      trackZoomDeadband: savedTrackTuning.trackZoomDeadband,
+      trackPosDeadband: savedTrackTuning.trackPosDeadband,
       detPersonBoxes: [],
       detTracks: [],
       detInferMs: 0,
@@ -1067,6 +1169,39 @@ export default {
       } catch (e) {
         // ignore storage errors
       }
+    },
+    saveTrackTuningSettings() {
+      try {
+        localStorage.setItem(TRACK_TUNING_SETTINGS_STORAGE_KEY, JSON.stringify({
+          trackDirSpeed: this.trackDirSpeed,
+          trackZoomSpeed: this.trackZoomSpeed,
+          trackZoomDeadband: this.trackZoomDeadband,
+          trackPosDeadband: this.trackPosDeadband
+        }));
+      } catch (e) {
+        // ignore storage errors
+      }
+    },
+    resetTrackTuning() {
+      this.trackDirSpeed = 0.10;
+      this.trackZoomSpeed = 0.08;
+      this.trackZoomDeadband = 8;
+      this.trackPosDeadband = 2.5;
+      this.saveTrackTuningSettings();
+    },
+    syncCameraControllerTuning(cc) {
+      if (!cc) return;
+      cc.minFov = this.minFov;
+      cc.maxFov = this.maxFov;
+      cc.baseFov = this.correctedFov;
+      cc.minDist = this.tuningMinDist;
+      cc.maxDist = this.tuningMaxDist;
+      cc.dirSmooth = this.trackDirSpeed;
+      cc.distSmooth = this.trackZoomSpeed;
+      cc.fovSmooth = this.trackZoomSpeed;
+      cc.zoomTriggerRatio = this.trackZoomDeadband / 100;
+      cc.zoomSettleRatio = (this.trackZoomDeadband / 100) * 0.3;
+      cc.posDeadbandDeg = this.trackPosDeadband;
     },
     initVRMesh() {
       const video = this.$refs.vrVideo;
@@ -2036,11 +2171,7 @@ export default {
           const region = this.paneTargetRegion && this.paneTargetRegion[wheelPaneKey];
           const video = this.$refs.vrVideo;
           if (cc && region) {
-            cc.minFov = this.minFov;
-            cc.maxFov = this.maxFov;
-            cc.baseFov = this.correctedFov;
-            cc.minDist = this.tuningMinDist;
-            cc.maxDist = this.tuningMaxDist;
+            this.syncCameraControllerTuning(cc);
             cc.updateTarget(
               region,
               this.paneTargetRegionTime[wheelPaneKey],
@@ -2858,11 +2989,7 @@ export default {
           const cc = this.paneCamCtrl[pk];
           const region = this.paneTargetRegion[pk];
           if (tm && cc && cam && ctrl && tm.state === TRACK_STATE.TRACKING && region) {
-            cc.minFov = this.minFov;
-            cc.maxFov = this.maxFov;
-            cc.baseFov = this.correctedFov;
-            cc.minDist = this.tuningMinDist;
-            cc.maxDist = this.tuningMaxDist;
+            this.syncCameraControllerTuning(cc);
             const zScale = (this.paneTrackZoomScale && this.paneTrackZoomScale[pk]) || 1.0;
             cc.updateTarget(region, this.paneTargetRegionTime[pk], curMediaTime, cam, ctrl, this.vrProjectionMode, this.funDefaultFillRatio, zScale);
             if (cc.applySmoothing(cam, ctrl, animDt)) {
@@ -4038,4 +4165,57 @@ export default {
   text-align: left;
 }
 .fun-click-picker-btn:hover { border-color: #38bdf8; background: rgba(56, 189, 248, 0.22); }
+
+.fun-track-tuning-panel {
+  width: 268px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.90);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: #e2e8f0;
+  font-size: 11px;
+}
+.fun-track-tuning-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 700;
+  color: #93c5fd;
+  margin-bottom: 2px;
+}
+.fun-track-tuning-reset {
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  background: rgba(30, 41, 59, 0.9);
+  color: #cbd5e1;
+  font-size: 10px;
+  cursor: pointer;
+}
+.fun-track-tuning-reset:hover { border-color: #38bdf8; color: #fff; }
+.fun-track-tuning-row {
+  display: grid;
+  grid-template-columns: 112px 1fr 38px;
+  align-items: center;
+  gap: 6px;
+}
+.fun-track-tuning-label {
+  white-space: nowrap;
+  color: #cbd5e1;
+}
+.fun-track-tuning-row input[type="range"] {
+  width: 100%;
+  accent-color: #38bdf8;
+  cursor: pointer;
+}
+.fun-track-tuning-val {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  color: #f8fafc;
+}
 </style>

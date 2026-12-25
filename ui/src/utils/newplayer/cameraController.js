@@ -14,14 +14,17 @@ export class CameraController {
     this.minDist = options.minDist || 10
     this.maxDist = options.maxDist || 1200
     this.sphereRadius = options.sphereRadius || 1000
-    this.dirSmooth = options.dirSmooth || 0.14
-    this.fovSmooth = options.fovSmooth || 0.10
-    this.distSmooth = options.distSmooth || 0.10
-    this.zoomTriggerRatio = options.zoomTriggerRatio || 0.05
-    this.zoomSettleRatio = options.zoomSettleRatio || 0.015
+    this.dirSmooth = options.dirSmooth != null ? options.dirSmooth : 0.10
+    this.fovSmooth = options.fovSmooth != null ? options.fovSmooth : 0.08
+    this.distSmooth = options.distSmooth != null ? options.distSmooth : 0.08
+    this.zoomTriggerRatio = options.zoomTriggerRatio != null ? options.zoomTriggerRatio : 0.08
+    this.zoomSettleRatio = options.zoomSettleRatio != null ? options.zoomSettleRatio : 0.024
+    this.posDeadbandDeg = options.posDeadbandDeg != null ? options.posDeadbandDeg : 2.5
     this.maxStaleSec = options.maxStaleSec || 0.85
 
     this.targetAngles = null
+    this.stableAngles = null
+    this.isAutoPanning = false
     this.targetFov = null
     this.targetDist = null
     this.stableBaseFov = null
@@ -31,6 +34,8 @@ export class CameraController {
 
   reset () {
     this.targetAngles = null
+    this.stableAngles = null
+    this.isAutoPanning = false
     this.targetFov = null
     this.targetDist = null
     this.stableBaseFov = null
@@ -71,22 +76,22 @@ export class CameraController {
     const rawBaseFov = Math.max(8, Math.min(150, Math.max(reqFovV, reqFovHGuard)))
 
     // 自動ズームのヒステリシス付き不感帯：
-    // ・±5%以内の微小な検出ブレは無視
-    // ・5%を超えて被写体距離が変わったら、目標値との差が1.5%未満に収束するまでしっかり追従
-    if (this.stableBaseFov == null) {
+    // ・zoomTriggerRatio 以内の微小な検出ブレは無視
+    // ・閾値を超えて被写体距離が変わったら、目標値との差が settle 未満に収束するまでしっかり追従
+    const trigger = Math.max(0, Number(this.zoomTriggerRatio) || 0)
+    const settle = trigger * 0.3
+    if (this.stableBaseFov == null || trigger <= 0.001) {
       this.stableBaseFov = rawBaseFov
       this.isAutoZooming = false
     } else {
-      const trigger = this.zoomTriggerRatio || 0.05
-      const settle = this.zoomSettleRatio || 0.015
       const relDiff = Math.abs(rawBaseFov - this.stableBaseFov) / Math.max(10, this.stableBaseFov)
       if (!this.isAutoZooming && relDiff > trigger) {
         this.isAutoZooming = true
       }
       if (this.isAutoZooming) {
-        this.stableBaseFov += (rawBaseFov - this.stableBaseFov) * 0.15
+        this.stableBaseFov += (rawBaseFov - this.stableBaseFov) * 0.18
         const afterDiff = Math.abs(rawBaseFov - this.stableBaseFov) / Math.max(10, this.stableBaseFov)
-        if (afterDiff < settle) {
+        if (afterDiff <= settle) {
           this.isAutoZooming = false
         }
       }
@@ -131,7 +136,38 @@ export class CameraController {
     const clampedTheta = Math.max(minTheta, Math.min(maxTheta, theta))
 
     this.clampedAtBoundary = (Math.abs(clampedPhi - sph.phi) > 0.02 || Math.abs(clampedTheta - theta) > 0.02)
-    this.targetAngles = { theta: clampedTheta, phi: clampedPhi }
+
+    // 位置不感帯（ヒステリシス付き）：微小な検出矩形の左右・上下ブレではカメラを動かさない
+    const posTriggerRad = (Math.max(0, Number(this.posDeadbandDeg) || 0) * Math.PI) / 180
+    const posSettleRad = posTriggerRad * 0.3
+    if (this.stableAngles == null || posTriggerRad <= 0.0005) {
+      this.stableAngles = { theta: clampedTheta, phi: clampedPhi }
+      this.isAutoPanning = false
+    } else {
+      let dT = clampedTheta - this.stableAngles.theta
+      while (dT > Math.PI) dT -= Math.PI * 2
+      while (dT < -Math.PI) dT += Math.PI * 2
+      const dP = clampedPhi - this.stableAngles.phi
+      const sinPhi = Math.max(0.2, Math.sin(this.stableAngles.phi))
+      const angDiff = Math.hypot(dT * sinPhi, dP)
+      if (!this.isAutoPanning && angDiff > posTriggerRad) {
+        this.isAutoPanning = true
+      }
+      if (this.isAutoPanning) {
+        this.stableAngles.theta += dT * 0.28
+        this.stableAngles.phi += dP * 0.28
+        let afterT = clampedTheta - this.stableAngles.theta
+        while (afterT > Math.PI) afterT -= Math.PI * 2
+        while (afterT < -Math.PI) afterT += Math.PI * 2
+        const afterP = clampedPhi - this.stableAngles.phi
+        const afterDiff = Math.hypot(afterT * sinPhi, afterP)
+        if (afterDiff <= posSettleRad) {
+          this.isAutoPanning = false
+        }
+      }
+    }
+
+    this.targetAngles = { theta: this.stableAngles.theta, phi: this.stableAngles.phi }
     this.targetDist = desiredDist
     this.targetFov = desiredFov
     return true
