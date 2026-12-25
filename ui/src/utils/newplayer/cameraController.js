@@ -15,15 +15,17 @@ export class CameraController {
     this.maxDist = options.maxDist || 1200
     this.sphereRadius = options.sphereRadius || 1000
     this.dirSmooth = options.dirSmooth || 0.14
-    this.fovSmooth = options.fovSmooth || 0.06
-    this.distSmooth = options.distSmooth || 0.06
-    this.zoomDeadbandRatio = options.zoomDeadbandRatio || 0.12
+    this.fovSmooth = options.fovSmooth || 0.10
+    this.distSmooth = options.distSmooth || 0.10
+    this.zoomTriggerRatio = options.zoomTriggerRatio || 0.05
+    this.zoomSettleRatio = options.zoomSettleRatio || 0.015
     this.maxStaleSec = options.maxStaleSec || 0.85
 
     this.targetAngles = null
     this.targetFov = null
     this.targetDist = null
     this.stableBaseFov = null
+    this.isAutoZooming = false
     this.clampedAtBoundary = false
   }
 
@@ -32,6 +34,7 @@ export class CameraController {
     this.targetFov = null
     this.targetDist = null
     this.stableBaseFov = null
+    this.isAutoZooming = false
     this.clampedAtBoundary = false
   }
 
@@ -67,14 +70,25 @@ export class CameraController {
     const reqFovHGuard = (spec.spanH / aspect) * 0.65
     const rawBaseFov = Math.max(8, Math.min(150, Math.max(reqFovV, reqFovHGuard)))
 
-    // 自動ズームのデッドバンド（±12%以内のブレは無視）＋緩やか追従
+    // 自動ズームのヒステリシス付き不感帯：
+    // ・±5%以内の微小な検出ブレは無視
+    // ・5%を超えて被写体距離が変わったら、目標値との差が1.5%未満に収束するまでしっかり追従
     if (this.stableBaseFov == null) {
       this.stableBaseFov = rawBaseFov
+      this.isAutoZooming = false
     } else {
-      const deadband = this.zoomDeadbandRatio || 0.12
+      const trigger = this.zoomTriggerRatio || 0.05
+      const settle = this.zoomSettleRatio || 0.015
       const relDiff = Math.abs(rawBaseFov - this.stableBaseFov) / Math.max(10, this.stableBaseFov)
-      if (relDiff > deadband) {
-        this.stableBaseFov += (rawBaseFov - this.stableBaseFov) * 0.08
+      if (!this.isAutoZooming && relDiff > trigger) {
+        this.isAutoZooming = true
+      }
+      if (this.isAutoZooming) {
+        this.stableBaseFov += (rawBaseFov - this.stableBaseFov) * 0.15
+        const afterDiff = Math.abs(rawBaseFov - this.stableBaseFov) / Math.max(10, this.stableBaseFov)
+        if (afterDiff < settle) {
+          this.isAutoZooming = false
+        }
       }
     }
 
