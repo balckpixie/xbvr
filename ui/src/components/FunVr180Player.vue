@@ -1335,32 +1335,28 @@ export default {
                       float fillAlpha = 1.0 - smoothstep(validDist + rimMargin, validDist + rimMargin + feather, edgeDist);
                       float depthRatio = clamp((validDist - edgeDist) / max(validDist, 0.01), 0.0, 1.0);
                       float cleanBaseU = borderEyeU + dirSign * (validDist + 0.008);
-                      // 境界直近の基準色（周囲の壁色など）を取得し、離れた異色物体（腕など）の混入を抑える
-                      vec3 rimRefCol = texture2D(map, vec2(clamp(cleanBaseU, 0.01, 0.99) * 0.5, vMapUv.y)).rgb;
                       vec3 accumColor = vec3(0.0);
                       float accumW = 0.0;
-                      // 水平方向は境界直近に留めつつ（腕などへの到達を防止）、垂直方向とバイラテラル重みで滑らかにぼかす
-                      float spreadU = 0.003 + depthRatio * 0.004;
-                      float spreadV = 0.006 + depthRatio * 0.022;
-                      for (int ui = 0; ui < 4; ui++) {
-                        float fu = float(ui);
-                        float uW = exp(-0.45 * fu * fu);
-                        for (int vi = -2; vi <= 2; vi++) {
-                          float fv = float(vi);
-                          float av = abs(fv);
-                          float curveAvoid = av * spreadV * 0.25;
-                          float sEyeU = clamp(cleanBaseU + dirSign * (fu * spreadU + curveAvoid), 0.01, 0.99);
-                          float sV = clamp(vMapUv.y + fv * spreadV, 0.01, 0.99);
-                          vec3 sCol = texture2D(map, vec2(sEyeU * 0.5, sV)).rgb;
-                          float sMax = max(sCol.r, max(sCol.g, sCol.b));
-                          float validW = smoothstep(0.045, 0.085, sMax);
-                          float colorDist = length(sCol - rimRefCol);
-                          float colorW = exp(-colorDist * colorDist * 14.0);
-                          float vW = exp(-0.35 * fv * fv);
-                          float w = uW * vW * validW * colorW;
-                          accumColor += sCol * w;
-                          accumW += w;
-                        }
+                      // 24点 黄金角ボーゲルディスクによるガウス／レンズブラー（横縞・格子アーティファクトを解消）
+                      // 水平方向は境界直近に保ちつつ（離れた腕等の混入防止）、垂直・2D方向へ滑らかにボケを広げる
+                      float radiusU = 0.008 + depthRatio * 0.016;
+                      float radiusV = 0.018 + depthRatio * 0.056;
+                      for (int k = 0; k < 24; k++) {
+                        float fk = float(k);
+                        float r = sqrt((fk + 0.5) / 24.0);
+                        float ang = fk * 2.39996323;
+                        float dx = cos(ang) * r;
+                        float dy = sin(ang) * r;
+                        float uOffset = (dx * 0.5 + 0.5) * radiusU + abs(dy) * radiusV * 0.22;
+                        float sEyeU = clamp(cleanBaseU + dirSign * uOffset, 0.01, 0.99);
+                        float sV = clamp(vMapUv.y + dy * radiusV, 0.01, 0.99);
+                        vec3 sCol = texture2D(map, vec2(sEyeU * 0.5, sV)).rgb;
+                        float sMax = max(sCol.r, max(sCol.g, sCol.b));
+                        float validW = smoothstep(0.04, 0.08, sMax);
+                        float gaussW = exp(-1.6 * r * r);
+                        float w = gaussW * validW;
+                        accumColor += sCol * w;
+                        accumW += w;
                       }
                       if (accumW > 0.001) {
                         vec3 fillCol = accumColor / accumW;
