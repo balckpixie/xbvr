@@ -203,7 +203,7 @@ export class CameraController {
     if (!this.targetAngles || !camera || !controls) return false
 
     const inModeBoost = performance.now() < (this.modeBoostUntil || 0)
-    const effDirSmooth = inModeBoost ? Math.max(this.dirSmooth, 0.1) : this.dirSmooth
+    const effDirSmooth = inModeBoost ? Math.max(this.dirSmooth, 0.01) : this.dirSmooth
     const effDistSmooth = inModeBoost ? Math.max(this.distSmooth, 0.22) : this.distSmooth
     const effFovSmooth = inModeBoost ? Math.max(this.fovSmooth, 0.22) : this.fovSmooth
 
