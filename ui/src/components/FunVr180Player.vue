@@ -92,7 +92,7 @@
 
       <!-- Step 3: 右上 人物ロックバー（検出トラック顔 + 登録出演者） -->
       <div
-        v-if="viewMode === 'vr' && (liveTrackThumbs.length >= 1 || castActors.length > 1)"
+        v-if="viewMode === 'vr' && (liveTrackThumbs.length >= 1 || castActors.length >= 1)"
         class="fun-person-lock-bar"
         @mousedown.stop
         @pointerdown.stop
@@ -125,7 +125,7 @@
           </div>
         </template>
 
-        <template v-if="castActors.length > 1">
+        <template v-if="castActors.length >= 1">
           <span v-if="liveTrackThumbs.length >= 1" class="fun-lock-sep"></span>
           <span class="fun-lock-label">出演</span>
           <button
@@ -771,6 +771,7 @@ export default {
     };
     this.paneTargetRegion = { left: null, right: null };
     this.paneTargetRegionTime = { left: 0, right: 0 };
+    this.paneTrackZoomScale = { left: 1.0, right: 1.0 };
     this.lastThumbAt = 0;
     this.lastAnimateAt = performance.now();
     this.lastDetRunAt = 0;
@@ -1362,7 +1363,11 @@ export default {
         this.paneCamCtrl.left.reset();
         this.paneCamCtrl.right.reset();
         this.paneTargetRegion = { left: null, right: null };
+        this.paneTrackZoomScale = { left: 1.0, right: 1.0 };
         this.syncFunTrackingUi();
+        if (this.isPersonDetEnabled && Array.isArray(this.castActors) && this.castActors.length === 1) {
+          this.selectFunCastActor(this.castActors[0]);
+        }
       }
 
       // 2. 動画ソースの設定と再生
@@ -2003,6 +2008,31 @@ export default {
       const ctrl = this.getActiveControls();
       if (!cam || !ctrl) return;
 
+      // 追従中（TRACKING）は距離ドリーによる球面歪みを防ぐため、ホイールで光学FOVズーム倍率を調整する
+      const wheelPaneKey = this.doubleAngle ? this.activePane : 'left';
+      const isPaneTracking = Boolean(
+        this.isPersonDetEnabled &&
+        this.paneTargets &&
+        this.paneTargets[wheelPaneKey] &&
+        this.paneTargets[wheelPaneKey].state === TRACK_STATE.TRACKING
+      );
+      if (isPaneTracking) {
+        event.preventDefault();
+        ctrl.enableZoom = false;
+        if (!this.paneTrackZoomScale) this.paneTrackZoomScale = { left: 1.0, right: 1.0 };
+        const factor = event.deltaY < 0 ? 1.1 : (1 / 1.1);
+        const curScale = this.paneTrackZoomScale[wheelPaneKey] || 1.0;
+        const nextScale = Math.max(0.35, Math.min(2.5, curScale * factor));
+        this.paneTrackZoomScale[wheelPaneKey] = nextScale;
+        // 即座に FOV にも反映して応答性を確保
+        const nextFov = Math.max(this.minFov, Math.min(this.maxFov, cam.fov / factor));
+        cam.fov = nextFov;
+        cam.updateProjectionMatrix();
+        this.currentFov = nextFov;
+        this.needsUpdate = true;
+        return;
+      }
+
       // Ctrlキーが押されている場合、またはズームモードONの場合のみ FOV を変更
       if (event.ctrlKey || this.isFovZoomMode) {
         event.preventDefault(); // ブラウザ全体のズームを防止
@@ -2176,6 +2206,8 @@ export default {
       const tm = this.paneTargets[paneKey];
       if (tm.state !== TRACK_STATE.UNSELECTED && tm.state !== TRACK_STATE.MANUAL_VIEW) {
         tm.enterManualView();
+        const ctrl = paneKey === 'right' ? this.vr.controlsRight : this.vr.controls;
+        if (ctrl && !this.isFovZoomMode) ctrl.enableZoom = true;
         this.syncFunTrackingUi();
       }
     },
@@ -2190,6 +2222,9 @@ export default {
       this.paneTargets[paneKey].reset();
       this.paneCamCtrl[paneKey].reset();
       this.paneTargetRegion[paneKey] = null;
+      if (this.paneTrackZoomScale) this.paneTrackZoomScale[paneKey] = 1.0;
+      const ctrl = paneKey === 'right' ? this.vr.controlsRight : this.vr.controls;
+      if (ctrl && !this.isFovZoomMode) ctrl.enableZoom = true;
       this.syncFunTrackingUi();
       this.needsUpdate = true;
     },
@@ -2444,6 +2479,13 @@ export default {
             this.needsUpdate = true;
           }
         });
+        // 出演者が1人の作品では DET ON 時に自動でその出演者をロック（アイコン表示＋シーク復帰も有効化）
+        if (Array.isArray(this.castActors) && this.castActors.length === 1) {
+          const pk = this.doubleAngle ? this.activePane : 'left';
+          if (this.paneTargets && this.paneTargets[pk] && this.paneTargets[pk].state === TRACK_STATE.UNSELECTED) {
+            this.selectFunCastActor(this.castActors[0]);
+          }
+        }
         this.needsUpdate = true;
       } else {
         this.stopPersonDetection(false);
@@ -2468,6 +2510,11 @@ export default {
         this.paneCamCtrl.left.reset();
         this.paneCamCtrl.right.reset();
         this.paneTargetRegion = { left: null, right: null };
+        this.paneTrackZoomScale = { left: 1.0, right: 1.0 };
+        if (this.vr && !this.isFovZoomMode) {
+          if (this.vr.controls) this.vr.controls.enableZoom = true;
+          if (this.vr.controlsRight) this.vr.controlsRight.enableZoom = true;
+        }
         this.syncFunTrackingUi();
       }
       this.clearDetOverlay();
@@ -2787,8 +2834,12 @@ export default {
           if (tm && cc && cam && ctrl && tm.state === TRACK_STATE.TRACKING && region) {
             cc.minFov = this.minFov;
             cc.maxFov = this.maxFov;
-            cc.updateTarget(region, this.paneTargetRegionTime[pk], curMediaTime, cam, ctrl, this.vrProjectionMode, 0.72);
+            const zScale = (this.paneTrackZoomScale && this.paneTrackZoomScale[pk]) || 1.0;
+            cc.updateTarget(region, this.paneTargetRegionTime[pk], curMediaTime, cam, ctrl, this.vrProjectionMode, 0.72, zScale);
             if (cc.applySmoothing(cam, ctrl, animDt)) {
+              if (pk === (this.doubleAngle ? this.activePane : 'left')) {
+                this.currentFov = cam.fov;
+              }
               this.needsUpdate = true;
             }
           }

@@ -37,7 +37,7 @@ export class CameraController {
    * @param {number} targetFillRatio - 画面高さに対する対象領域の目標占有率 (例: 0.25..0.85)
    * @returns {boolean} 更新を受け入れたか
    */
-  updateTarget (region, regionMediaTime, currentMediaTime, camera, controls, projectionMode = '180_sbs', targetFillRatio = 0.45) {
+  updateTarget (region, regionMediaTime, currentMediaTime, camera, controls, projectionMode = '180_sbs', targetFillRatio = 0.45, zoomScale = 1.0) {
     if (!region || !camera || !controls) return false
 
     // 時刻整合性チェック: 古すぎる解析結果でカメラを巻き戻さない
@@ -51,10 +51,11 @@ export class CameraController {
     const aspect = Math.max(0.5, camera.aspect || 1.777)
     const fill = Math.max(0.15, Math.min(0.95, targetFillRatio || 0.45))
 
-    // 垂直・水平それぞれの必要 FOV から大きい方を採用
+    // 垂直・水平それぞれの必要 FOV から大きい方を採用し、ユーザー光学ズーム倍率を適用
     const reqFovV = spec.spanV / fill
     const reqFovH = spec.spanH / (fill * aspect)
-    const desiredFov = Math.max(this.minFov, Math.min(this.maxFov, Math.max(reqFovV, reqFovH)))
+    const safeZoom = Math.max(0.35, Math.min(2.5, Number(zoomScale) || 1.0))
+    const desiredFov = Math.max(this.minFov, Math.min(this.maxFov, Math.max(reqFovV, reqFovH) / safeZoom))
 
     // OrbitControls のカメラ位置は球面中心から見て「注視方向の反対側」
     const orbitRadius = Math.max(10, camera.position.distanceTo(controls.target))
@@ -106,9 +107,14 @@ export class CameraController {
     const dPhi = this.targetAngles.phi - sph.phi
 
     let changed = false
-    if (Math.abs(dTheta) > 0.0008 || Math.abs(dPhi) > 0.0008) {
+    const targetRadius = 100
+    const radiusChanged = Math.abs(sph.radius - targetRadius) > 0.5
+    if (Math.abs(dTheta) > 0.0008 || Math.abs(dPhi) > 0.0008 || radiusChanged) {
       sph.theta += dTheta * dirAlpha
       sph.phi = Math.max(0.12, Math.min(Math.PI - 0.12, sph.phi + dPhi * dirAlpha))
+      if (radiusChanged) {
+        sph.radius += (targetRadius - sph.radius) * dirAlpha
+      }
       offset.setFromSpherical(sph)
       camera.position.copy(controls.target).add(offset)
       camera.lookAt(controls.target)
