@@ -181,13 +181,22 @@
           @click.stop
         >
           <div class="fun-track-tuning-header">
-            <span>追従パラメータ</span>
-            <button type="button" class="fun-track-tuning-reset" @click.stop="resetTrackTuning">リセット</button>
+            <span class="fun-track-tuning-title">追従パラメータ</span>
+            <div class="fun-track-tuning-header-actions">
+              <button type="button" class="fun-track-tuning-reset" @click.stop="resetTrackTuning">リセット</button>
+              <button
+                type="button"
+                class="fun-track-tuning-close"
+                title="閉じる"
+                aria-label="閉じる"
+                @click.stop="showTrackTuning = false"
+              >×</button>
+            </div>
           </div>
           <div class="fun-track-tuning-actions">
             <button
               type="button"
-              class="fun-det-mini-toggle"
+              class="fun-track-action-btn"
               :class="{ 'is-active': detPreferWebGpu && detActiveProvider === 'webgpu' }"
               :title="`推論バックエンド切替 (現在: ${detActiveProvider.toUpperCase()})`"
               @click.stop="toggleDetWebGpu"
@@ -196,7 +205,7 @@
             </button>
             <button
               type="button"
-              class="fun-det-mini-toggle"
+              class="fun-track-action-btn"
               title="Track IDをリセット"
               @click.stop="resetMotTracks"
             >
@@ -204,7 +213,7 @@
             </button>
             <button
               type="button"
-              class="fun-det-mini-toggle"
+              class="fun-track-action-btn"
               :class="{ 'is-active': showDetOverlay }"
               title="メイン画面上の人物検出枠の表示/非表示"
               @click.stop="showDetOverlay = !showDetOverlay; needsUpdate = true"
@@ -212,54 +221,68 @@
               {{ showDetOverlay ? '検出枠 ON' : '検出枠 OFF' }}
             </button>
           </div>
-          <label class="fun-track-tuning-row">
-            <span class="fun-track-tuning-label">追従スピード</span>
-            <input
-              type="range"
-              min="0"
-              max="100"
-              step="1"
-              :value="speedToSlider(trackDirSpeed)"
-              @input="onTrackDirSpeedSlider($event.target.value)"
-            />
-            <span class="fun-track-tuning-val">{{ trackDirSpeed.toFixed(4) }}</span>
-          </label>
-          <label class="fun-track-tuning-row">
-            <span class="fun-track-tuning-label">ズームスピード</span>
-            <input
-              type="range"
-              min="0"
-              max="100"
-              step="1"
-              :value="speedToSlider(trackZoomSpeed)"
-              @input="onTrackZoomSpeedSlider($event.target.value)"
-            />
-            <span class="fun-track-tuning-val">{{ trackZoomSpeed.toFixed(4) }}</span>
-          </label>
-          <label class="fun-track-tuning-row">
-            <span class="fun-track-tuning-label">遊び：ズーム不感帯</span>
-            <input
-              type="range"
-              min="0"
-              max="30"
-              step="1"
-              v-model.number="trackZoomDeadband"
-              @input="saveTrackTuningSettings"
-            />
-            <span class="fun-track-tuning-val">{{ trackZoomDeadband }}%</span>
-          </label>
-          <label class="fun-track-tuning-row">
-            <span class="fun-track-tuning-label">遊び：位置不感帯</span>
-            <input
-              type="range"
-              min="0"
-              max="15"
-              step="0.5"
-              v-model.number="trackPosDeadband"
-              @input="saveTrackTuningSettings"
-            />
-            <span class="fun-track-tuning-val">{{ trackPosDeadband.toFixed(1) }}°</span>
-          </label>
+          <div class="fun-track-tuning-section">
+            <label class="fun-track-tuning-row">
+              <div class="fun-track-tuning-row-head">
+                <span class="fun-track-tuning-label">追従スピード</span>
+                <span class="fun-track-tuning-val">{{ trackDirSpeed.toFixed(4) }}</span>
+              </div>
+              <input
+                type="range"
+                class="fun-track-slider"
+                min="0"
+                max="100"
+                step="1"
+                :value="speedToSlider(trackDirSpeed)"
+                @input="onTrackDirSpeedSlider($event.target.value)"
+              />
+            </label>
+            <label class="fun-track-tuning-row">
+              <div class="fun-track-tuning-row-head">
+                <span class="fun-track-tuning-label">ズームスピード</span>
+                <span class="fun-track-tuning-val">{{ trackZoomSpeed.toFixed(4) }}</span>
+              </div>
+              <input
+                type="range"
+                class="fun-track-slider"
+                min="0"
+                max="100"
+                step="1"
+                :value="speedToSlider(trackZoomSpeed)"
+                @input="onTrackZoomSpeedSlider($event.target.value)"
+              />
+            </label>
+            <label class="fun-track-tuning-row">
+              <div class="fun-track-tuning-row-head">
+                <span class="fun-track-tuning-label">遊び：ズーム不感帯</span>
+                <span class="fun-track-tuning-val">{{ trackZoomDeadband }}%</span>
+              </div>
+              <input
+                type="range"
+                class="fun-track-slider"
+                min="0"
+                max="30"
+                step="1"
+                v-model.number="trackZoomDeadband"
+                @input="saveTrackTuningSettings"
+              />
+            </label>
+            <label class="fun-track-tuning-row">
+              <div class="fun-track-tuning-row-head">
+                <span class="fun-track-tuning-label">遊び：位置不感帯</span>
+                <span class="fun-track-tuning-val">{{ trackPosDeadband.toFixed(1) }}°</span>
+              </div>
+              <input
+                type="range"
+                class="fun-track-slider"
+                min="0"
+                max="15"
+                step="0.5"
+                v-model.number="trackPosDeadband"
+                @input="saveTrackTuningSettings"
+              />
+            </label>
+          </div>
           <div class="fun-track-tuning-sep"></div>
           <div class="fun-track-tuning-subheader">
             <span>初期倍率（{{ getFunModeLabel(activePaneTrackMode) }}）</span>
@@ -269,17 +292,20 @@
               @click.stop="showAllModeRatios = !showAllModeRatios"
             >{{ showAllModeRatios ? '閉じる' : '全8モード' }}</button>
           </div>
-          <label v-if="!showAllModeRatios" class="fun-track-tuning-row">
-            <span class="fun-track-tuning-label">{{ getFunModeLabel(activePaneTrackMode) }}</span>
+          <label v-if="!showAllModeRatios" class="fun-track-tuning-row is-current-mode">
+            <div class="fun-track-tuning-row-head">
+              <span class="fun-track-tuning-label">{{ getFunModeLabel(activePaneTrackMode) }}</span>
+              <span class="fun-track-tuning-val">{{ Math.round((modeFillRatios[activePaneTrackMode] || 0.85) * 100) }}%</span>
+            </div>
             <input
               type="range"
+              class="fun-track-slider"
               min="0.25"
               max="1.80"
               step="0.05"
               :value="modeFillRatios[activePaneTrackMode]"
               @input="onModeFillRatioInput(activePaneTrackMode, $event.target.value)"
             />
-            <span class="fun-track-tuning-val">{{ Math.round((modeFillRatios[activePaneTrackMode] || 0.85) * 100) }}%</span>
           </label>
           <div v-else class="fun-track-mode-ratios">
             <label
@@ -288,16 +314,19 @@
               class="fun-track-tuning-row"
               :class="{ 'is-current-mode': mKey === activePaneTrackMode }"
             >
-              <span class="fun-track-tuning-label">{{ getFunModeLabel(mKey) }}</span>
+              <div class="fun-track-tuning-row-head">
+                <span class="fun-track-tuning-label">{{ getFunModeLabel(mKey) }}</span>
+                <span class="fun-track-tuning-val">{{ Math.round((modeFillRatios[mKey] || 0.85) * 100) }}%</span>
+              </div>
               <input
                 type="range"
+                class="fun-track-slider"
                 min="0.25"
                 max="1.80"
                 step="0.05"
                 :value="modeFillRatios[mKey]"
                 @input="onModeFillRatioInput(mKey, $event.target.value)"
               />
-              <span class="fun-track-tuning-val">{{ Math.round((modeFillRatios[mKey] || 0.85) * 100) }}%</span>
             </label>
           </div>
         </div>
@@ -4876,12 +4905,13 @@ export default {
   position: absolute;
   top: 10px;
   right: 10px;
-  z-index: 15;
+  z-index: 125;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 6px;
+  gap: 8px;
   pointer-events: none;
+  max-height: calc(100% - 20px);
 }
 
 .fun-person-lock-bar {
@@ -5008,17 +5038,21 @@ export default {
 .fun-click-picker-btn:hover { border-color: #38bdf8; background: rgba(56, 189, 248, 0.22); }
 
 .fun-track-tuning-panel {
-  width: 268px;
-  padding: 8px 10px;
-  border-radius: 10px;
-  background: rgba(15, 23, 42, 0.92);
+  width: 320px;
+  max-height: calc(100% - 62px);
+  overflow-y: auto;
+  margin-right: 66px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.94);
+  backdrop-filter: blur(10px);
   border: 1px solid rgba(56, 189, 248, 0.45);
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.6);
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 12px;
   color: #e2e8f0;
-  font-size: 11px;
+  font-size: 12px;
   pointer-events: auto;
   user-select: none;
 }
@@ -5026,45 +5060,165 @@ export default {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+}
+.fun-track-tuning-title {
+  font-size: 13px;
   font-weight: 700;
   color: #93c5fd;
-  margin-bottom: 2px;
+  letter-spacing: 0.02em;
 }
-.fun-track-tuning-reset {
-  padding: 2px 7px;
-  border-radius: 4px;
-  border: 1px solid rgba(148, 163, 184, 0.4);
-  background: rgba(30, 41, 59, 0.9);
-  color: #cbd5e1;
-  font-size: 10px;
-  cursor: pointer;
-}
-.fun-track-tuning-reset:hover { border-color: #38bdf8; color: #fff; }
-.fun-track-tuning-row {
-  display: grid;
-  grid-template-columns: 112px 1fr 48px;
+.fun-track-tuning-header-actions {
+  display: flex;
   align-items: center;
   gap: 6px;
 }
-.fun-track-tuning-label {
-  white-space: nowrap;
+.fun-track-tuning-reset {
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  background: rgba(30, 41, 59, 0.9);
   color: #cbd5e1;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
 }
-.fun-track-tuning-row input[type="range"] {
-  width: 100%;
-  accent-color: #38bdf8;
+.fun-track-tuning-reset:hover {
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.18);
+  color: #fff;
+}
+.fun-track-tuning-close {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(30, 41, 59, 0.85);
+  color: #cbd5e1;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.fun-track-tuning-close:hover {
+  border-color: #38bdf8;
+  color: #fff;
+}
+.fun-track-tuning-actions {
+  display: flex;
+  gap: 6px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+}
+.fun-track-action-btn {
+  flex: 1;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  background: rgba(30, 41, 59, 0.9);
+  color: #cbd5e1;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, color 0.14s ease;
+}
+.fun-track-action-btn:hover {
+  border-color: #38bdf8;
+  color: #f8fafc;
+}
+.fun-track-action-btn.is-active {
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.22);
+  color: #7dd3fc;
+}
+.fun-track-tuning-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.fun-track-tuning-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   cursor: pointer;
 }
+.fun-track-tuning-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.fun-track-tuning-label {
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+  color: #cbd5e1;
+}
 .fun-track-tuning-val {
-  text-align: right;
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: rgba(30, 41, 59, 0.95);
+  border: 1px solid rgba(148, 163, 184, 0.25);
   font-variant-numeric: tabular-nums;
+  font-size: 11px;
   font-weight: 700;
   color: #f8fafc;
+  min-width: 52px;
+  text-align: center;
+}
+.fun-track-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 6px;
+  margin: 4px 0;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.3);
+  outline: none;
+  cursor: pointer;
+}
+.fun-track-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: #38bdf8;
+  border: 2px solid #e0f2fe;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+  cursor: grab;
+  transition: transform 0.12s ease, background-color 0.12s ease;
+}
+.fun-track-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+  background: #7dd3fc;
+}
+.fun-track-slider::-webkit-slider-thumb:active {
+  cursor: grabbing;
+  transform: scale(1.1);
+}
+.fun-track-slider::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: #38bdf8;
+  border: 2px solid #e0f2fe;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+  cursor: grab;
+  transition: transform 0.12s ease, background-color 0.12s ease;
+}
+.fun-track-slider::-moz-range-thumb:hover {
+  transform: scale(1.15);
+  background: #7dd3fc;
 }
 .fun-track-tuning-sep {
   height: 1px;
   background: rgba(148, 163, 184, 0.25);
-  margin: 2px 0;
+  margin: 0;
 }
 .fun-track-tuning-subheader {
   display: flex;
@@ -5072,19 +5226,23 @@ export default {
   justify-content: space-between;
   font-weight: 700;
   color: #38bdf8;
-  font-size: 11px;
+  font-size: 12px;
 }
 .fun-track-mode-ratios {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  max-height: 190px;
+  gap: 10px;
+  max-height: 240px;
   overflow-y: auto;
-  padding-right: 2px;
+  padding-right: 4px;
 }
 .fun-track-tuning-row.is-current-mode .fun-track-tuning-label {
   color: #38bdf8;
   font-weight: 700;
+}
+.fun-track-tuning-row.is-current-mode .fun-track-tuning-val {
+  border-color: rgba(56, 189, 248, 0.55);
+  color: #7dd3fc;
 }
 .fun-state-mode {
   color: #38bdf8;
