@@ -94,11 +94,13 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
   // 2. 口 (mouth)
   if (mode === 'mouth') {
     if (parts.faceKeypoints && parts.faceKeypoints[3] && parts.faceBox) {
-      const m = parts.faceKeypoints[3]
+      const kp3 = parts.faceKeypoints[3]
+      const kp4 = parts.faceKeypoints[4]
+      const m = kp4 ? { x: (kp3.x + kp4.x) * 0.5, y: (kp3.y + kp4.y) * 0.5 } : kp3
       const fw = Math.max(0.03, parts.faceBox.x2 - parts.faceBox.x1)
       const fh = Math.max(0.03, parts.faceBox.y2 - parts.faceBox.y1)
       return {
-        ...clampBox(m.x - fw * 0.38, m.y - fh * 0.28, m.x + fw * 0.38, m.y + fh * 0.30),
+        ...clampBox(m.x - fw * 0.36, m.y - fh * 0.24, m.x + fw * 0.36, m.y + fh * 0.28),
         source: 'yunet-mouth'
       }
     }
@@ -111,7 +113,7 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
         source: 'face-lower-fallback'
       }
     }
-    return null
+    return { ...clampBox(tb.x1 + tw * 0.28, tb.y1 + th * 0.12, tb.x2 - tw * 0.28, tb.y1 + th * 0.24), source: 'box-mouth-fallback' }
   }
 
   // 3. バスト (bust)

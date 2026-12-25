@@ -1,4 +1,4 @@
-import { detectFacesWithYuNet } from '@/utils/yunetDetector'
+import { detectFacesWithYuNet, detectFacesWithYuNetBitmap } from '@/utils/yunetDetector'
 import { detectBodyByPose } from '@/utils/faceTracker'
 import { detectBestBust, detectBestVzone } from '@/utils/bustTracker'
 
@@ -77,47 +77,68 @@ export class PartEstimator {
 
     const out = {}
     const needFace = mode === 'face' || mode === 'mouth'
-    const needPose = mode === 'torso' || mode === 'busttop' || mode === 'upper' || mode === 'body' || mode === 'bust' || mode === 'vzone'
+    const needPose = mode === 'torso' || mode === 'busttop' || mode === 'upper' || mode === 'bust' || mode === 'vzone'
     const needBustOnnx = mode === 'bust' || mode === 'busttop' || mode === 'torso'
     const needVzoneOnnx = mode === 'vzone'
 
-    // 1. 顔・口モード: 対象人物の上部サブ ROI のみで YuNet 実行（高解像度）
+    // 全身モードは人物Box＋顔Xアンカーで十分高速・安定なため追加推論をスキップ
+    if (mode === 'body') {
+      return out
+    }
+
+    // 1. 顔・口モード: 対象人物の上部サブ ROI のみで非同期 ImageBitmap → YuNet Worker 実行（カクツキなし）
     if (needFace) {
       const headSubBox = {
         x1: track.box.x1,
         y1: track.box.y1,
         x2: track.box.x2,
-        y2: track.box.y1 + (track.box.y2 - track.box.y1) * 0.55
+        y2: track.box.y1 + (track.box.y2 - track.box.y1) * 0.58
       }
-      const headRoi = extractor.extractLeftEyeRoi(video, headSubBox, 0.14, 384)
-      if (headRoi) {
-        const dets = await detectFacesWithYuNet(headRoi.canvas, 0.35, 0.35)
-        if (Array.isArray(dets) && dets.length > 0) {
-          let best = dets[0]
-          let maxArea = 0
-          for (let i = 0; i < dets.length; i++) {
-            const b = dets[i].boundingBox
-            const area = b ? b.width * b.height : 0
-            if (area > maxArea) {
-              maxArea = area
-              best = dets[i]
-            }
+      let dets = null
+      let roiRect = null
+      let rw = 0
+      let rh = 0
+      if (typeof extractor.extractLeftEyeRoiBitmap === 'function') {
+        const roiBmp = await extractor.extractLeftEyeRoiBitmap(video, headSubBox, 0.14, 384)
+        if (roiBmp && roiBmp.bitmap) {
+          roiRect = roiBmp.roiBox
+          rw = roiBmp.outW
+          rh = roiBmp.outH
+          dets = await detectFacesWithYuNetBitmap(roiBmp.bitmap, 0.32, 0.35)
+        }
+      } else {
+        const headRoi = extractor.extractLeftEyeRoi(video, headSubBox, 0.14, 384)
+        if (headRoi) {
+          roiRect = headRoi.rect
+          rw = headRoi.canvas.width
+          rh = headRoi.canvas.height
+          dets = await detectFacesWithYuNet(headRoi.canvas, 0.32, 0.35)
+        }
+      }
+      if (Array.isArray(dets) && dets.length > 0 && roiRect && rw > 0 && rh > 0) {
+        let best = dets[0]
+        let bestScore = -1
+        for (let i = 0; i < dets.length; i++) {
+          const b = dets[i].boundingBox
+          const area = b ? b.width * b.height : 0
+          const sc = (dets[i].score || 0.5) * Math.sqrt(Math.max(1, area))
+          if (sc > bestScore) {
+            bestScore = sc
+            best = dets[i]
           }
-          const b = best.boundingBox
-          const rw = headRoi.canvas.width
-          const rh = headRoi.canvas.height
-          const roiW = headRoi.rect.x2 - headRoi.rect.x1
-          const roiH = headRoi.rect.y2 - headRoi.rect.y1
-          out.faceBox = {
-            x1: headRoi.rect.x1 + (b.originX / rw) * roiW,
-            y1: headRoi.rect.y1 + (b.originY / rh) * roiH,
-            x2: headRoi.rect.x1 + ((b.originX + b.width) / rw) * roiW,
-            y2: headRoi.rect.y1 + ((b.originY + b.height) / rh) * roiH,
-            score: (best.categories && best.categories[0] && best.categories[0].score) || 0.7
-          }
-          if (Array.isArray(best.keypoints)) {
-            out.faceKeypoints = restoreLandmarksFromRoi(best.keypoints, headRoi.rect)
-          }
+        }
+        const b = best.boundingBox
+        const roiW = roiRect.x2 - roiRect.x1
+        const roiH = roiRect.y2 - roiRect.y1
+        out.faceBox = {
+          x1: roiRect.x1 + (b.originX / rw) * roiW,
+          y1: roiRect.y1 + (b.originY / rh) * roiH,
+          x2: roiRect.x1 + ((b.originX + b.width) / rw) * roiW,
+          y2: roiRect.y1 + ((b.originY + b.height) / rh) * roiH,
+          score: (best.categories && best.categories[0] && best.categories[0].score) || best.score || 0.7
+        }
+        if (Array.isArray(best.keypoints)) {
+          out.faceKeypoints = restoreLandmarksFromRoi(best.keypoints, roiRect)
         }
       }
       return out

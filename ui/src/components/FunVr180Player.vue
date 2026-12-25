@@ -127,6 +127,46 @@
             />
             <span class="fun-track-tuning-val">{{ trackPosDeadband.toFixed(1) }}°</span>
           </label>
+          <div class="fun-track-tuning-sep"></div>
+          <div class="fun-track-tuning-subheader">
+            <span>初期倍率（{{ getFunModeLabel(activePaneTrackMode) }}）</span>
+            <button
+              type="button"
+              class="fun-track-tuning-reset"
+              @click.stop="showAllModeRatios = !showAllModeRatios"
+            >{{ showAllModeRatios ? '閉じる' : '全8モード' }}</button>
+          </div>
+          <label v-if="!showAllModeRatios" class="fun-track-tuning-row">
+            <span class="fun-track-tuning-label">{{ getFunModeLabel(activePaneTrackMode) }}</span>
+            <input
+              type="range"
+              min="0.25"
+              max="1.40"
+              step="0.05"
+              :value="modeFillRatios[activePaneTrackMode]"
+              @input="onModeFillRatioInput(activePaneTrackMode, $event.target.value)"
+            />
+            <span class="fun-track-tuning-val">{{ Math.round((modeFillRatios[activePaneTrackMode] || 0.85) * 100) }}%</span>
+          </label>
+          <div v-else class="fun-track-mode-ratios">
+            <label
+              v-for="mKey in funTrackModes"
+              :key="`mr-${mKey}`"
+              class="fun-track-tuning-row"
+              :class="{ 'is-current-mode': mKey === activePaneTrackMode }"
+            >
+              <span class="fun-track-tuning-label">{{ getFunModeLabel(mKey) }}</span>
+              <input
+                type="range"
+                min="0.25"
+                max="1.40"
+                step="0.05"
+                :value="modeFillRatios[mKey]"
+                @input="onModeFillRatioInput(mKey, $event.target.value)"
+              />
+              <span class="fun-track-tuning-val">{{ Math.round((modeFillRatios[mKey] || 0.85) * 100) }}%</span>
+            </label>
+          </div>
         </div>
 
         <!-- Step 3: ペイン別 追従状態ピル (TRACKING / RECONFIRMING / LOST / MANUAL_VIEW) -->
@@ -143,6 +183,7 @@
           >
             <span class="fun-state-dot"></span>
             <span v-if="doubleAngle" class="fun-state-pane">{{ paneKey === 'left' ? 'L' : 'R' }}</span>
+            <span class="fun-state-mode">[{{ getFunModeLabel(paneTrackMode[paneKey]) }}]</span>
             <span>{{ getFunStateLabel(paneTrackState[paneKey]) }}</span>
             <span v-if="paneTargetLabel[paneKey]" class="fun-state-target">{{ paneTargetLabel[paneKey] }}</span>
             <span v-if="paneBoundaryClamped[paneKey]" class="fun-state-warn" title="投影境界クランプ中">⚠境界</span>
@@ -265,6 +306,149 @@
         </button>
         <button type="button" class="fun-click-picker-cancel" @click="clickCandidates = []">閉じる</button>
       </div>
+
+      <!-- Step 4: 画面端 8種追従対象モードドック（シングル: 右端 / ダブルアングル: 左端=左画面・右端=右画面） -->
+      <template v-if="viewMode === 'vr'">
+        <div
+          v-for="dock in funTrackingDocks"
+          :key="`fun-dock-${dock.side}`"
+          class="track-edge-stack"
+          :class="[`is-${dock.side}`, { 'vr-controls-hide': !uiVisible }]"
+          @mousedown.stop
+          @mouseup.stop
+          @pointerdown.stop
+          @pointerup.stop
+        >
+          <div class="track-edge-dock" @wheel.prevent.stop="onFunTrackDockWheel($event, dock.pane)">
+            <span v-if="dock.label" class="track-dock-pane-tag" :class="{ 'is-tracking-on': isPersonDetEnabled }">
+              {{ dock.label }}
+            </span>
+
+            <!-- 1. 顔 -->
+            <button
+              type="button"
+              class="track-dock-btn"
+              :class="{ 'is-active': isPersonDetEnabled && paneTrackMode[dock.pane] === 'face' }"
+              @click.stop="selectFunTrackMode('face', dock.pane)"
+              :title="`${dock.label ? dock.label + ': ' : ''}顔追従`"
+            >
+              <span class="material-icons">face</span>
+            </button>
+
+            <!-- 2. 口 -->
+            <button
+              type="button"
+              class="track-dock-btn"
+              :class="{ 'is-active': isPersonDetEnabled && paneTrackMode[dock.pane] === 'mouth' }"
+              @click.stop="selectFunTrackMode('mouth', dock.pane)"
+              :title="`${dock.label ? dock.label + ': ' : ''}口追従`"
+            >
+              <svg class="bust-icon-svg" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+                <path d="M3.5 12.0 Q7.5 6.8 12.0 8.8 Q16.5 6.8 20.5 12.0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+                <path d="M3.5 12.0 Q12.0 18.8 20.5 12.0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+                <path d="M5.2 12.0 Q9.0 11.2 12.0 12.2 Q15.0 11.2 18.8 12.0" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+              </svg>
+            </button>
+
+            <!-- 3. バスト -->
+            <button
+              type="button"
+              class="track-dock-btn"
+              :class="{ 'is-active': isPersonDetEnabled && paneTrackMode[dock.pane] === 'bust' }"
+              @click.stop="selectFunTrackMode('bust', dock.pane)"
+              :title="`${dock.label ? dock.label + ': ' : ''}バスト追従`"
+            >
+              <svg class="bust-icon-svg" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+                <path d="M6.2 6.4 A5.2 5.4 0 1 0 11.3 14.0" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="butt" />
+                <path d="M17.8 6.4 A5.2 5.4 0 1 1 12.7 14.0" fill="none" stroke="currentColor" stroke-width="2.0" stroke-linecap="butt" />
+                <circle cx="6.5" cy="13.2" r="1.5" fill="currentColor" opacity="0.82" />
+                <circle cx="17.5" cy="13.2" r="1.5" fill="currentColor" opacity="0.82" />
+              </svg>
+            </button>
+
+            <!-- 4. Vゾーン -->
+            <button
+              type="button"
+              class="track-dock-btn"
+              :class="{ 'is-active': isPersonDetEnabled && paneTrackMode[dock.pane] === 'vzone' }"
+              @click.stop="selectFunTrackMode('vzone', dock.pane)"
+              :title="`${dock.label ? dock.label + ': ' : ''}Vゾーン追従`"
+            >
+              <svg class="bust-icon-svg" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true">
+                <path d="M4.5 4.0 Q3.2 12.0 5.5 21.0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+                <path d="M19.5 4.0 Q20.8 12.0 18.5 21.0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+                <path d="M6.0 8.5 L12.0 16.5 L18.0 8.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" />
+                <path d="M12.0 16.5 L12.0 21.0" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" />
+              </svg>
+            </button>
+
+            <!-- 5. トルソー -->
+            <button
+              type="button"
+              class="track-dock-btn"
+              :class="{ 'is-active': isPersonDetEnabled && paneTrackMode[dock.pane] === 'torso' }"
+              @click.stop="selectFunTrackMode('torso', dock.pane)"
+              :title="`${dock.label ? dock.label + ': ' : ''}トルソー追従`"
+            >
+              <svg class="bust-icon-svg" viewBox="0 0 24 24" width="26" height="26" aria-hidden="true">
+                <path d="M10.2 2.4 L13.8 2.4 L13.9 3.6 C14.0 4.3 15.2 4.9 17.2 5.4 C19.0 5.9 19.6 7.5 18.8 9.6 C18.1 11.3 17.2 12.4 16.8 13.8 C16.5 15.0 17.2 16.6 18.1 18.2 C18.7 19.3 19.0 20.5 19.1 21.5 L4.9 21.5 C5.0 20.5 5.3 19.3 5.9 18.2 C6.8 16.6 7.5 15.0 7.2 13.8 C6.8 12.4 5.9 11.3 5.2 9.6 C4.4 7.5 5.0 5.9 6.8 5.4 C8.8 4.9 10.0 4.3 10.1 3.6 Z" fill="currentColor" />
+              </svg>
+            </button>
+
+            <!-- 6. バストトップ（バストアップ） -->
+            <button
+              type="button"
+              class="track-dock-btn"
+              :class="{ 'is-active': isPersonDetEnabled && paneTrackMode[dock.pane] === 'busttop' }"
+              @click.stop="selectFunTrackMode('busttop', dock.pane)"
+              :title="`${dock.label ? dock.label + ': ' : ''}バストトップ追従`"
+            >
+              <svg class="bust-icon-svg" viewBox="0 0 24 24" width="26" height="26" aria-hidden="true">
+                <defs>
+                  <mask :id="`fun-busttop-cutout-${dock.pane}`">
+                    <rect x="0" y="0" width="24" height="24" fill="white" />
+                    <path d="M7.1 17.0 C6.7 18.6 6.6 20.1 6.5 21.8" fill="none" stroke="black" stroke-width="1.4" stroke-linecap="round" />
+                    <path d="M8.0 16.0 A2.4 2.5 0 0 0 12.1 18.0" fill="none" stroke="black" stroke-width="1.35" stroke-linecap="round" />
+                    <path d="M16.9 17.0 C17.3 18.6 17.4 20.1 17.5 21.8" fill="none" stroke="black" stroke-width="1.4" stroke-linecap="round" />
+                  </mask>
+                </defs>
+                <path :mask="`url(#fun-busttop-cutout-${dock.pane})`" d="M12 2.4 C9.1 2.4 7.7 4.4 7.5 6.8 C7.3 8.4 6.6 9.8 6.4 10.7 C7.3 11.4 8.5 11.5 9.6 11.1 L9.6 12.6 C6.5 13.1 5.0 14.5 4.4 17.5 L3.8 21.5 L20.2 21.5 L19.6 17.5 C19.0 14.5 17.5 13.1 14.4 12.6 L14.4 11.1 C15.5 11.5 16.7 11.4 17.6 10.7 C17.4 9.8 16.7 8.4 16.5 6.8 C16.3 4.4 14.9 2.4 12 2.4 Z" fill="currentColor" />
+              </svg>
+            </button>
+
+            <!-- 7. 上半身 -->
+            <button
+              type="button"
+              class="track-dock-btn"
+              :class="{ 'is-active': isPersonDetEnabled && paneTrackMode[dock.pane] === 'upper' }"
+              @click.stop="selectFunTrackMode('upper', dock.pane)"
+              :title="`${dock.label ? dock.label + ': ' : ''}上半身追従`"
+            >
+              <svg class="bust-icon-svg" viewBox="0 0 24 24" width="26" height="26" aria-hidden="true">
+                <defs>
+                  <mask :id="`fun-upper-cutout-${dock.pane}`">
+                    <rect x="0" y="0" width="24" height="24" fill="white" />
+                    <path d="M8.4 17.8 L12.0 21.0 L15.6 17.8" fill="none" stroke="black" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
+                    <path d="M12.0 21.0 L12.0 22.4" fill="none" stroke="black" stroke-width="1.35" stroke-linecap="round" />
+                  </mask>
+                </defs>
+                <path :mask="`url(#fun-upper-cutout-${dock.pane})`" d="M12 1.6 C9.8 1.6 8.8 3.2 8.6 5.0 C8.4 6.2 7.8 7.2 7.6 7.8 C8.4 8.3 9.4 8.4 10.2 8.0 L10.2 9.2 C7.6 9.6 6.2 10.6 5.8 12.6 C5.6 13.6 6.1 14.4 6.8 15.0 C7.5 16.0 7.6 17.2 6.8 18.8 C6.1 20.1 5.9 21.2 5.9 22.0 L18.1 22.0 C18.1 21.2 17.9 20.1 17.2 18.8 C16.4 17.2 16.5 16.0 17.2 15.0 C17.9 14.4 18.4 13.6 18.2 12.6 C17.8 10.6 16.4 9.6 13.8 9.2 L13.8 8.0 C14.6 8.4 15.6 8.3 16.4 7.8 C16.2 7.2 15.6 6.2 15.4 5.0 C15.2 3.2 14.2 1.6 12 1.6 Z" fill="currentColor" />
+              </svg>
+            </button>
+
+            <!-- 8. 全身 -->
+            <button
+              type="button"
+              class="track-dock-btn"
+              :class="{ 'is-active': isPersonDetEnabled && paneTrackMode[dock.pane] === 'body' }"
+              @click.stop="selectFunTrackMode('body', dock.pane)"
+              :title="`${dock.label ? dock.label + ': ' : ''}全身追従`"
+            >
+              <span class="material-icons">accessibility_new</span>
+            </button>
+          </div>
+        </div>
+      </template>
 
       <!-- シングル/ダブルアングル用の独立操作オーバーレイ + スプリットバー -->
       <div
@@ -604,6 +788,8 @@ import { PersonDetector } from '@/utils/newplayer/personDetector';
 import { MultiObjectTracker } from '@/utils/newplayer/tracker';
 import { TargetManager, TRACK_STATE } from '@/utils/newplayer/targetManager';
 import { CameraController } from '@/utils/newplayer/cameraController';
+import { PartEstimator } from '@/utils/newplayer/partEstimator';
+import { computeFrameRegion } from '@/utils/newplayer/framingController';
 import { leftEyeImageToSpherePoint, directionToLeftEyeImage, raycastClickToLeftEyeImage } from '@/utils/newplayer/projectionMapper';
 import { detectFacesWithYuNet, detectFacesWithYuNetBitmap } from '@/utils/yunetDetector';
 import {
@@ -617,6 +803,48 @@ const TRACK_COLORS = ['#22c55e', '#38bdf8', '#f59e0b', '#f472b6', '#a78bfa', '#8
 
 const ZOOM_TUNING_SETTINGS_STORAGE_KEY = 'xbvr_funplayer_zoom_tuning_v1';
 const TRACK_TUNING_SETTINGS_STORAGE_KEY = 'xbvr_funplayer_track_tuning_v1';
+const MODE_FILL_RATIOS_STORAGE_KEY = 'xbvr_funplayer_mode_ratios_v1';
+
+const FUN_TRACK_MODES = ['face', 'mouth', 'bust', 'vzone', 'torso', 'busttop', 'upper', 'body'];
+const FUN_MODE_LABELS = {
+  face: '顔',
+  mouth: '口',
+  bust: 'バスト',
+  vzone: 'Vゾーン',
+  torso: 'トルソー',
+  busttop: 'バストトップ',
+  upper: '上半身',
+  body: '全身'
+};
+const DEFAULT_MODE_FILL_RATIOS = {
+  face: 0.55,
+  mouth: 0.38,
+  bust: 0.55,
+  vzone: 0.55,
+  torso: 0.78,
+  busttop: 0.82,
+  upper: 0.86,
+  body: 0.88
+};
+
+function loadModeFillRatios () {
+  const out = { ...DEFAULT_MODE_FILL_RATIOS };
+  try {
+    const raw = localStorage.getItem(MODE_FILL_RATIOS_STORAGE_KEY);
+    if (!raw) return out;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return out;
+    for (let i = 0; i < FUN_TRACK_MODES.length; i++) {
+      const k = FUN_TRACK_MODES[i];
+      if (typeof parsed[k] === 'number' && Number.isFinite(parsed[k])) {
+        out[k] = Math.max(0.25, Math.min(1.40, parsed[k]));
+      }
+    }
+  } catch (e) {
+    // ignore
+  }
+  return out;
+}
 
 function loadTrackTuningSettings () {
   const defaults = {
@@ -787,6 +1015,13 @@ export default {
         left: TRACK_STATE.UNSELECTED,
         right: TRACK_STATE.UNSELECTED
       },
+      paneTrackMode: {
+        left: 'body',
+        right: 'body'
+      },
+      funTrackModes: FUN_TRACK_MODES,
+      modeFillRatios: loadModeFillRatios(),
+      showAllModeRatios: false,
       paneTargetLabel: {
         left: '',
         right: ''
@@ -858,6 +1093,19 @@ export default {
     },
     crowdedTrackCount() {
       return this.detTracks.filter(t => t && t.isCrowded).length;
+    },
+    funTrackingDocks() {
+      if (this.doubleAngle) {
+        return [
+          { side: 'left', pane: 'left', label: '左' },
+          { side: 'right', pane: 'right', label: '右' }
+        ];
+      }
+      return [{ side: 'right', pane: 'left', label: '' }];
+    },
+    activePaneTrackMode() {
+      const pk = this.doubleAngle ? this.activePane : 'left';
+      return (this.paneTrackMode && this.paneTrackMode[pk]) || 'body';
     }
   },
   mounted() {
@@ -877,6 +1125,12 @@ export default {
     this.paneTrackZoomScale = { left: 1.0, right: 1.0 };
     this.paneFaceAnchor = { left: null, right: null };
     this.paneFaceAnchorBusy = { left: false, right: false };
+    this.panePartEstimators = {
+      left: new PartEstimator(),
+      right: new PartEstimator()
+    };
+    this.panePartCache = { left: null, right: null };
+    this.panePartBusy = { left: false, right: false };
     this.lastThumbAt = 0;
     this.lastAnimateAt = performance.now();
     this.lastDetRunAt = 0;
@@ -1189,7 +1443,103 @@ export default {
       this.trackZoomSpeed = 0.08;
       this.trackZoomDeadband = 8;
       this.trackPosDeadband = 2.5;
+      this.modeFillRatios = { ...DEFAULT_MODE_FILL_RATIOS };
       this.saveTrackTuningSettings();
+      this.saveModeFillRatios();
+      ['left', 'right'].forEach(pk => {
+        if (this.paneCamCtrl && this.paneCamCtrl[pk]) {
+          this.paneCamCtrl[pk].stableBaseFov = null;
+        }
+      });
+    },
+    getFunModeLabel(mode) {
+      return FUN_MODE_LABELS[mode] || '全身';
+    },
+    getPaneFillRatio(paneKey) {
+      const mode = (this.paneTrackMode && this.paneTrackMode[paneKey]) || 'body';
+      const val = this.modeFillRatios && this.modeFillRatios[mode];
+      return typeof val === 'number' && Number.isFinite(val) ? val : this.funDefaultFillRatio;
+    },
+    saveModeFillRatios() {
+      try {
+        localStorage.setItem(MODE_FILL_RATIOS_STORAGE_KEY, JSON.stringify(this.modeFillRatios));
+      } catch (e) {
+        // ignore storage errors
+      }
+    },
+    onModeFillRatioInput(mode, rawVal) {
+      const val = Math.max(0.25, Math.min(1.40, Number(rawVal) || 0.85));
+      this.$set(this.modeFillRatios, mode, val);
+      this.saveModeFillRatios();
+      // 対象モードで追従中のペインへ即座にズーム反映
+      ['left', 'right'].forEach(pk => {
+        if (this.paneTrackMode[pk] === mode && this.paneCamCtrl && this.paneCamCtrl[pk]) {
+          this.paneCamCtrl[pk].stableBaseFov = null;
+          const cam = pk === 'right' ? this.vr.cameraRight : this.vr.camera;
+          const ctrl = pk === 'right' ? this.vr.controlsRight : this.vr.controls;
+          const region = this.paneTargetRegion && this.paneTargetRegion[pk];
+          const video = this.$refs.vrVideo;
+          if (cam && ctrl && region && this.paneTargets && this.paneTargets[pk] && this.paneTargets[pk].state === TRACK_STATE.TRACKING) {
+            this.syncCameraControllerTuning(this.paneCamCtrl[pk]);
+            const zScale = (this.paneTrackZoomScale && this.paneTrackZoomScale[pk]) || 1.0;
+            this.paneCamCtrl[pk].updateTarget(region, this.paneTargetRegionTime[pk], video ? (video.currentTime || 0) : 0, cam, ctrl, this.vrProjectionMode, val, zScale);
+            this.paneCamCtrl[pk].applySmoothing(cam, ctrl, 0.016, true);
+            if (pk === (this.doubleAngle ? this.activePane : 'left')) {
+              this.currentFov = cam.fov;
+              this.currentDistance = Math.round(cam.position.distanceTo(ctrl.target));
+            }
+          }
+        }
+      });
+      this.needsUpdate = true;
+    },
+    selectFunTrackMode(mode, paneOverride = null) {
+      const pk = paneOverride || (this.doubleAngle ? this.activePane : 'left');
+      if (this.doubleAngle) this.activePane = pk;
+      if (!FUN_TRACK_MODES.includes(mode)) return;
+
+      // シングルアングル時に同一モードを再クリックしたら DET OFF
+      if (this.isPersonDetEnabled && !this.doubleAngle && this.paneTrackMode[pk] === mode) {
+        this.togglePersonDetection();
+        return;
+      }
+
+      this.$set(this.paneTrackMode, pk, mode);
+      if (this.panePartCache) this.panePartCache[pk] = null;
+      if (this.panePartEstimators && this.panePartEstimators[pk]) {
+        this.panePartEstimators[pk].resetCache();
+      }
+      if (this.paneTrackZoomScale) this.paneTrackZoomScale[pk] = 1.0;
+      if (this.paneCamCtrl && this.paneCamCtrl[pk]) {
+        this.paneCamCtrl[pk].stableBaseFov = null;
+        this.paneCamCtrl[pk].stableAngles = null;
+      }
+
+      if (!this.isPersonDetEnabled) {
+        this.togglePersonDetection();
+      } else {
+        // 既に追従対象が確定していれば、即座に新モードの領域へ更新
+        const tm = this.paneTargets && this.paneTargets[pk];
+        if (tm && tm.targetTrackId != null) {
+          const tr = this.detTracks.find(t => t.id === tm.targetTrackId) || null;
+          const video = this.$refs.vrVideo;
+          if (tr) {
+            const nowMs = performance.now();
+            this.paneTargetRegion[pk] = this.computePaneTargetRegion(pk, tr, nowMs);
+            if (video) this.updatePanePartEstimate(video, pk, tr, nowMs);
+          }
+        }
+      }
+      this.needsUpdate = true;
+      this.handleMouseMove();
+    },
+    onFunTrackDockWheel(event, paneOverride = null) {
+      const pk = paneOverride || (this.doubleAngle ? this.activePane : 'left');
+      const curMode = (this.paneTrackMode && this.paneTrackMode[pk]) || 'body';
+      const idx = FUN_TRACK_MODES.indexOf(curMode);
+      const step = event.deltaY > 0 ? 1 : -1;
+      const nextIdx = (idx + step + FUN_TRACK_MODES.length) % FUN_TRACK_MODES.length;
+      this.selectFunTrackMode(FUN_TRACK_MODES[nextIdx], pk);
     },
     syncCameraControllerTuning(cc) {
       if (!cc) return;
@@ -1442,6 +1792,7 @@ export default {
         this.paneCamCtrl.right.reset();
         this.paneTargetRegion = { left: null, right: null };
         this.paneFaceAnchor = { left: null, right: null };
+        this.panePartCache = { left: null, right: null };
         this.syncFunTrackingUi();
         if (this.isPersonDetEnabled && Array.isArray(this.castActors) && this.castActors.length === 1) {
           this.selectFunCastActor(this.castActors[0]);
@@ -2261,7 +2612,7 @@ export default {
               cam,
               ctrl,
               this.vrProjectionMode,
-              this.funDefaultFillRatio,
+              this.getPaneFillRatio(wheelPaneKey),
               nextScale
             );
             cc.applySmoothing(cam, ctrl, 0.016, true);
@@ -2479,6 +2830,7 @@ export default {
           this.paneCamCtrl[k].reset();
           this.paneTargetRegion[k] = null;
           if (this.paneFaceAnchor) this.paneFaceAnchor[k] = null;
+          if (this.panePartCache) this.panePartCache[k] = null;
           if (tm.refEmbeddings.length > 0 && tm.state !== TRACK_STATE.UNSELECTED) {
             tm.targetTrackId = null;
             tm.trackFaceStats.clear();
@@ -2753,6 +3105,7 @@ export default {
         this.paneTargetRegion = { left: null, right: null };
         this.paneTrackZoomScale = { left: 1.0, right: 1.0 };
         this.paneFaceAnchor = { left: null, right: null };
+        this.panePartCache = { left: null, right: null };
         if (this.vr && !this.isFovZoomMode) {
           if (this.vr.controls) this.vr.controls.enableZoom = true;
           if (this.vr.controlsRight) this.vr.controlsRight.enableZoom = true;
@@ -2839,9 +3192,14 @@ export default {
             }
             const confirmed = tm.step(this.detTracks, tStep);
             if (confirmed) {
-              this.paneTargetRegion[pk] = this.buildFaceAnchoredRegion(pk, confirmed, tStep);
+              this.paneTargetRegion[pk] = this.computePaneTargetRegion(pk, confirmed, tStep);
               this.paneTargetRegionTime[pk] = mediaTime;
-              this.updatePaneFaceAnchor(video, pk, confirmed, tStep);
+              const mode = (this.paneTrackMode && this.paneTrackMode[pk]) || 'body';
+              if (mode === 'body') {
+                this.updatePaneFaceAnchor(video, pk, confirmed, tStep);
+              } else {
+                this.updatePanePartEstimate(video, pk, confirmed, tStep);
+              }
             } else {
               this.paneTargetRegion[pk] = null;
             }
@@ -2866,6 +3224,66 @@ export default {
         this.detStatusMsg = '推論エラー';
       } finally {
         this.detBusy = false;
+      }
+    },
+    computePaneTargetRegion(pk, confirmed, nowMs) {
+      const mode = (this.paneTrackMode && this.paneTrackMode[pk]) || 'body';
+      if (mode === 'body') {
+        return this.buildFaceAnchoredRegion(pk, confirmed, nowMs);
+      }
+      const cache = this.panePartCache && this.panePartCache[pk];
+      const parts = (
+        cache &&
+        cache.trackId === confirmed.id &&
+        cache.mode === mode &&
+        (nowMs - cache.at) < 1600
+      ) ? cache.parts : {};
+      const region = computeFrameRegion(mode, confirmed, parts, { cupSize: this.actorCupSize });
+      return region || this.buildFaceAnchoredRegion(pk, confirmed, nowMs);
+    },
+    async updatePanePartEstimate(video, pk, confirmed, nowMs) {
+      if (!video || !this.detExtractor || !confirmed || !confirmed.box) return;
+      const mode = (this.paneTrackMode && this.paneTrackMode[pk]) || 'body';
+      if (mode === 'body') return;
+      if (!this.panePartBusy) this.panePartBusy = { left: false, right: false };
+      if (this.panePartBusy[pk]) return;
+      const prev = this.panePartCache && this.panePartCache[pk];
+      if (prev && prev.trackId === confirmed.id && prev.mode === mode && (nowMs - prev.at) < 220) return;
+
+      this.panePartBusy[pk] = true;
+      try {
+        if (!this.panePartEstimators) {
+          this.panePartEstimators = { left: new PartEstimator(), right: new PartEstimator() };
+        }
+        const est = this.panePartEstimators[pk];
+        const parts = await est.estimate(video, this.detExtractor, confirmed, mode, nowMs);
+        if (this.isComponentDestroyed) return;
+        const tDone = performance.now();
+        if (!this.panePartCache) this.panePartCache = { left: null, right: null };
+        this.panePartCache[pk] = {
+          trackId: confirmed.id,
+          mode,
+          parts: parts || {},
+          at: tDone
+        };
+        if (parts && parts.faceBox) {
+          if (!this.paneFaceAnchor) this.paneFaceAnchor = { left: null, right: null };
+          this.paneFaceAnchor[pk] = {
+            trackId: confirmed.id,
+            cx: (parts.faceBox.x1 + parts.faceBox.x2) * 0.5,
+            cy: (parts.faceBox.y1 + parts.faceBox.y2) * 0.5,
+            at: tDone
+          };
+        }
+        const tm = this.paneTargets && this.paneTargets[pk];
+        if (tm && tm.targetTrackId === confirmed.id && tm.state === TRACK_STATE.TRACKING && this.paneTrackMode[pk] === mode) {
+          this.paneTargetRegion[pk] = this.computePaneTargetRegion(pk, confirmed, tDone);
+          this.needsUpdate = true;
+        }
+      } catch (e) {
+        // ignore transient part estimation errors
+      } finally {
+        this.panePartBusy[pk] = false;
       }
     },
     buildFaceAnchoredRegion(pk, confirmed, nowMs) {
@@ -3041,6 +3459,27 @@ export default {
         ctx.fillText(label, x + 3, Math.max(9, y - 3));
         ctx.restore();
       }
+
+      // Step 4: 選択中パーツ領域（顔/口/バスト/Vゾーン等）をミニマップ上に破線ハイライト表示
+      const panes = this.doubleAngle ? ['left', 'right'] : ['left'];
+      for (let pi = 0; pi < panes.length; pi++) {
+        const pk = panes[pi];
+        const reg = this.paneTargetRegion && this.paneTargetRegion[pk];
+        if (!reg) continue;
+        const pCol = pk === 'right' ? '#fbbf24' : '#22d3ee';
+        ctx.save();
+        ctx.strokeStyle = pCol;
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([3, 2]);
+        ctx.strokeRect(
+          reg.x1 * mw,
+          reg.y1 * mh,
+          (reg.x2 - reg.x1) * mw,
+          (reg.y2 - reg.y1) * mh
+        );
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
     },
     drawDetOverlay(w, h, leftW, rightX, rightW) {
       const ov = this.$refs.detOverlayCanvas;
@@ -3167,7 +3606,7 @@ export default {
           if (tm && cc && cam && ctrl && tm.state === TRACK_STATE.TRACKING && region) {
             this.syncCameraControllerTuning(cc);
             const zScale = (this.paneTrackZoomScale && this.paneTrackZoomScale[pk]) || 1.0;
-            cc.updateTarget(region, this.paneTargetRegionTime[pk], curMediaTime, cam, ctrl, this.vrProjectionMode, this.funDefaultFillRatio, zScale);
+            cc.updateTarget(region, this.paneTargetRegionTime[pk], curMediaTime, cam, ctrl, this.vrProjectionMode, this.getPaneFillRatio(pk), zScale);
             if (cc.applySmoothing(cam, ctrl, animDt)) {
               if (pk === (this.doubleAngle ? this.activePane : 'left')) {
                 this.currentFov = cam.fov;
@@ -4398,5 +4837,34 @@ export default {
   font-variant-numeric: tabular-nums;
   font-weight: 700;
   color: #f8fafc;
+}
+.fun-track-tuning-sep {
+  height: 1px;
+  background: rgba(148, 163, 184, 0.25);
+  margin: 2px 0;
+}
+.fun-track-tuning-subheader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 700;
+  color: #38bdf8;
+  font-size: 11px;
+}
+.fun-track-mode-ratios {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 190px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.fun-track-tuning-row.is-current-mode .fun-track-tuning-label {
+  color: #38bdf8;
+  font-weight: 700;
+}
+.fun-state-mode {
+  color: #38bdf8;
+  font-weight: 700;
 }
 </style>
