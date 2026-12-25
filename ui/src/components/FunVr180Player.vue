@@ -1138,6 +1138,7 @@ export default {
     };
     this.panePartCache = { left: null, right: null };
     this.panePartBusy = { left: false, right: false };
+    this.panePendingModeBoost = { left: 0, right: 0 };
     this.lastThumbAt = 0;
     this.lastAnimateAt = performance.now();
     this.lastDetRunAt = 0;
@@ -1531,28 +1532,38 @@ export default {
       }
 
       this.$set(this.paneTrackMode, pk, mode);
-      if (this.panePartCache) this.panePartCache[pk] = null;
-      if (this.panePartEstimators && this.panePartEstimators[pk]) {
-        this.panePartEstimators[pk].resetCache();
-      }
       if (this.paneTrackZoomScale) this.paneTrackZoomScale[pk] = 1.0;
-      if (this.paneCamCtrl && this.paneCamCtrl[pk]) {
-        this.paneCamCtrl[pk].triggerModeSwitchBoost(500);
-      }
 
       if (!this.isPersonDetEnabled) {
+        if (this.paneCamCtrl && this.paneCamCtrl[pk]) {
+          this.paneCamCtrl[pk].triggerModeSwitchBoost(500);
+        }
         this.togglePersonDetection();
       } else {
-        // 既に追従対象が確定していれば、即座に新モードの領域へ更新
+        // 既に追従対象が確定している場合:
+        // ・全身モード、または共通キャッシュに有効な実部位が既にある場合（例: 顔↔口）は即座にブースト移行
+        // ・実部位が未取得の場合は仮フォールバックへの先走りズームを防ぎ、実部位取得完了時に1回だけブースト移行
         const tm = this.paneTargets && this.paneTargets[pk];
-        if (tm && tm.targetTrackId != null) {
-          const tr = this.detTracks.find(t => t.id === tm.targetTrackId) || null;
-          const video = this.$refs.vrVideo;
-          if (tr) {
-            const nowMs = performance.now();
-            this.paneTargetRegion[pk] = this.computePaneTargetRegion(pk, tr, nowMs);
-            if (video) this.updatePanePartEstimate(video, pk, tr, nowMs);
+        const tr = (tm && tm.targetTrackId != null)
+          ? (this.detTracks.find(t => t.id === tm.targetTrackId) || null)
+          : null;
+        const nowMs = performance.now();
+        const video = this.$refs.vrVideo;
+        const hasFreshPart = Boolean(tr && this.hasValidPartForMode(this.panePartCache && this.panePartCache[pk], tr.id, mode, nowMs, 2000));
+
+        if (!tr || mode === 'body' || hasFreshPart) {
+          if (this.panePendingModeBoost) this.panePendingModeBoost[pk] = 0;
+          if (this.paneCamCtrl && this.paneCamCtrl[pk]) {
+            this.paneCamCtrl[pk].triggerModeSwitchBoost(500);
           }
+          if (tr) {
+            this.paneTargetRegion[pk] = this.computePaneTargetRegion(pk, tr, nowMs);
+            if (video && mode !== 'body') this.updatePanePartEstimate(video, pk, tr, nowMs, true);
+          }
+        } else {
+          if (!this.panePendingModeBoost) this.panePendingModeBoost = { left: 0, right: 0 };
+          this.panePendingModeBoost[pk] = nowMs;
+          if (video) this.updatePanePartEstimate(video, pk, tr, nowMs, true);
         }
       }
       this.needsUpdate = true;
@@ -3251,30 +3262,64 @@ export default {
         this.detBusy = false;
       }
     },
+    hasValidPartForMode(cache, trackId, mode, nowMs, maxAge = 2500) {
+      if (mode === 'body') return true;
+      if (!cache || cache.trackId !== trackId || !cache.parts || !cache.partAt) return false;
+      const p = cache.parts;
+      const at = cache.partAt;
+      const faceOk = Boolean(p.faceBox && (nowMs - (at.face || 0)) < maxAge);
+      const poseOk = Boolean(p.poseLandmarks && (nowMs - (at.pose || 0)) < maxAge);
+      const bustOk = Boolean(p.bustBox && (nowMs - (at.bust || 0)) < maxAge);
+      const vzoneOk = Boolean(p.vzoneBox && (nowMs - (at.vzone || 0)) < maxAge);
+      if (mode === 'face' || mode === 'mouth') return faceOk;
+      if (mode === 'bust') return bustOk || poseOk;
+      if (mode === 'vzone') return vzoneOk || poseOk;
+      if (mode === 'torso') return bustOk || vzoneOk || poseOk;
+      if (mode === 'busttop') return poseOk || bustOk;
+      if (mode === 'upper') return poseOk || vzoneOk;
+      return false;
+    },
+    getFreshPartsFromCache(cache, trackId, nowMs, maxAge = 2500) {
+      if (!cache || cache.trackId !== trackId || !cache.parts || !cache.partAt) return {};
+      const p = cache.parts;
+      const at = cache.partAt;
+      const out = {};
+      if (p.faceBox && (nowMs - (at.face || 0)) < maxAge) {
+        out.faceBox = p.faceBox;
+        if (p.faceKeypoints) out.faceKeypoints = p.faceKeypoints;
+      }
+      if (p.poseLandmarks && (nowMs - (at.pose || 0)) < maxAge) out.poseLandmarks = p.poseLandmarks;
+      if (p.bustBox && (nowMs - (at.bust || 0)) < maxAge) out.bustBox = p.bustBox;
+      if (p.vzoneBox && (nowMs - (at.vzone || 0)) < maxAge) out.vzoneBox = p.vzoneBox;
+      return out;
+    },
     computePaneTargetRegion(pk, confirmed, nowMs) {
       const mode = (this.paneTrackMode && this.paneTrackMode[pk]) || 'body';
       if (mode === 'body') {
         return this.buildFaceAnchoredRegion(pk, confirmed, nowMs);
       }
       const cache = this.panePartCache && this.panePartCache[pk];
-      const hasValidCache = Boolean(
-        cache &&
-        cache.trackId === confirmed.id &&
-        cache.mode === mode &&
-        (nowMs - cache.at) < 2500
-      );
-      const parts = hasValidCache ? cache.parts : {};
+      const pendingAt = (this.panePendingModeBoost && this.panePendingModeBoost[pk]) || 0;
+      const hasValid = this.hasValidPartForMode(cache, confirmed.id, mode, nowMs, 2500);
+      if (pendingAt > 0 && !hasValid) {
+        if ((nowMs - pendingAt) < 550 && this.paneTargetRegion && this.paneTargetRegion[pk]) {
+          // モード切替直後の実部位取得待ち（最大550ms）は仮フォールバックへ先走りせず現画角を保持
+          return this.paneTargetRegion[pk];
+        }
+        if (this.panePendingModeBoost) this.panePendingModeBoost[pk] = 0;
+      }
+      const parts = this.getFreshPartsFromCache(cache, confirmed.id, nowMs, 2500);
       const region = computeFrameRegion(mode, confirmed, parts, { cupSize: this.actorCupSize });
       return region || this.buildFaceAnchoredRegion(pk, confirmed, nowMs);
     },
-    async updatePanePartEstimate(video, pk, confirmed, nowMs) {
+    async updatePanePartEstimate(video, pk, confirmed, nowMs, force = false) {
       if (!video || !this.detExtractor || !confirmed || !confirmed.box) return;
       const mode = (this.paneTrackMode && this.paneTrackMode[pk]) || 'body';
       if (mode === 'body') return;
       if (!this.panePartBusy) this.panePartBusy = { left: false, right: false };
       if (this.panePartBusy[pk]) return;
       const prev = this.panePartCache && this.panePartCache[pk];
-      if (prev && prev.trackId === confirmed.id && prev.mode === mode && (nowMs - (prev.lastTriedAt || prev.at)) < 220) return;
+      if (!force && prev && prev.trackId === confirmed.id && prev.lastMode === mode && (nowMs - (prev.lastTriedAt || 0)) < 220) return;
 
       this.panePartBusy[pk] = true;
       try {
@@ -3287,59 +3332,57 @@ export default {
         const tDone = performance.now();
         if (!this.panePartCache) this.panePartCache = { left: null, right: null };
 
-        // モードに対応する実部位が検出できたか判定（未検出の空結果で直前の有効部位を上書きしない）
-        const hasDetectedPart = Boolean(
-          parts && (
-            ((mode === 'face' || mode === 'mouth') && parts.faceBox) ||
-            ((mode === 'bust' || mode === 'busttop') && (parts.bustBox || parts.poseLandmarks)) ||
-            (mode === 'torso' && (parts.vzoneBox || parts.bustBox || parts.poseLandmarks)) ||
-            (mode === 'vzone' && (parts.vzoneBox || parts.poseLandmarks)) ||
-            (mode === 'upper' && (parts.vzoneBox || parts.poseLandmarks))
-          )
-        );
+        const cur = (prev && prev.trackId === confirmed.id && prev.parts && prev.partAt)
+          ? prev
+          : { trackId: confirmed.id, parts: {}, partAt: {}, lastTriedAt: 0, lastMode: mode };
 
-        if (hasDetectedPart) {
-          // 同一人物・同一モードで直前の faceBox がある場合は軽く平滑化して1フレームの検出ブレを抑制
-          const mergedParts = { ...parts };
-          if (
-            prev &&
-            prev.trackId === confirmed.id &&
-            prev.mode === mode &&
-            prev.parts &&
-            prev.parts.faceBox &&
-            mergedParts.faceBox &&
-            (tDone - prev.at) < 900
-          ) {
+        // 検出できた部位のみを共通キャッシュへマージ（未検出で既存キャッシュを消さない）
+        if (parts && parts.faceBox) {
+          let fb = parts.faceBox;
+          if (cur.parts.faceBox && (tDone - (cur.partAt.face || 0)) < 900) {
             const a = 0.55;
-            const pb = prev.parts.faceBox;
-            const nb = mergedParts.faceBox;
-            mergedParts.faceBox = {
-              ...nb,
-              x1: pb.x1 + (nb.x1 - pb.x1) * a,
-              y1: pb.y1 + (nb.y1 - pb.y1) * a,
-              x2: pb.x2 + (nb.x2 - pb.x2) * a,
-              y2: pb.y2 + (nb.y2 - pb.y2) * a
+            const pb = cur.parts.faceBox;
+            fb = {
+              ...fb,
+              x1: pb.x1 + (fb.x1 - pb.x1) * a,
+              y1: pb.y1 + (fb.y1 - pb.y1) * a,
+              x2: pb.x2 + (fb.x2 - pb.x2) * a,
+              y2: pb.y2 + (fb.y2 - pb.y2) * a
             };
           }
-          this.panePartCache[pk] = {
+          cur.parts.faceBox = fb;
+          if (parts.faceKeypoints) cur.parts.faceKeypoints = parts.faceKeypoints;
+          cur.partAt.face = tDone;
+          if (!this.paneFaceAnchor) this.paneFaceAnchor = { left: null, right: null };
+          this.paneFaceAnchor[pk] = {
             trackId: confirmed.id,
-            mode,
-            parts: mergedParts,
-            at: tDone,
-            lastTriedAt: tDone
+            cx: (fb.x1 + fb.x2) * 0.5,
+            cy: (fb.y1 + fb.y2) * 0.5,
+            at: tDone
           };
-          if (mergedParts.faceBox) {
-            if (!this.paneFaceAnchor) this.paneFaceAnchor = { left: null, right: null };
-            this.paneFaceAnchor[pk] = {
-              trackId: confirmed.id,
-              cx: (mergedParts.faceBox.x1 + mergedParts.faceBox.x2) * 0.5,
-              cy: (mergedParts.faceBox.y1 + mergedParts.faceBox.y2) * 0.5,
-              at: tDone
-            };
+        }
+        if (parts && parts.poseLandmarks) {
+          cur.parts.poseLandmarks = parts.poseLandmarks;
+          cur.partAt.pose = tDone;
+        }
+        if (parts && parts.bustBox) {
+          cur.parts.bustBox = parts.bustBox;
+          cur.partAt.bust = tDone;
+        }
+        if (parts && parts.vzoneBox) {
+          cur.parts.vzoneBox = parts.vzoneBox;
+          cur.partAt.vzone = tDone;
+        }
+        cur.lastTriedAt = tDone;
+        cur.lastMode = mode;
+        this.panePartCache[pk] = cur;
+
+        const hasValidNow = this.hasValidPartForMode(cur, confirmed.id, mode, tDone, 2500);
+        if (hasValidNow && this.panePendingModeBoost && this.panePendingModeBoost[pk] > 0) {
+          this.panePendingModeBoost[pk] = 0;
+          if (this.paneCamCtrl && this.paneCamCtrl[pk]) {
+            this.paneCamCtrl[pk].triggerModeSwitchBoost(500);
           }
-        } else if (prev && prev.trackId === confirmed.id && prev.mode === mode) {
-          // 1フレーム取りこぼしても直前の有効部位を保持し、全身Boxフォールバックへの急変を防ぐ
-          prev.lastTriedAt = tDone;
         }
 
         const tm = this.paneTargets && this.paneTargets[pk];
