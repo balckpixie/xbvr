@@ -208,8 +208,8 @@ export class CameraController {
 
     const inModeBoost = performance.now() < (this.modeBoostUntil || 0)
     const effDirSmooth = inModeBoost ? Math.max(this.dirSmooth, 0.01) : this.dirSmooth
-    const effDistSmooth = inModeBoost ? Math.max(this.distSmooth, 0.22) : this.distSmooth
-    const effFovSmooth = inModeBoost ? Math.max(this.fovSmooth, 0.22) : this.fovSmooth
+    const effDistSmooth = inModeBoost ? Math.max(this.distSmooth, 0.01) : this.distSmooth
+    const effFovSmooth = inModeBoost ? Math.max(this.fovSmooth, 0.01) : this.fovSmooth
 
     const frameScale = Math.min(2.5, Math.max(0.3, dtSec / 0.016))
     const dirAlpha = 1 - Math.pow(1 - effDirSmooth, frameScale)
