@@ -1268,28 +1268,34 @@ export default {
                 float cleanBaseU = borderEyeU + dirSign * (validDist + 0.006);
                 vec3 accumColor = vec3(0.0);
                 float accumW = 0.0;
-                // 24点 黄金角ボーゲルディスクによる等方性ガウス／レンズブラー
-                float radiusU = 0.010 + depthRatio * 0.018;
-                float radiusV = 0.022 + depthRatio * 0.062;
+                // 24点 黄金角ボーゲルディスクによる等方性レンズブラー（リニア空間平均でぎらつき・波打ちを抑制）
+                float radiusU = 0.007 + depthRatio * 0.012;
+                float radiusV = 0.014 + depthRatio * 0.036;
                 for (int k = 0; k < 24; k++) {
                   float fk = float(k);
                   float r = sqrt((fk + 0.5) / 24.0);
                   float ang = fk * 2.39996323;
                   float dx = cos(ang) * r;
                   float dy = sin(ang) * r;
-                  float uOffset = (dx * 0.5 + 0.5) * radiusU + abs(dy) * radiusV * 0.24;
+                  float uOffset = (dx * 0.5 + 0.5) * radiusU + abs(dy) * radiusV * 0.22;
                   float sEyeU = clamp(cleanBaseU + dirSign * uOffset, 0.01, 0.99);
                   float sV = clamp(vMapUv.y + dy * radiusV, 0.01, 0.99);
                   vec3 sCol = texture2D(map, vec2(sEyeU * 0.5, sV)).rgb;
                   float sMax = max(sCol.r, max(sCol.g, sCol.b));
                   float validW = smoothstep(0.035, 0.075, sMax);
-                  float gaussW = exp(-1.5 * r * r);
+                  float gaussW = exp(-1.8 * r * r);
                   float w = gaussW * validW;
-                  accumColor += sCol * w;
+                  // リニア近似（二乗平均）でハイライトの白浮き・ぎらつきを防止
+                  accumColor += (sCol * sCol) * w;
                   accumW += w;
                 }
                 if (accumW > 0.001) {
-                  vec3 fillCol = accumColor / accumW;
+                  vec3 fillCol = sqrt(max(vec3(0.0), accumColor / accumW));
+                  // 中心部に向けてごく穏やかに彩度・輝度を抑え、背景へ自然に馴染ませる
+                  float luma = dot(fillCol, vec3(0.299, 0.587, 0.114));
+                  float centerEase = depthRatio * depthRatio;
+                  fillCol = mix(fillCol, vec3(luma), centerEase * 0.14);
+                  fillCol *= mix(1.0, 0.94, centerEase);
                   gl_FragColor.rgb = mix(gl_FragColor.rgb, fillCol, fillAlpha);
                 }
               }
