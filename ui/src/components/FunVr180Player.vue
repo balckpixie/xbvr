@@ -1109,55 +1109,52 @@ export default {
           if (uFillBlackMask > 0.5) {
             float eyeU = vMapUv.x * 2.0;
             float edgeDist = min(eyeU, 1.0 - eyeU);
-            if (edgeDist < 0.18) {
-              // VideoTexture(SRGBColorSpace) はリニア空間にデコード済みのため、
-              // 純黒レンズケラレ（sRGB 0〜15/255 ≒ linear 0.0〜0.005）のみを対象にする
+            if (edgeDist < 0.16) {
+              // VideoTexture(SRGBColorSpace) はリニア空間のため、純黒レンズケラレ（sRGB 0〜7/255 ≒ linear < 0.0022）のみ対象
               float curMax = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b));
-              float edgeWeight = smoothstep(0.18, 0.13, edgeDist);
-              float darkMask = (1.0 - smoothstep(0.003, 0.008, curMax)) * edgeWeight;
-              if (darkMask > 0.005) {
-                // 左右端と中間点も純黒であることを確認し、暗いソファや影への誤適用を防ぐ
-                float borderEyeU = (eyeU < 0.5) ? 0.003 : 0.997;
-                float midEyeU = mix(borderEyeU, eyeU, 0.5);
-                vec3 bCol = texture2D(map, vec2(borderEyeU * 0.5, vMapUv.y)).rgb;
-                vec3 mCol = texture2D(map, vec2(midEyeU * 0.5, vMapUv.y)).rgb;
-                float borderMax = max(bCol.r, max(bCol.g, bCol.b));
-                float midMax = max(mCol.r, max(mCol.g, mCol.b));
-                float connected = (1.0 - smoothstep(0.004, 0.012, borderMax))
-                                * (1.0 - smoothstep(0.004, 0.012, midMax));
-                darkMask *= connected;
-              }
+              float darkMask = 1.0 - smoothstep(0.0008, 0.0024, curMax);
               if (darkMask > 0.005) {
                 float dirSign = (eyeU < 0.5) ? 1.0 : -1.0;
-                vec3 accumColor = vec3(0.0);
-                float accumW = 0.0;
-                // 内側（有効映像方向）の 4×3 = 12点から非黒画素のみをぼかしサンプリング
-                float uSteps[4];
-                uSteps[0] = 0.04;
-                uSteps[1] = 0.085;
-                uSteps[2] = 0.135;
-                uSteps[3] = 0.185;
-                float vOffsets[3];
-                vOffsets[0] = -0.055;
-                vOffsets[1] = 0.0;
-                vOffsets[2] = 0.055;
-                for (int ui = 0; ui < 4; ui++) {
-                  float sEyeU = clamp(eyeU + dirSign * uSteps[ui], 0.03, 0.97);
-                  float uW = 1.0 - float(ui) * 0.18;
-                  for (int vi = 0; vi < 3; vi++) {
-                    float sV = clamp(vMapUv.y + vOffsets[vi], 0.02, 0.98);
-                    vec3 sCol = texture2D(map, vec2(sEyeU * 0.5, sV)).rgb;
-                    float sMax = max(sCol.r, max(sCol.g, sCol.b));
-                    float validW = smoothstep(0.003, 0.009, sMax);
-                    float vW = (vi == 1) ? 1.0 : 0.72;
-                    float w = uW * vW * validW;
-                    accumColor += sCol * w;
-                    accumW += w;
+                float borderEyeU = (eyeU < 0.5) ? 0.002 : 0.998;
+                // 端から内側へ走査し、最初に非黒画素が現れる境界位置 validDist を特定
+                float validDist = -1.0;
+                for (int si = 0; si < 10; si++) {
+                  float d = 0.004 + float(si) * 0.017;
+                  float tEyeU = clamp(borderEyeU + dirSign * d, 0.002, 0.998);
+                  vec3 tCol = texture2D(map, vec2(tEyeU * 0.5, vMapUv.y)).rgb;
+                  float tMax = max(tCol.r, max(tCol.g, tCol.b));
+                  if (tMax > 0.0032) {
+                    validDist = d;
+                    break;
                   }
                 }
-                if (accumW > 0.001) {
-                  vec3 fillCol = accumColor / accumW;
-                  diffuseColor.rgb = mix(diffuseColor.rgb, fillCol, darkMask);
+                // 境界より内側（＝半円外の暗いソファや影）には一切適用しない
+                if (validDist > 0.005 && edgeDist <= validDist + 0.004) {
+                  float depthRatio = clamp((validDist - edgeDist) / max(validDist, 0.01), 0.0, 1.0);
+                  float baseU = borderEyeU + dirSign * validDist;
+                  vec3 accumColor = vec3(0.0);
+                  float accumW = 0.0;
+                  // 半円の境界直内側から 3×3 のぼかしサンプリング（端ほど広くぼかす）
+                  float spreadU = 0.010 + depthRatio * 0.030;
+                  float spreadV = 0.022 + depthRatio * 0.045;
+                  for (int ui = 0; ui < 3; ui++) {
+                    float sEyeU = clamp(baseU + dirSign * (0.006 + float(ui) * spreadU), 0.02, 0.98);
+                    float uW = 1.0 - float(ui) * 0.22;
+                    for (int vi = -1; vi <= 1; vi++) {
+                      float sV = clamp(vMapUv.y + float(vi) * spreadV, 0.02, 0.98);
+                      vec3 sCol = texture2D(map, vec2(sEyeU * 0.5, sV)).rgb;
+                      float sMax = max(sCol.r, max(sCol.g, sCol.b));
+                      float validW = smoothstep(0.0015, 0.0045, sMax);
+                      float vW = (vi == 0) ? 1.0 : 0.75;
+                      float w = uW * vW * validW;
+                      accumColor += sCol * w;
+                      accumW += w;
+                    }
+                  }
+                  if (accumW > 0.001) {
+                    vec3 fillCol = accumColor / accumW;
+                    diffuseColor.rgb = mix(diffuseColor.rgb, fillCol, darkMask);
+                  }
                 }
               }
             }
