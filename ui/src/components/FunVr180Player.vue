@@ -1102,9 +1102,8 @@ export default {
           'uniform float uFillBlackMask;\n' +
           shader.fragmentShader;
         shader.fragmentShader = shader.fragmentShader.replace(
-          '#include <map_fragment>',
+          '#include <dithering_fragment>',
           `
-          #include <map_fragment>
           #ifdef USE_MAP
           if (uFillBlackMask > 0.5) {
             float eyeU = vMapUv.x * 2.0;
@@ -1112,10 +1111,11 @@ export default {
             if (edgeDist < 0.16) {
               float dirSign = (eyeU < 0.5) ? 1.0 : -1.0;
               float borderEyeU = (eyeU < 0.5) ? 0.001 : 0.999;
-              // まず左右端そのものが純黒レンズケラレ（linear < 0.003）か確認
+              // colorspace_fragment 後のため gl_FragColor.rgb も texture2D(map,...) も同一の sRGB 空間
+              // 純黒レンズケラレ（sRGB 0〜11/255 ≒ 0.0〜0.045）を判定
               vec3 bCol = texture2D(map, vec2(borderEyeU * 0.5, vMapUv.y)).rgb;
               float bMax = max(bCol.r, max(bCol.g, bCol.b));
-              if (bMax < 0.003) {
+              if (bMax < 0.045) {
                 // 粗走査（9点）＋二分探索（4回）で半円境界 validDist を高精度（約0.001）に特定
                 float lo = 0.0;
                 float hi = -1.0;
@@ -1124,7 +1124,7 @@ export default {
                   float tEyeU = clamp(borderEyeU + dirSign * d, 0.001, 0.999);
                   vec3 tCol = texture2D(map, vec2(tEyeU * 0.5, vMapUv.y)).rgb;
                   float tMax = max(tCol.r, max(tCol.g, tCol.b));
-                  if (tMax > 0.0035) {
+                  if (tMax > 0.055) {
                     hi = d;
                     break;
                   }
@@ -1136,25 +1136,25 @@ export default {
                     float tEyeU = clamp(borderEyeU + dirSign * mid, 0.001, 0.999);
                     vec3 tCol = texture2D(map, vec2(tEyeU * 0.5, vMapUv.y)).rgb;
                     float tMax = max(tCol.r, max(tCol.g, tCol.b));
-                    if (tMax > 0.0035) {
+                    if (tMax > 0.055) {
                       hi = mid;
                     } else {
                       lo = mid;
                     }
                   }
                   float validDist = hi;
-                  // アンチエイリアスの黒い縁（約2〜3px）まで完全に覆い、その外側で滑らかにフェード
-                  float rimMargin = 0.0035;
-                  float feather = 0.010;
+                  // 黒い縁（アンチエイリアス約2〜3px）まで完全に覆い、外側へ滑らかにフェザー同化
+                  float rimMargin = 0.004;
+                  float feather = 0.018;
                   if (edgeDist < validDist + rimMargin + feather) {
                     float fillAlpha = 1.0 - smoothstep(validDist + rimMargin, validDist + rimMargin + feather, edgeDist);
                     float depthRatio = clamp((validDist - edgeDist) / max(validDist, 0.01), 0.0, 1.0);
-                    float cleanBaseU = borderEyeU + dirSign * (validDist + 0.007);
+                    float cleanBaseU = borderEyeU + dirSign * (validDist + 0.006);
                     vec3 accumColor = vec3(0.0);
                     float accumW = 0.0;
-                    // 境界のクリーン領域から水平連続性を保ちつつ、奥ほど穏やかにぼかす（3×5 ガウス風）
-                    float spreadU = 0.006 + depthRatio * 0.016;
-                    float spreadV = 0.002 + depthRatio * 0.014;
+                    // 境界のクリーン領域から水平連続性を保ちつつ、中心へ行くほど穏やかにぼかす（3×5 ガウス風）
+                    float spreadU = 0.005 + depthRatio * 0.014;
+                    float spreadV = 0.002 + depthRatio * 0.012;
                     for (int ui = 0; ui < 3; ui++) {
                       float sEyeU = clamp(cleanBaseU + dirSign * (float(ui) * spreadU), 0.015, 0.985);
                       float uW = (ui == 0) ? 1.0 : ((ui == 1) ? 0.65 : 0.35);
@@ -1162,7 +1162,7 @@ export default {
                         float sV = clamp(vMapUv.y + float(vi) * spreadV, 0.01, 0.99);
                         vec3 sCol = texture2D(map, vec2(sEyeU * 0.5, sV)).rgb;
                         float sMax = max(sCol.r, max(sCol.g, sCol.b));
-                        float validW = smoothstep(0.0015, 0.004, sMax);
+                        float validW = smoothstep(0.035, 0.065, sMax);
                         float av = abs(float(vi));
                         float vW = (av < 0.5) ? 1.0 : ((av < 1.5) ? 0.65 : 0.28);
                         float w = uW * vW * validW;
@@ -1172,7 +1172,7 @@ export default {
                     }
                     if (accumW > 0.001) {
                       vec3 fillCol = accumColor / accumW;
-                      diffuseColor.rgb = mix(diffuseColor.rgb, fillCol, fillAlpha);
+                      gl_FragColor.rgb = mix(gl_FragColor.rgb, fillCol, fillAlpha);
                     }
                   }
                 }
@@ -1180,11 +1180,6 @@ export default {
             }
           }
           #endif
-          `
-        );
-        shader.fragmentShader = shader.fragmentShader.replace(
-          '#include <dithering_fragment>',
-          `
           if (uEnhanceEnabled > 0.5) {
             vec3 ec = gl_FragColor.rgb * uBrightness;
             if (uHighlightCompress > 0.001) {
