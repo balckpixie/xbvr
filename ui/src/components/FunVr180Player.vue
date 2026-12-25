@@ -83,25 +83,25 @@
             <span class="fun-track-tuning-label">追従スピード</span>
             <input
               type="range"
-              min="0.002"
-              max="0.25"
-              step="0.002"
-              v-model.number="trackDirSpeed"
-              @input="saveTrackTuningSettings"
+              min="0"
+              max="100"
+              step="1"
+              :value="speedToSlider(trackDirSpeed)"
+              @input="onTrackDirSpeedSlider($event.target.value)"
             />
-            <span class="fun-track-tuning-val">{{ trackDirSpeed.toFixed(3) }}</span>
+            <span class="fun-track-tuning-val">{{ trackDirSpeed.toFixed(4) }}</span>
           </label>
           <label class="fun-track-tuning-row">
             <span class="fun-track-tuning-label">ズームスピード</span>
             <input
               type="range"
-              min="0.002"
-              max="0.25"
-              step="0.002"
-              v-model.number="trackZoomSpeed"
-              @input="saveTrackTuningSettings"
+              min="0"
+              max="100"
+              step="1"
+              :value="speedToSlider(trackZoomSpeed)"
+              @input="onTrackZoomSpeedSlider($event.target.value)"
             />
-            <span class="fun-track-tuning-val">{{ trackZoomSpeed.toFixed(3) }}</span>
+            <span class="fun-track-tuning-val">{{ trackZoomSpeed.toFixed(4) }}</span>
           </label>
           <label class="fun-track-tuning-row">
             <span class="fun-track-tuning-label">遊び：ズーム不感帯</span>
@@ -846,10 +846,13 @@ function loadModeFillRatios () {
   return out;
 }
 
+const TRACK_SPEED_MIN = 0.001;
+const TRACK_SPEED_MAX = 0.020;
+
 function loadTrackTuningSettings () {
   const defaults = {
-    trackDirSpeed: 0.10,
-    trackZoomSpeed: 0.08,
+    trackDirSpeed: 0.008,
+    trackZoomSpeed: 0.006,
     trackZoomDeadband: 8,
     trackPosDeadband: 2.5
   };
@@ -859,8 +862,8 @@ function loadTrackTuningSettings () {
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return defaults;
     return {
-      trackDirSpeed: typeof parsed.trackDirSpeed === 'number' ? Math.max(0.002, Math.min(0.35, parsed.trackDirSpeed)) : defaults.trackDirSpeed,
-      trackZoomSpeed: typeof parsed.trackZoomSpeed === 'number' ? Math.max(0.002, Math.min(0.35, parsed.trackZoomSpeed)) : defaults.trackZoomSpeed,
+      trackDirSpeed: typeof parsed.trackDirSpeed === 'number' ? Math.max(TRACK_SPEED_MIN, Math.min(TRACK_SPEED_MAX, parsed.trackDirSpeed)) : defaults.trackDirSpeed,
+      trackZoomSpeed: typeof parsed.trackZoomSpeed === 'number' ? Math.max(TRACK_SPEED_MIN, Math.min(TRACK_SPEED_MAX, parsed.trackZoomSpeed)) : defaults.trackZoomSpeed,
       trackZoomDeadband: typeof parsed.trackZoomDeadband === 'number' ? Math.max(0, Math.min(30, parsed.trackZoomDeadband)) : defaults.trackZoomDeadband,
       trackPosDeadband: typeof parsed.trackPosDeadband === 'number' ? Math.max(0, Math.min(15, parsed.trackPosDeadband)) : defaults.trackPosDeadband
     };
@@ -1438,9 +1441,28 @@ export default {
         // ignore storage errors
       }
     },
+    speedToSlider(val) {
+      const clamped = Math.max(TRACK_SPEED_MIN, Math.min(TRACK_SPEED_MAX, Number(val) || TRACK_SPEED_MIN));
+      const ratio = TRACK_SPEED_MAX / TRACK_SPEED_MIN;
+      return Math.round((Math.log(clamped / TRACK_SPEED_MIN) / Math.log(ratio)) * 100);
+    },
+    sliderToSpeed(sliderVal) {
+      const t = Math.max(0, Math.min(100, Number(sliderVal) || 0)) / 100;
+      const ratio = TRACK_SPEED_MAX / TRACK_SPEED_MIN;
+      const v = TRACK_SPEED_MIN * Math.pow(ratio, t);
+      return Math.round(v * 10000) / 10000;
+    },
+    onTrackDirSpeedSlider(sliderVal) {
+      this.trackDirSpeed = this.sliderToSpeed(sliderVal);
+      this.saveTrackTuningSettings();
+    },
+    onTrackZoomSpeedSlider(sliderVal) {
+      this.trackZoomSpeed = this.sliderToSpeed(sliderVal);
+      this.saveTrackTuningSettings();
+    },
     resetTrackTuning() {
-      this.trackDirSpeed = 0.10;
-      this.trackZoomSpeed = 0.08;
+      this.trackDirSpeed = 0.008;
+      this.trackZoomSpeed = 0.006;
       this.trackZoomDeadband = 8;
       this.trackPosDeadband = 2.5;
       this.modeFillRatios = { ...DEFAULT_MODE_FILL_RATIOS };
@@ -4860,7 +4882,7 @@ export default {
 .fun-track-tuning-reset:hover { border-color: #38bdf8; color: #fff; }
 .fun-track-tuning-row {
   display: grid;
-  grid-template-columns: 112px 1fr 44px;
+  grid-template-columns: 112px 1fr 48px;
   align-items: center;
   gap: 6px;
 }
