@@ -81,14 +81,14 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
   // 1. 顔 (face)
   if (mode === 'face') {
     if (parts.faceBox) {
-      return { ...clampBox(parts.faceBox.x1, parts.faceBox.y1, parts.faceBox.x2, parts.faceBox.y2), source: 'yunet-face' }
+      return { ...clampBox(parts.faceBox.x1, parts.faceBox.y1, parts.faceBox.x2, parts.faceBox.y2), source: 'yunet-face', isFallback: false }
     }
     if (nose) {
       const r = tw * 0.22
-      return { ...clampBox(nose.x - r, nose.y - r * 1.15, nose.x + r, nose.y + r * 1.05), source: 'pose-head' }
+      return { ...clampBox(nose.x - r, nose.y - r * 1.15, nose.x + r, nose.y + r * 1.05), source: 'pose-head', isFallback: true }
     }
-    // フォールバック: 人物 Box 上部 26%
-    return { ...clampBox(tb.x1 + tw * 0.22, tb.y1, tb.x2 - tw * 0.22, tb.y1 + th * 0.26), source: 'box-head-fallback' }
+    // フォールバック: 人物 Box 上部 26%（位置追従のみに使用し、ズームは変更しない）
+    return { ...clampBox(tb.x1 + tw * 0.22, tb.y1, tb.x2 - tw * 0.22, tb.y1 + th * 0.26), source: 'box-head-fallback', isFallback: true }
   }
 
   // 2. 口 (mouth)
@@ -101,7 +101,8 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
       const fh = Math.max(0.03, parts.faceBox.y2 - parts.faceBox.y1)
       return {
         ...clampBox(m.x - fw * 0.36, m.y - fh * 0.24, m.x + fw * 0.36, m.y + fh * 0.28),
-        source: 'yunet-mouth'
+        source: 'yunet-mouth',
+        isFallback: false
       }
     }
     if (parts.faceBox) {
@@ -110,16 +111,17 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
       const fh = fb.y2 - fb.y1
       return {
         ...clampBox(fb.x1 + fw * 0.18, fb.y1 + fh * 0.56, fb.x2 - fw * 0.18, fb.y2 + fh * 0.04),
-        source: 'face-lower-fallback'
+        source: 'face-lower-fallback',
+        isFallback: false
       }
     }
-    return { ...clampBox(tb.x1 + tw * 0.28, tb.y1 + th * 0.12, tb.x2 - tw * 0.28, tb.y1 + th * 0.24), source: 'box-mouth-fallback' }
+    return { ...clampBox(tb.x1 + tw * 0.28, tb.y1 + th * 0.12, tb.x2 - tw * 0.28, tb.y1 + th * 0.24), source: 'box-mouth-fallback', isFallback: true }
   }
 
   // 3. バスト (bust)
   if (mode === 'bust') {
     if (parts.bustBox) {
-      return { ...clampBox(parts.bustBox.x1, parts.bustBox.y1, parts.bustBox.x2, parts.bustBox.y2), source: 'onnx-bust' }
+      return { ...clampBox(parts.bustBox.x1, parts.bustBox.y1, parts.bustBox.x2, parts.bustBox.y2), source: 'onnx-bust', isFallback: false }
     }
     if (lSh && rSh) {
       const shMidX = (lSh.x + rSh.x) * 0.5
@@ -128,23 +130,23 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
       const cy = shMidY + shW * 0.45 * cupMul
       const halfW = shW * 0.58
       const halfH = shW * 0.38 * cupMul
-      return { ...clampBox(shMidX - halfW, cy - halfH, shMidX + halfW, cy + halfH), source: 'pose-bust' }
+      return { ...clampBox(shMidX - halfW, cy - halfH, shMidX + halfW, cy + halfH), source: 'pose-bust', isFallback: false }
     }
-    return { ...clampBox(tb.x1 + tw * 0.15, tb.y1 + th * 0.22, tb.x2 - tw * 0.15, tb.y1 + th * 0.48), source: 'box-bust-fallback' }
+    return { ...clampBox(tb.x1 + tw * 0.15, tb.y1 + th * 0.22, tb.x2 - tw * 0.15, tb.y1 + th * 0.48), source: 'box-bust-fallback', isFallback: true }
   }
 
   // 4. Vゾーン (vzone)
   if (mode === 'vzone') {
     if (parts.vzoneBox) {
-      return { ...clampBox(parts.vzoneBox.x1, parts.vzoneBox.y1, parts.vzoneBox.x2, parts.vzoneBox.y2), source: 'onnx-vzone' }
+      return { ...clampBox(parts.vzoneBox.x1, parts.vzoneBox.y1, parts.vzoneBox.x2, parts.vzoneBox.y2), source: 'onnx-vzone', isFallback: false }
     }
     if (lHip && rHip) {
       const hx = (lHip.x + rHip.x) * 0.5
       const hy = (lHip.y + rHip.y) * 0.5
       const hw = Math.max(0.06, Math.hypot(rHip.x - lHip.x, rHip.y - lHip.y))
-      return { ...clampBox(hx - hw * 0.65, hy - hw * 0.45, hx + hw * 0.65, hy + hw * 0.65), source: 'pose-vzone' }
+      return { ...clampBox(hx - hw * 0.65, hy - hw * 0.45, hx + hw * 0.65, hy + hw * 0.65), source: 'pose-vzone', isFallback: false }
     }
-    return { ...clampBox(tb.x1 + tw * 0.2, tb.y1 + th * 0.48, tb.x2 - tw * 0.2, tb.y1 + th * 0.74), source: 'box-vzone-fallback' }
+    return { ...clampBox(tb.x1 + tw * 0.2, tb.y1 + th * 0.48, tb.x2 - tw * 0.2, tb.y1 + th * 0.74), source: 'box-vzone-fallback', isFallback: true }
   }
 
   // 5. トルソー (torso)
@@ -154,8 +156,8 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
       pts.push({ x: parts.bustBox.x1, y: parts.bustBox.y1 }, { x: parts.bustBox.x2, y: parts.bustBox.y2 })
     }
     const b = boundingBoxOfPoints(pts, 0.16, 0.14)
-    if (b) return { ...b, source: 'pose-torso' }
-    return { ...clampBox(tb.x1 + tw * 0.1, tb.y1 + th * 0.18, tb.x2 - tw * 0.1, tb.y1 + th * 0.66), source: 'box-torso-fallback' }
+    if (b) return { ...b, source: 'pose-torso', isFallback: false }
+    return { ...clampBox(tb.x1 + tw * 0.1, tb.y1 + th * 0.18, tb.x2 - tw * 0.1, tb.y1 + th * 0.66), source: 'box-torso-fallback', isFallback: true }
   }
 
   // 6. バストトップ / バストアップ (busttop)
@@ -169,8 +171,8 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
       if (nose) pts.push({ x: nose.x, y: Math.max(0.01, nose.y - shW * 0.48) })
     }
     const b = boundingBoxOfPoints(pts, 0.14, 0.10)
-    if (b) return { ...b, source: 'pose-busttop' }
-    return { ...clampBox(tb.x1 + tw * 0.08, tb.y1, tb.x2 - tw * 0.08, tb.y1 + th * 0.50), source: 'box-busttop-fallback' }
+    if (b) return { ...b, source: 'pose-busttop', isFallback: false }
+    return { ...clampBox(tb.x1 + tw * 0.08, tb.y1, tb.x2 - tw * 0.08, tb.y1 + th * 0.50), source: 'box-busttop-fallback', isFallback: true }
   }
 
   // 7. 上半身 (upper)
@@ -181,8 +183,8 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
       pts.push({ x: nose.x, y: Math.max(0.01, nose.y - shW * 0.5) })
     }
     const b = boundingBoxOfPoints(pts, 0.12, 0.08)
-    if (b) return { ...b, source: 'pose-upper' }
-    return { ...clampBox(tb.x1 + tw * 0.04, tb.y1, tb.x2 - tw * 0.04, tb.y1 + th * 0.68), source: 'box-upper-fallback' }
+    if (b) return { ...b, source: 'pose-upper', isFallback: false }
+    return { ...clampBox(tb.x1 + tw * 0.04, tb.y1, tb.x2 - tw * 0.04, tb.y1 + th * 0.68), source: 'box-upper-fallback', isFallback: true }
   }
 
   // 8. 全身 (body)

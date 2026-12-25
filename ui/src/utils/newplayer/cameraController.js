@@ -76,23 +76,26 @@ export class CameraController {
     const rawBaseFov = Math.max(8, Math.min(150, Math.max(reqFovV, reqFovHGuard)))
 
     // 自動ズームのヒステリシス付き不感帯：
-    // ・zoomTriggerRatio 以内の微小な検出ブレは無視
-    // ・閾値を超えて被写体距離が変わったら、目標値との差が settle 未満に収束するまでしっかり追従
+    // ・全身以外の部位モードで部位未検出フォールバック（isFallback）になった場合は、
+    //   人物全体の高さでズームが暴れないよう、直前の実部位ズーム (stableBaseFov) を維持する
     const trigger = Math.max(0, Number(this.zoomTriggerRatio) || 0)
     const settle = trigger * 0.3
-    if (this.stableBaseFov == null || trigger <= 0.001) {
-      this.stableBaseFov = rawBaseFov
-      this.isAutoZooming = false
-    } else {
-      const relDiff = Math.abs(rawBaseFov - this.stableBaseFov) / Math.max(10, this.stableBaseFov)
-      if (!this.isAutoZooming && relDiff > trigger) {
-        this.isAutoZooming = true
-      }
-      if (this.isAutoZooming) {
-        this.stableBaseFov += (rawBaseFov - this.stableBaseFov) * 0.18
-        const afterDiff = Math.abs(rawBaseFov - this.stableBaseFov) / Math.max(10, this.stableBaseFov)
-        if (afterDiff <= settle) {
-          this.isAutoZooming = false
+    const holdZoomForFallback = Boolean(region.isFallback) && this.stableBaseFov != null
+    if (!holdZoomForFallback) {
+      if (this.stableBaseFov == null || trigger <= 0.001) {
+        this.stableBaseFov = rawBaseFov
+        this.isAutoZooming = false
+      } else {
+        const relDiff = Math.abs(rawBaseFov - this.stableBaseFov) / Math.max(10, this.stableBaseFov)
+        if (!this.isAutoZooming && relDiff > trigger) {
+          this.isAutoZooming = true
+        }
+        if (this.isAutoZooming) {
+          this.stableBaseFov += (rawBaseFov - this.stableBaseFov) * 0.18
+          const afterDiff = Math.abs(rawBaseFov - this.stableBaseFov) / Math.max(10, this.stableBaseFov)
+          if (afterDiff <= settle) {
+            this.isAutoZooming = false
+          }
         }
       }
     }

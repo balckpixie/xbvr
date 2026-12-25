@@ -3232,12 +3232,13 @@ export default {
         return this.buildFaceAnchoredRegion(pk, confirmed, nowMs);
       }
       const cache = this.panePartCache && this.panePartCache[pk];
-      const parts = (
+      const hasValidCache = Boolean(
         cache &&
         cache.trackId === confirmed.id &&
         cache.mode === mode &&
-        (nowMs - cache.at) < 1600
-      ) ? cache.parts : {};
+        (nowMs - cache.at) < 2500
+      );
+      const parts = hasValidCache ? cache.parts : {};
       const region = computeFrameRegion(mode, confirmed, parts, { cupSize: this.actorCupSize });
       return region || this.buildFaceAnchoredRegion(pk, confirmed, nowMs);
     },
@@ -3248,7 +3249,7 @@ export default {
       if (!this.panePartBusy) this.panePartBusy = { left: false, right: false };
       if (this.panePartBusy[pk]) return;
       const prev = this.panePartCache && this.panePartCache[pk];
-      if (prev && prev.trackId === confirmed.id && prev.mode === mode && (nowMs - prev.at) < 220) return;
+      if (prev && prev.trackId === confirmed.id && prev.mode === mode && (nowMs - (prev.lastTriedAt || prev.at)) < 220) return;
 
       this.panePartBusy[pk] = true;
       try {
@@ -3260,21 +3261,61 @@ export default {
         if (this.isComponentDestroyed) return;
         const tDone = performance.now();
         if (!this.panePartCache) this.panePartCache = { left: null, right: null };
-        this.panePartCache[pk] = {
-          trackId: confirmed.id,
-          mode,
-          parts: parts || {},
-          at: tDone
-        };
-        if (parts && parts.faceBox) {
-          if (!this.paneFaceAnchor) this.paneFaceAnchor = { left: null, right: null };
-          this.paneFaceAnchor[pk] = {
+
+        // モードに対応する実部位が検出できたか判定（未検出の空結果で直前の有効部位を上書きしない）
+        const hasDetectedPart = Boolean(
+          parts && (
+            ((mode === 'face' || mode === 'mouth') && parts.faceBox) ||
+            ((mode === 'bust' || mode === 'busttop' || mode === 'torso') && (parts.bustBox || parts.poseLandmarks)) ||
+            (mode === 'vzone' && (parts.vzoneBox || parts.poseLandmarks)) ||
+            (mode === 'upper' && parts.poseLandmarks)
+          )
+        );
+
+        if (hasDetectedPart) {
+          // 同一人物・同一モードで直前の faceBox がある場合は軽く平滑化して1フレームの検出ブレを抑制
+          const mergedParts = { ...parts };
+          if (
+            prev &&
+            prev.trackId === confirmed.id &&
+            prev.mode === mode &&
+            prev.parts &&
+            prev.parts.faceBox &&
+            mergedParts.faceBox &&
+            (tDone - prev.at) < 900
+          ) {
+            const a = 0.55;
+            const pb = prev.parts.faceBox;
+            const nb = mergedParts.faceBox;
+            mergedParts.faceBox = {
+              ...nb,
+              x1: pb.x1 + (nb.x1 - pb.x1) * a,
+              y1: pb.y1 + (nb.y1 - pb.y1) * a,
+              x2: pb.x2 + (nb.x2 - pb.x2) * a,
+              y2: pb.y2 + (nb.y2 - pb.y2) * a
+            };
+          }
+          this.panePartCache[pk] = {
             trackId: confirmed.id,
-            cx: (parts.faceBox.x1 + parts.faceBox.x2) * 0.5,
-            cy: (parts.faceBox.y1 + parts.faceBox.y2) * 0.5,
-            at: tDone
+            mode,
+            parts: mergedParts,
+            at: tDone,
+            lastTriedAt: tDone
           };
+          if (mergedParts.faceBox) {
+            if (!this.paneFaceAnchor) this.paneFaceAnchor = { left: null, right: null };
+            this.paneFaceAnchor[pk] = {
+              trackId: confirmed.id,
+              cx: (mergedParts.faceBox.x1 + mergedParts.faceBox.x2) * 0.5,
+              cy: (mergedParts.faceBox.y1 + mergedParts.faceBox.y2) * 0.5,
+              at: tDone
+            };
+          }
+        } else if (prev && prev.trackId === confirmed.id && prev.mode === mode) {
+          // 1フレーム取りこぼしても直前の有効部位を保持し、全身Boxフォールバックへの急変を防ぐ
+          prev.lastTriedAt = tDone;
         }
+
         const tm = this.paneTargets && this.paneTargets[pk];
         if (tm && tm.targetTrackId === confirmed.id && tm.state === TRACK_STATE.TRACKING && this.paneTrackMode[pk] === mode) {
           this.paneTargetRegion[pk] = this.computePaneTargetRegion(pk, confirmed, tDone);
