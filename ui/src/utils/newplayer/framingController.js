@@ -153,34 +153,48 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
   if (mode === 'torso') {
     const pts = []
     if (parts.bustBox) {
-      pts.push({ x: parts.bustBox.x1, y: parts.bustBox.y1 }, { x: parts.bustBox.x2, y: parts.bustBox.y2 })
+      const bh = Math.max(0.04, parts.bustBox.y2 - parts.bustBox.y1)
+      // バスト検出時は肩まで広げすぎず、バスト上端に少し余裕を持たせることで中心が上へ寄るのを防ぐ
+      pts.push(
+        { x: parts.bustBox.x1, y: Math.max(tb.y1, parts.bustBox.y1 - bh * 0.22) },
+        { x: parts.bustBox.x2, y: parts.bustBox.y2 }
+      )
+    } else {
+      if (lSh) pts.push(lSh)
+      if (rSh) pts.push(rSh)
     }
     if (parts.vzoneBox) {
-      pts.push({ x: parts.vzoneBox.x1, y: parts.vzoneBox.y1 }, { x: parts.vzoneBox.x2, y: parts.vzoneBox.y2 })
-    }
-    if (lSh) pts.push(lSh)
-    if (rSh) pts.push(rSh)
-    if (!parts.vzoneBox) {
-      if (lHip) pts.push(lHip)
-      if (rHip) pts.push(rHip)
+      const vh = Math.max(0.04, parts.vzoneBox.y2 - parts.vzoneBox.y1)
+      // Vゾーン下端に余裕を持たせて下方向へ拡張（下端が見切れず中心も適正位置へ）
+      pts.push(
+        { x: parts.vzoneBox.x1, y: parts.vzoneBox.y1 },
+        { x: parts.vzoneBox.x2, y: Math.min(tb.y2, parts.vzoneBox.y2 + vh * 0.38) }
+      )
+    } else if (lHip || rHip) {
+      const hipY = (lHip && rHip) ? ((lHip.y + rHip.y) * 0.5) : (lHip ? lHip.y : rHip.y)
+      const topRefY = parts.bustBox ? parts.bustBox.y1 : ((lSh && rSh) ? (lSh.y + rSh.y) * 0.5 : tb.y1 + th * 0.2)
+      const spanY = Math.max(0.10, hipY - topRefY)
+      // 骨格の腰(hip)はVゾーンより上にあるため下端を下方へ補正
+      if (lHip) pts.push({ x: lHip.x, y: Math.min(tb.y2, lHip.y + spanY * 0.26) })
+      if (rHip) pts.push({ x: rHip.x, y: Math.min(tb.y2, rHip.y + spanY * 0.26) })
     }
     // バストまたはVゾーンの片方＋骨格が不足している場合は相方を推定補完して上下バランスを保つ
     if (parts.vzoneBox && !parts.bustBox && !lSh && !rSh) {
       const vw = Math.max(0.05, parts.vzoneBox.x2 - parts.vzoneBox.x1)
       const vh = Math.max(0.05, parts.vzoneBox.y2 - parts.vzoneBox.y1)
       const vcx = (parts.vzoneBox.x1 + parts.vzoneBox.x2) * 0.5
-      pts.push({ x: vcx - vw * 0.75, y: Math.max(tb.y1, parts.vzoneBox.y1 - vh * 2.1) })
-      pts.push({ x: vcx + vw * 0.75, y: Math.max(tb.y1, parts.vzoneBox.y1 - vh * 2.1) })
+      pts.push({ x: vcx - vw * 0.75, y: Math.max(tb.y1, parts.vzoneBox.y1 - vh * 1.95) })
+      pts.push({ x: vcx + vw * 0.75, y: Math.max(tb.y1, parts.vzoneBox.y1 - vh * 1.95) })
     } else if (parts.bustBox && !parts.vzoneBox && !lHip && !rHip) {
       const bw = Math.max(0.06, parts.bustBox.x2 - parts.bustBox.x1)
       const bh = Math.max(0.05, parts.bustBox.y2 - parts.bustBox.y1)
       const bcx = (parts.bustBox.x1 + parts.bustBox.x2) * 0.5
-      pts.push({ x: bcx - bw * 0.5, y: Math.min(tb.y2, parts.bustBox.y2 + bh * 1.9) })
-      pts.push({ x: bcx + bw * 0.5, y: Math.min(tb.y2, parts.bustBox.y2 + bh * 1.9) })
+      pts.push({ x: bcx - bw * 0.5, y: Math.min(tb.y2, parts.bustBox.y2 + bh * 2.15) })
+      pts.push({ x: bcx + bw * 0.5, y: Math.min(tb.y2, parts.bustBox.y2 + bh * 2.15) })
     }
-    const b = boundingBoxOfPoints(pts, 0.14, 0.10)
+    const b = boundingBoxOfPoints(pts, 0.14, 0.08)
     if (b) return { ...b, source: parts.vzoneBox ? 'onnx-pose-torso' : 'pose-torso', isFallback: false }
-    return { ...clampBox(tb.x1 + tw * 0.1, tb.y1 + th * 0.18, tb.x2 - tw * 0.1, tb.y1 + th * 0.66), source: 'box-torso-fallback', isFallback: true }
+    return { ...clampBox(tb.x1 + tw * 0.1, tb.y1 + th * 0.22, tb.x2 - tw * 0.1, tb.y1 + th * 0.72), source: 'box-torso-fallback', isFallback: true }
   }
 
   // 6. バストトップ / バストアップ (busttop)
@@ -202,10 +216,17 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
   if (mode === 'upper') {
     const pts = [nose, lEye, rEye, lSh, rSh]
     if (parts.vzoneBox) {
-      pts.push({ x: parts.vzoneBox.x1, y: parts.vzoneBox.y1 }, { x: parts.vzoneBox.x2, y: parts.vzoneBox.y2 })
-    } else {
-      if (lHip) pts.push(lHip)
-      if (rHip) pts.push(rHip)
+      const vh = Math.max(0.04, parts.vzoneBox.y2 - parts.vzoneBox.y1)
+      pts.push(
+        { x: parts.vzoneBox.x1, y: parts.vzoneBox.y1 },
+        { x: parts.vzoneBox.x2, y: Math.min(tb.y2, parts.vzoneBox.y2 + vh * 0.25) }
+      )
+    } else if (lHip || rHip) {
+      const hipY = (lHip && rHip) ? ((lHip.y + rHip.y) * 0.5) : (lHip ? lHip.y : rHip.y)
+      const topRefY = (lSh && rSh) ? (lSh.y + rSh.y) * 0.5 : tb.y1 + th * 0.2
+      const spanY = Math.max(0.10, hipY - topRefY)
+      if (lHip) pts.push({ x: lHip.x, y: Math.min(tb.y2, lHip.y + spanY * 0.22) })
+      if (rHip) pts.push({ x: rHip.x, y: Math.min(tb.y2, rHip.y + spanY * 0.22) })
     }
     if (nose && lSh && rSh) {
       const shW = Math.max(0.06, Math.hypot(rSh.x - lSh.x, rSh.y - lSh.y))
