@@ -30,6 +30,7 @@ export class CameraController {
     this.stableBaseFov = null
     this.isAutoZooming = false
     this.clampedAtBoundary = false
+    this.modeBoostUntil = 0
   }
 
   reset () {
@@ -41,6 +42,18 @@ export class CameraController {
     this.stableBaseFov = null
     this.isAutoZooming = false
     this.clampedAtBoundary = false
+    this.modeBoostUntil = 0
+  }
+
+  /**
+   * 追従モード切替直後の一定時間、ズーム・移動スピード制限と不感帯を一時解放する。
+   */
+  triggerModeSwitchBoost (durationMs = 1400) {
+    this.stableBaseFov = null
+    this.stableAngles = null
+    this.isAutoZooming = false
+    this.isAutoPanning = false
+    this.modeBoostUntil = performance.now() + durationMs
   }
 
   /**
@@ -76,13 +89,15 @@ export class CameraController {
     const rawBaseFov = Math.max(8, Math.min(150, Math.max(reqFovV, reqFovHGuard)))
 
     // 自動ズームのヒステリシス付き不感帯：
+    // ・モード切替ブースト中は不感帯をスキップし、新モードの倍率へ素早く移行する
     // ・全身以外の部位モードで部位未検出フォールバック（isFallback）になった場合は、
     //   人物全体の高さでズームが暴れないよう、直前の実部位ズーム (stableBaseFov) を維持する
+    const inModeBoost = performance.now() < (this.modeBoostUntil || 0)
     const trigger = Math.max(0, Number(this.zoomTriggerRatio) || 0)
     const settle = trigger * 0.3
     const holdZoomForFallback = Boolean(region.isFallback) && this.stableBaseFov != null
     if (!holdZoomForFallback) {
-      if (this.stableBaseFov == null || trigger <= 0.001) {
+      if (this.stableBaseFov == null || trigger <= 0.001 || inModeBoost) {
         this.stableBaseFov = rawBaseFov
         this.isAutoZooming = false
       } else {
@@ -187,10 +202,15 @@ export class CameraController {
   applySmoothing (camera, controls, dtSec = 0.016, fastZoom = false) {
     if (!this.targetAngles || !camera || !controls) return false
 
+    const inModeBoost = performance.now() < (this.modeBoostUntil || 0)
+    const effDirSmooth = inModeBoost ? Math.max(this.dirSmooth, 0.20) : this.dirSmooth
+    const effDistSmooth = inModeBoost ? Math.max(this.distSmooth, 0.22) : this.distSmooth
+    const effFovSmooth = inModeBoost ? Math.max(this.fovSmooth, 0.22) : this.fovSmooth
+
     const frameScale = Math.min(2.5, Math.max(0.3, dtSec / 0.016))
-    const dirAlpha = 1 - Math.pow(1 - this.dirSmooth, frameScale)
-    const distAlpha = fastZoom ? 0.45 : (1 - Math.pow(1 - this.distSmooth, frameScale))
-    const fovAlpha = fastZoom ? 0.45 : (1 - Math.pow(1 - this.fovSmooth, frameScale))
+    const dirAlpha = 1 - Math.pow(1 - effDirSmooth, frameScale)
+    const distAlpha = fastZoom ? 0.45 : (1 - Math.pow(1 - effDistSmooth, frameScale))
+    const fovAlpha = fastZoom ? 0.45 : (1 - Math.pow(1 - effFovSmooth, frameScale))
 
     const offset = camera.position.clone().sub(controls.target)
     const sph = new THREE.Spherical().setFromVector3(offset)

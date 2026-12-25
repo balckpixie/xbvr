@@ -1511,8 +1511,7 @@ export default {
       }
       if (this.paneTrackZoomScale) this.paneTrackZoomScale[pk] = 1.0;
       if (this.paneCamCtrl && this.paneCamCtrl[pk]) {
-        this.paneCamCtrl[pk].stableBaseFov = null;
-        this.paneCamCtrl[pk].stableAngles = null;
+        this.paneCamCtrl[pk].triggerModeSwitchBoost(1400);
       }
 
       if (!this.isPersonDetEnabled) {
