@@ -13,7 +13,7 @@
       <!-- Step 1: VRビューポート上の3D投影人物検出枠オーバーレイ -->
       <canvas v-show="viewMode === 'vr' && isPersonDetEnabled && showDetOverlay" ref="detOverlayCanvas" class="fun-det-overlay"></canvas>
 
-      <!-- Step 1: 人物検出ステータス & 診断チップ（左上） -->
+      <!-- Step 1: 人物検出ステータス（左上） -->
       <div
         v-if="viewMode === 'vr' && isPersonDetEnabled"
         class="fun-det-hud"
@@ -21,30 +21,159 @@
         @pointerdown.stop
         @click.stop
       >
-        <div class="fun-det-chip">
-          <button
-            type="button"
-            class="fun-det-mini-toggle"
-            :class="{ 'is-active': showTrackTuning }"
-            title="追従スピード・不感帯（遊び）・デバッグ設定を調整"
-            @click.stop="showTrackTuning = !showTrackTuning"
+        <!-- Step 3: ペイン別 追従状態ピル (TRACKING / RECONFIRMING / LOST / MANUAL_VIEW) -->
+        <div class="fun-state-row">
+          <div
+            v-for="paneKey in (doubleAngle ? ['left', 'right'] : ['left'])"
+            :key="`fun-st-${paneKey}`"
+            class="fun-state-pill"
+            :class="[
+              `is-${(paneTrackState[paneKey] || 'UNSELECTED').toLowerCase()}`,
+              { 'is-selected': doubleAngle && activePane === paneKey }
+            ]"
+            @click.stop="setActivePane(paneKey)"
           >
-            追従設定
-          </button>
+            <span class="fun-state-dot"></span>
+            <span v-if="doubleAngle" class="fun-state-pane">{{ paneKey === 'left' ? 'L' : 'R' }}</span>
+            <span class="fun-state-mode">[{{ getFunModeLabel(paneTrackMode[paneKey]) }}]</span>
+            <span>{{ getFunStateLabel(paneTrackState[paneKey]) }}</span>
+            <span v-if="paneTargetLabel[paneKey]" class="fun-state-target">{{ paneTargetLabel[paneKey] }}</span>
+            <span v-if="paneBoundaryClamped[paneKey]" class="fun-state-warn" title="投影境界クランプ中">⚠境界</span>
+            <button
+              v-if="paneTrackState[paneKey] === 'MANUAL_VIEW'"
+              type="button"
+              class="fun-resume-btn"
+              @click.stop="resumeFunTracking(paneKey)"
+            >追従へ戻る</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Step 1: 左眼元映像全体ミニマップ & 追跡統計（左下） -->
+      <div
+        v-if="viewMode === 'vr' && isPersonDetEnabled"
+        v-show="showDetMinimap"
+        class="fun-det-bottom-left"
+        :class="{ 'is-controls-hidden': !uiVisible }"
+        @mousedown.stop
+        @pointerdown.stop
+        @click.stop
+      >
+        <div class="fun-det-minimap-wrap">
+          <div class="fun-det-minimap-title">左眼元映像 (AI解析範囲)</div>
+          <canvas ref="detMinimapCanvas" width="200" height="200" class="fun-det-minimap-canvas"></canvas>
+        </div>
+        <div class="fun-det-chip fun-det-stats-chip">
+          <span class="fun-det-dot"></span>
+          <span>追跡: {{ detTracks.length }}人</span>
+          <span v-if="crowdedTrackCount > 0" class="fun-det-crowd-badge">⚠密集 {{ crowdedTrackCount }}</span>
+          <span v-if="detStatusMsg">{{ detStatusMsg }}</span>
+          <template v-else>
+            <span>{{ detInferMs }}ms</span>
+            <span>{{ detFps }}fps</span>
+          </template>
+        </div>
+      </div>
+
+      <!-- Step 3: 右上 HUD（人物ロックバー + 追従設定/ミニマップアイコン + 設定パネル） -->
+      <div
+        v-if="viewMode === 'vr' && (isPersonDetEnabled || liveTrackThumbs.length >= 1 || castActors.length >= 1)"
+        class="fun-top-right-hud"
+        @mousedown.stop
+        @pointerdown.stop
+        @wheel.stop
+      >
+        <div class="fun-person-lock-bar">
+          <template v-if="liveTrackThumbs.length >= 1">
+            <span class="fun-lock-label">検出</span>
+            <div
+              v-for="opt in liveTrackThumbs"
+              :key="`fun-trk-${opt.trackId}`"
+              class="fun-lock-item"
+            >
+              <button
+                type="button"
+                class="fun-lock-btn"
+                :class="{ 'is-active': opt.isLocked, 'is-cast-match': opt.isCastMatched }"
+                @mouseenter="showFunPersonPreview($event, opt.dataUrl, formatFunTrackPreviewLabel(opt))"
+                @mouseleave="funPersonPreview = null"
+                @click.stop="selectFunTrackById(opt.trackId)"
+              >
+                <img :src="opt.dataUrl" :alt="`ID#${opt.trackId}`" />
+              </button>
+              <span
+                v-if="activePaneHasRefs"
+                class="fun-lock-sim"
+                :class="{ 'is-match': opt.isCastMatched || opt.isLocked }"
+              >
+                {{ opt.similarity != null ? `${Math.round(opt.similarity * 100)}%` : '--%' }}
+              </span>
+            </div>
+          </template>
+
+          <template v-if="castActors.length >= 1">
+            <span v-if="liveTrackThumbs.length >= 1" class="fun-lock-sep"></span>
+            <span class="fun-lock-label">出演</span>
+            <button
+              v-for="ca in castActors"
+              :key="`fun-cast-${ca.id}`"
+              type="button"
+              class="fun-lock-btn is-cast"
+              :class="{
+                'is-active': activePaneLockedCastId === ca.id,
+                'is-loading': castLockLoading && activePaneLockedCastId === ca.id
+              }"
+              @mouseenter="showFunPersonPreview($event, formatCastImageURL(ca.face_image_url || ca.image_url), ca.name)"
+              @mouseleave="funPersonPreview = null"
+              @click.stop="selectFunCastActor(ca)"
+            >
+              <img
+                :src="formatCastImageURL(ca.face_image_url || ca.image_url)"
+                :alt="ca.name"
+                @error="$event.target.src = '/ui/images/blank_female_profile.png'"
+              />
+            </button>
+          </template>
+
           <button
+            v-if="paneTrackState[activePane] !== 'UNSELECTED'"
             type="button"
-            class="fun-det-mini-toggle"
-            :class="{ 'is-active': showDetMinimap }"
-            title="左下ミニマップの表示/非表示"
-            @click.stop="showDetMinimap = !showDetMinimap"
-          >
-            ミニマップ
-          </button>
+            class="fun-lock-clear"
+            title="追従対象を解除"
+            @click.stop="clearFunTarget(activePane)"
+          >×</button>
+
+          <template v-if="isPersonDetEnabled">
+            <span
+              v-if="liveTrackThumbs.length >= 1 || castActors.length >= 1 || paneTrackState[activePane] !== 'UNSELECTED'"
+              class="fun-lock-sep"
+            ></span>
+            <button
+              type="button"
+              class="fun-lock-icon-btn"
+              :class="{ 'is-active': showTrackTuning }"
+              title="追従設定"
+              aria-label="追従設定"
+              @click.stop="showTrackTuning = !showTrackTuning"
+            >
+              <span class="material-icons">tune</span>
+            </button>
+            <button
+              type="button"
+              class="fun-lock-icon-btn"
+              :class="{ 'is-active': showDetMinimap }"
+              title="ミニマップ表示/非表示"
+              aria-label="ミニマップ表示/非表示"
+              @click.stop="showDetMinimap = !showDetMinimap"
+            >
+              <span class="material-icons">map</span>
+            </button>
+          </template>
         </div>
 
         <!-- 追従パラメータ調整パネル（スピード・遊び/不感帯・操作） -->
         <div
-          v-if="showTrackTuning"
+          v-if="isPersonDetEnabled && showTrackTuning"
           class="fun-track-tuning-panel"
           @mousedown.stop
           @pointerdown.stop
@@ -172,126 +301,6 @@
             </label>
           </div>
         </div>
-
-        <!-- Step 3: ペイン別 追従状態ピル (TRACKING / RECONFIRMING / LOST / MANUAL_VIEW) -->
-        <div class="fun-state-row">
-          <div
-            v-for="paneKey in (doubleAngle ? ['left', 'right'] : ['left'])"
-            :key="`fun-st-${paneKey}`"
-            class="fun-state-pill"
-            :class="[
-              `is-${(paneTrackState[paneKey] || 'UNSELECTED').toLowerCase()}`,
-              { 'is-selected': doubleAngle && activePane === paneKey }
-            ]"
-            @click.stop="setActivePane(paneKey)"
-          >
-            <span class="fun-state-dot"></span>
-            <span v-if="doubleAngle" class="fun-state-pane">{{ paneKey === 'left' ? 'L' : 'R' }}</span>
-            <span class="fun-state-mode">[{{ getFunModeLabel(paneTrackMode[paneKey]) }}]</span>
-            <span>{{ getFunStateLabel(paneTrackState[paneKey]) }}</span>
-            <span v-if="paneTargetLabel[paneKey]" class="fun-state-target">{{ paneTargetLabel[paneKey] }}</span>
-            <span v-if="paneBoundaryClamped[paneKey]" class="fun-state-warn" title="投影境界クランプ中">⚠境界</span>
-            <button
-              v-if="paneTrackState[paneKey] === 'MANUAL_VIEW'"
-              type="button"
-              class="fun-resume-btn"
-              @click.stop="resumeFunTracking(paneKey)"
-            >追従へ戻る</button>
-          </div>
-        </div>
-      </div>
-
-      <!-- Step 1: 左眼元映像全体ミニマップ & 追跡統計（左下） -->
-      <div
-        v-if="viewMode === 'vr' && isPersonDetEnabled"
-        v-show="showDetMinimap"
-        class="fun-det-bottom-left"
-        @mousedown.stop
-        @pointerdown.stop
-        @click.stop
-      >
-        <div class="fun-det-minimap-wrap">
-          <div class="fun-det-minimap-title">左眼元映像 (AI解析範囲)</div>
-          <canvas ref="detMinimapCanvas" width="200" height="200" class="fun-det-minimap-canvas"></canvas>
-        </div>
-        <div class="fun-det-chip fun-det-stats-chip">
-          <span class="fun-det-dot"></span>
-          <span>追跡: {{ detTracks.length }}人</span>
-          <span v-if="crowdedTrackCount > 0" class="fun-det-crowd-badge">⚠密集 {{ crowdedTrackCount }}</span>
-          <span v-if="detStatusMsg">{{ detStatusMsg }}</span>
-          <template v-else>
-            <span>{{ detInferMs }}ms</span>
-            <span>{{ detFps }}fps</span>
-          </template>
-        </div>
-      </div>
-
-      <!-- Step 3: 右上 人物ロックバー（検出トラック顔 + 登録出演者） -->
-      <div
-        v-if="viewMode === 'vr' && (liveTrackThumbs.length >= 1 || castActors.length >= 1)"
-        class="fun-person-lock-bar"
-        @mousedown.stop
-        @pointerdown.stop
-        @wheel.stop
-      >
-        <template v-if="liveTrackThumbs.length >= 1">
-          <span class="fun-lock-label">検出</span>
-          <div
-            v-for="opt in liveTrackThumbs"
-            :key="`fun-trk-${opt.trackId}`"
-            class="fun-lock-item"
-          >
-            <button
-              type="button"
-              class="fun-lock-btn"
-              :class="{ 'is-active': opt.isLocked, 'is-cast-match': opt.isCastMatched }"
-              @mouseenter="showFunPersonPreview($event, opt.dataUrl, formatFunTrackPreviewLabel(opt))"
-              @mouseleave="funPersonPreview = null"
-              @click.stop="selectFunTrackById(opt.trackId)"
-            >
-              <img :src="opt.dataUrl" :alt="`ID#${opt.trackId}`" />
-            </button>
-            <span
-              v-if="activePaneHasRefs"
-              class="fun-lock-sim"
-              :class="{ 'is-match': opt.isCastMatched || opt.isLocked }"
-            >
-              {{ opt.similarity != null ? `${Math.round(opt.similarity * 100)}%` : '--%' }}
-            </span>
-          </div>
-        </template>
-
-        <template v-if="castActors.length >= 1">
-          <span v-if="liveTrackThumbs.length >= 1" class="fun-lock-sep"></span>
-          <span class="fun-lock-label">出演</span>
-          <button
-            v-for="ca in castActors"
-            :key="`fun-cast-${ca.id}`"
-            type="button"
-            class="fun-lock-btn is-cast"
-            :class="{
-              'is-active': activePaneLockedCastId === ca.id,
-              'is-loading': castLockLoading && activePaneLockedCastId === ca.id
-            }"
-            @mouseenter="showFunPersonPreview($event, formatCastImageURL(ca.face_image_url || ca.image_url), ca.name)"
-            @mouseleave="funPersonPreview = null"
-            @click.stop="selectFunCastActor(ca)"
-          >
-            <img
-              :src="formatCastImageURL(ca.face_image_url || ca.image_url)"
-              :alt="ca.name"
-              @error="$event.target.src = '/ui/images/blank_female_profile.png'"
-            />
-          </button>
-        </template>
-
-        <button
-          v-if="paneTrackState[activePane] !== 'UNSELECTED'"
-          type="button"
-          class="fun-lock-clear"
-          title="追従対象を解除"
-          @click.stop="clearFunTarget(activePane)"
-        >×</button>
       </div>
 
       <!-- Step 3: ホバー拡大プレビュー -->
@@ -4787,6 +4796,11 @@ export default {
   align-items: flex-start;
   gap: 5px;
   pointer-events: none;
+  transition: bottom 0.35s ease;
+}
+
+.fun-det-bottom-left.is-controls-hidden {
+  bottom: 10px;
 }
 
 .fun-det-stats-chip {
@@ -4858,11 +4872,19 @@ export default {
   cursor: pointer;
 }
 
-.fun-person-lock-bar {
+.fun-top-right-hud {
   position: absolute;
   top: 10px;
   right: 10px;
   z-index: 15;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.fun-person-lock-bar {
   display: flex;
   align-items: center;
   gap: 5px;
@@ -4871,6 +4893,35 @@ export default {
   background: rgba(15, 23, 42, 0.85);
   border: 1px solid rgba(148, 163, 184, 0.45);
   backdrop-filter: blur(6px);
+  pointer-events: auto;
+}
+
+.fun-lock-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  background: rgba(30, 41, 59, 0.9);
+  color: #cbd5e1;
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+}
+.fun-lock-icon-btn:hover {
+  border-color: #38bdf8;
+  color: #e0f2fe;
+}
+.fun-lock-icon-btn.is-active {
+  border-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.22);
+  color: #7dd3fc;
+}
+.fun-lock-icon-btn .material-icons {
+  font-size: 17px;
+  line-height: 1;
 }
 
 .fun-lock-label { font-size: 10px; font-weight: 700; color: #cbd5e1; }
