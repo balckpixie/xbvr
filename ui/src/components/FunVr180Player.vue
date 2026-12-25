@@ -83,25 +83,25 @@
             <span class="fun-track-tuning-label">追従スピード</span>
             <input
               type="range"
-              min="0.02"
-              max="0.35"
-              step="0.01"
+              min="0.002"
+              max="0.25"
+              step="0.002"
               v-model.number="trackDirSpeed"
               @input="saveTrackTuningSettings"
             />
-            <span class="fun-track-tuning-val">{{ trackDirSpeed.toFixed(2) }}</span>
+            <span class="fun-track-tuning-val">{{ trackDirSpeed.toFixed(3) }}</span>
           </label>
           <label class="fun-track-tuning-row">
             <span class="fun-track-tuning-label">ズームスピード</span>
             <input
               type="range"
-              min="0.02"
-              max="0.35"
-              step="0.01"
+              min="0.002"
+              max="0.25"
+              step="0.002"
               v-model.number="trackZoomSpeed"
               @input="saveTrackTuningSettings"
             />
-            <span class="fun-track-tuning-val">{{ trackZoomSpeed.toFixed(2) }}</span>
+            <span class="fun-track-tuning-val">{{ trackZoomSpeed.toFixed(3) }}</span>
           </label>
           <label class="fun-track-tuning-row">
             <span class="fun-track-tuning-label">遊び：ズーム不感帯</span>
@@ -631,8 +631,8 @@ function loadTrackTuningSettings () {
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return defaults;
     return {
-      trackDirSpeed: typeof parsed.trackDirSpeed === 'number' ? Math.max(0.02, Math.min(0.35, parsed.trackDirSpeed)) : defaults.trackDirSpeed,
-      trackZoomSpeed: typeof parsed.trackZoomSpeed === 'number' ? Math.max(0.02, Math.min(0.35, parsed.trackZoomSpeed)) : defaults.trackZoomSpeed,
+      trackDirSpeed: typeof parsed.trackDirSpeed === 'number' ? Math.max(0.002, Math.min(0.35, parsed.trackDirSpeed)) : defaults.trackDirSpeed,
+      trackZoomSpeed: typeof parsed.trackZoomSpeed === 'number' ? Math.max(0.002, Math.min(0.35, parsed.trackZoomSpeed)) : defaults.trackZoomSpeed,
       trackZoomDeadband: typeof parsed.trackZoomDeadband === 'number' ? Math.max(0, Math.min(30, parsed.trackZoomDeadband)) : defaults.trackZoomDeadband,
       trackPosDeadband: typeof parsed.trackPosDeadband === 'number' ? Math.max(0, Math.min(15, parsed.trackPosDeadband)) : defaults.trackPosDeadband
     };
@@ -4298,7 +4298,7 @@ export default {
 .fun-track-tuning-reset:hover { border-color: #38bdf8; color: #fff; }
 .fun-track-tuning-row {
   display: grid;
-  grid-template-columns: 112px 1fr 38px;
+  grid-template-columns: 112px 1fr 44px;
   align-items: center;
   gap: 6px;
 }
