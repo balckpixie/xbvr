@@ -48,11 +48,141 @@
           </button>
         </div>
 
+        <!-- Step 3: ペイン別 追従状態ピル (TRACKING / RECONFIRMING / LOST / MANUAL_VIEW) -->
+        <div class="fun-state-row">
+          <div
+            v-for="paneKey in (doubleAngle ? ['left', 'right'] : ['left'])"
+            :key="`fun-st-${paneKey}`"
+            class="fun-state-pill"
+            :class="[
+              `is-${(paneTrackState[paneKey] || 'UNSELECTED').toLowerCase()}`,
+              { 'is-selected': doubleAngle && activePane === paneKey }
+            ]"
+            @click.stop="setActivePane(paneKey)"
+          >
+            <span class="fun-state-dot"></span>
+            <span v-if="doubleAngle" class="fun-state-pane">{{ paneKey === 'left' ? 'L' : 'R' }}</span>
+            <span>{{ getFunStateLabel(paneTrackState[paneKey]) }}</span>
+            <span v-if="paneTargetLabel[paneKey]" class="fun-state-target">{{ paneTargetLabel[paneKey] }}</span>
+            <span v-if="paneBoundaryClamped[paneKey]" class="fun-state-warn" title="投影境界クランプ中">⚠境界</span>
+            <button
+              v-if="paneTrackState[paneKey] === 'MANUAL_VIEW'"
+              type="button"
+              class="fun-resume-btn"
+              @click.stop="resumeFunTracking(paneKey)"
+            >追従へ戻る</button>
+          </div>
+        </div>
+
         <!-- Step 1: 左眼元映像全体ミニマップ（画面外の人物検出＆表示視野確認用） -->
         <div v-show="showDetMinimap" class="fun-det-minimap-wrap">
           <div class="fun-det-minimap-title">左眼元映像 (AI解析範囲)</div>
           <canvas ref="detMinimapCanvas" width="200" height="200" class="fun-det-minimap-canvas"></canvas>
         </div>
+      </div>
+
+      <!-- Step 3: 右上 人物ロックバー（検出トラック顔 + 登録出演者） -->
+      <div
+        v-if="viewMode === 'vr' && (liveTrackThumbs.length >= 1 || castActors.length > 1)"
+        class="fun-person-lock-bar"
+        @mousedown.stop
+        @pointerdown.stop
+        @wheel.stop
+      >
+        <template v-if="liveTrackThumbs.length >= 1">
+          <span class="fun-lock-label">検出</span>
+          <div
+            v-for="opt in liveTrackThumbs"
+            :key="`fun-trk-${opt.trackId}`"
+            class="fun-lock-item"
+          >
+            <button
+              type="button"
+              class="fun-lock-btn"
+              :class="{ 'is-active': opt.isLocked, 'is-cast-match': opt.isCastMatched }"
+              @mouseenter="showFunPersonPreview($event, opt.dataUrl, formatFunTrackPreviewLabel(opt))"
+              @mouseleave="funPersonPreview = null"
+              @click.stop="selectFunTrackById(opt.trackId)"
+            >
+              <img :src="opt.dataUrl" :alt="`ID#${opt.trackId}`" />
+            </button>
+            <span
+              v-if="activePaneHasRefs"
+              class="fun-lock-sim"
+              :class="{ 'is-match': opt.isCastMatched || opt.isLocked }"
+            >
+              {{ opt.similarity != null ? `${Math.round(opt.similarity * 100)}%` : '--%' }}
+            </span>
+          </div>
+        </template>
+
+        <template v-if="castActors.length > 1">
+          <span v-if="liveTrackThumbs.length >= 1" class="fun-lock-sep"></span>
+          <span class="fun-lock-label">出演</span>
+          <button
+            v-for="ca in castActors"
+            :key="`fun-cast-${ca.id}`"
+            type="button"
+            class="fun-lock-btn is-cast"
+            :class="{
+              'is-active': activePaneLockedCastId === ca.id,
+              'is-loading': castLockLoading && activePaneLockedCastId === ca.id
+            }"
+            @mouseenter="showFunPersonPreview($event, formatCastImageURL(ca.face_image_url || ca.image_url), ca.name)"
+            @mouseleave="funPersonPreview = null"
+            @click.stop="selectFunCastActor(ca)"
+          >
+            <img
+              :src="formatCastImageURL(ca.face_image_url || ca.image_url)"
+              :alt="ca.name"
+              @error="$event.target.src = '/ui/images/blank_female_profile.png'"
+            />
+          </button>
+        </template>
+
+        <button
+          v-if="paneTrackState[activePane] !== 'UNSELECTED'"
+          type="button"
+          class="fun-lock-clear"
+          title="追従対象を解除"
+          @click.stop="clearFunTarget(activePane)"
+        >×</button>
+      </div>
+
+      <!-- Step 3: ホバー拡大プレビュー -->
+      <div
+        v-if="funPersonPreview"
+        class="fun-person-preview"
+        :style="{ left: `${funPersonPreview.left}px`, top: `${funPersonPreview.top}px` }"
+      >
+        <img
+          :src="funPersonPreview.src"
+          :alt="funPersonPreview.label"
+          @error="$event.target.src = '/ui/images/blank_female_profile.png'"
+        />
+        <div class="fun-person-preview-label">{{ funPersonPreview.label }}</div>
+      </div>
+
+      <!-- Step 3: クリック選択で複数Boxが重なった場合の候補ピッカー -->
+      <div
+        v-if="clickCandidates.length > 1"
+        class="fun-click-picker"
+        :style="{ left: `${clickPickerPos.left}px`, top: `${clickPickerPos.top}px` }"
+        @mousedown.stop
+        @pointerdown.stop
+        @click.stop
+      >
+        <div class="fun-click-picker-title">追従対象を選択</div>
+        <button
+          v-for="cand in clickCandidates"
+          :key="`fcp-${cand.id}`"
+          type="button"
+          class="fun-click-picker-btn"
+          @click="confirmFunClickCandidate(cand)"
+        >
+          ID#{{ cand.id }} (信頼度 {{ Math.round(cand.score * 100) }}%)
+        </button>
+        <button type="button" class="fun-click-picker-cancel" @click="clickCandidates = []">閉じる</button>
       </div>
 
       <!-- シングル/ダブルアングル用の独立操作オーバーレイ + スプリットバー -->
@@ -391,7 +521,16 @@ import { calculateTileHeight, parseThumbnailParams } from '@/utils/thumbnailSpri
 import { FrameExtractor } from '@/utils/newplayer/frameExtractor';
 import { PersonDetector } from '@/utils/newplayer/personDetector';
 import { MultiObjectTracker } from '@/utils/newplayer/tracker';
-import { leftEyeImageToSpherePoint, directionToLeftEyeImage } from '@/utils/newplayer/projectionMapper';
+import { TargetManager, TRACK_STATE } from '@/utils/newplayer/targetManager';
+import { CameraController } from '@/utils/newplayer/cameraController';
+import { leftEyeImageToSpherePoint, directionToLeftEyeImage, raycastClickToLeftEyeImage } from '@/utils/newplayer/projectionMapper';
+import { detectFacesWithYuNet } from '@/utils/yunetDetector';
+import {
+  extractFaceRecEmbedding,
+  extractFaceRecEmbeddingFromImage,
+  getCachedActorFaceEmbeddings,
+  setCachedActorFaceEmbeddings
+} from '@/utils/faceRecognizer';
 
 const TRACK_COLORS = ['#22c55e', '#38bdf8', '#f59e0b', '#f472b6', '#a78bfa', '#84cc16', '#fb923c', '#2dd4bf'];
 
@@ -520,7 +659,7 @@ export default {
         width: '160px',
         height: '90px'
       },
-      // Step 1/2: 左眼元映像抽出 + 人物検出 + MOT (ByteTrack) 状態 (デフォルト OFF)
+      // Step 1/2/3: 左眼元映像抽出 + 人物検出 + MOT + TargetManager + CameraController
       isPersonDetEnabled: false,
       showDetMinimap: true,
       detPersonBoxes: [],
@@ -528,7 +667,26 @@ export default {
       detInferMs: 0,
       detFps: 0,
       detIntervalMs: 260,
-      detStatusMsg: ''
+      detStatusMsg: '',
+      paneTrackState: {
+        left: TRACK_STATE.UNSELECTED,
+        right: TRACK_STATE.UNSELECTED
+      },
+      paneTargetLabel: {
+        left: '',
+        right: ''
+      },
+      paneBoundaryClamped: {
+        left: false,
+        right: false
+      },
+      liveTrackThumbs: [],
+      castLockLoading: false,
+      funPersonPreview: null,
+      clickCandidates: [],
+      clickPickerPos: { left: 20, top: 20 },
+      activePaneLockedCastId: null,
+      activePaneHasRefs: false
     };
   },
   watch: {
@@ -591,6 +749,18 @@ export default {
     this.detExtractor = null;
     this.personDetector = null;
     this.motTracker = null;
+    this.paneTargets = {
+      left: new TargetManager(),
+      right: new TargetManager()
+    };
+    this.paneCamCtrl = {
+      left: new CameraController({ minFov: this.minFov, maxFov: this.maxFov }),
+      right: new CameraController({ minFov: this.minFov, maxFov: this.maxFov })
+    };
+    this.paneTargetRegion = { left: null, right: null };
+    this.paneTargetRegionTime = { left: 0, right: 0 };
+    this.lastThumbAt = 0;
+    this.lastAnimateAt = performance.now();
     this.lastDetRunAt = 0;
     this.detFpsTimes = [];
     this.detBusy = false;
@@ -1041,6 +1211,14 @@ export default {
       // 1. スプライトパラメータを計算して保持
       this.updateSpriteParams(file);
       this.resetMotTracks();
+      if (this.paneTargets) {
+        this.paneTargets.left.reset();
+        this.paneTargets.right.reset();
+        this.paneCamCtrl.left.reset();
+        this.paneCamCtrl.right.reset();
+        this.paneTargetRegion = { left: null, right: null };
+        this.syncFunTrackingUi();
+      }
 
       // 2. 動画ソースの設定と再生
       video.src = `/api/dms/file/${file.id}?dnt=true`;
@@ -1426,6 +1604,7 @@ export default {
         const dy = event.clientY - this.dragStartY;
         if (dx * dx + dy * dy > 25) {
           this.mouseMoved = true; // 5px以上動いたらドラッグと判定
+          this.enterFunManualView(this.doubleAngle ? this.activePane : 'left');
         }
       }
       this.handleMouseMove(); // UI表示用
@@ -1440,8 +1619,12 @@ export default {
       this.isDragging = false;
       const dx = event ? event.clientX - this.dragStartX : 0;
       const dy = event ? event.clientY - this.dragStartY : 0;
-      // 5px以内の移動（純粋な左クリック）の場合のみ再生/一時停止
+      // 5px以内の移動（純粋な左クリック）: DET ON かつ人物枠クリックなら Raycaster で対象選択、それ以外は再生/一時停止
       if (!this.mouseMoved && (dx * dx + dy * dy <= 25)) {
+        if (this.isPersonDetEnabled && this.detTracks.length > 0 && event && this.trySelectTrackByClick(event)) {
+          return;
+        }
+        this.clickCandidates = [];
         this.togglePlay();
       }
     },
@@ -1634,7 +1817,7 @@ export default {
       }
 
       this.isSeeking = false;
-      this.resetMotTracks();
+      this.onFunSeekCutReset();
       this.handleMouseMove();
     },
 
@@ -1777,6 +1960,280 @@ export default {
     getTrackColor(trackId) {
       return TRACK_COLORS[Math.abs((trackId || 1) - 1) % TRACK_COLORS.length];
     },
+    getFunStateLabel(st) {
+      const map = {
+        UNSELECTED: '未選択',
+        TRACKING: '追従中',
+        RECONFIRMING: '再確認中',
+        LOST: '見失い',
+        MANUAL_VIEW: '手動操作'
+      };
+      return map[st] || st;
+    },
+    formatCastImageURL(u, size = '200,fit') {
+      if (!u) return '/ui/images/blank_female_profile.png';
+      if (u.startsWith('http://') || u.startsWith('https://')) {
+        return `/img/${size}/${u.replace('://', ':/')}`;
+      }
+      if (u.startsWith('//')) {
+        return `/img/${size}/https:/${u.slice(2)}`;
+      }
+      return u;
+    },
+    formatFunTrackPreviewLabel(opt) {
+      if (this.activePaneHasRefs) {
+        const status = (opt.isCastMatched || opt.isLocked) ? '一致' : '候補';
+        if (opt.similarity != null) {
+          const emaPct = Math.round(opt.similarity * 100);
+          const rawPct = opt.rawSimilarity != null ? Math.round(opt.rawSimilarity * 100) : null;
+          const frontPct = opt.frontality != null ? Math.round(opt.frontality * 100) : null;
+          if (rawPct != null && frontPct != null) return `${status} ${emaPct}% (瞬${rawPct}/正${frontPct})`;
+          return `${status} ${emaPct}%`;
+        }
+        return `${status} --%`;
+      }
+      return `${opt.isLocked ? '追従中' : '候補'} ID#${opt.trackId}`;
+    },
+    showFunPersonPreview(ev, src, label) {
+      if (!ev || !ev.currentTarget || !src) return;
+      const rect = ev.currentTarget.getBoundingClientRect();
+      const previewW = 148;
+      let left = rect.left + rect.width * 0.5 - previewW * 0.5;
+      left = Math.max(8, Math.min(window.innerWidth - previewW - 8, left));
+      const top = rect.bottom + (this.activePaneHasRefs ? 20 : 8);
+      this.funPersonPreview = { src, label: label || '', left, top };
+    },
+    syncFunTrackingUi() {
+      if (!this.paneTargets) return;
+      ['left', 'right'].forEach(k => {
+        const tm = this.paneTargets[k];
+        this.$set(this.paneTrackState, k, tm.state);
+        this.$set(this.paneBoundaryClamped, k, Boolean(this.paneCamCtrl[k] && this.paneCamCtrl[k].clampedAtBoundary));
+        let lbl = '';
+        if (tm.lockedCastActorId !== null) {
+          const actor = (this.castActors || []).find(a => a.id === tm.lockedCastActorId);
+          lbl = actor ? actor.name : `Cast#${tm.lockedCastActorId}`;
+          if (tm.targetTrackId != null) lbl += ` (ID#${tm.targetTrackId})`;
+        } else if (tm.targetTrackId != null) {
+          lbl = `ID#${tm.targetTrackId}`;
+        }
+        this.$set(this.paneTargetLabel, k, lbl);
+      });
+      const activeTm = this.paneTargets[this.activePane || 'left'];
+      this.activePaneLockedCastId = activeTm ? activeTm.lockedCastActorId : null;
+      this.activePaneHasRefs = Boolean(activeTm && activeTm.refEmbeddings.length > 0);
+    },
+    enterFunManualView(paneKey) {
+      if (!this.paneTargets || !this.paneTargets[paneKey]) return;
+      const tm = this.paneTargets[paneKey];
+      if (tm.state !== TRACK_STATE.UNSELECTED && tm.state !== TRACK_STATE.MANUAL_VIEW) {
+        tm.enterManualView();
+        this.syncFunTrackingUi();
+      }
+    },
+    resumeFunTracking(paneKey) {
+      if (!this.paneTargets || !this.paneTargets[paneKey]) return;
+      this.paneTargets[paneKey].resumeFromManualView(this.detTracks);
+      this.syncFunTrackingUi();
+      this.needsUpdate = true;
+    },
+    clearFunTarget(paneKey) {
+      if (!this.paneTargets || !this.paneTargets[paneKey]) return;
+      this.paneTargets[paneKey].reset();
+      this.paneCamCtrl[paneKey].reset();
+      this.paneTargetRegion[paneKey] = null;
+      this.syncFunTrackingUi();
+      this.needsUpdate = true;
+    },
+    onFunSeekCutReset() {
+      // シーク・カット替わり時: MOT をリセットしつつ、顔アンカーを持つペインは RECONFIRMING で自動再識別へ移行
+      if (this.motTracker) this.motTracker.reset();
+      this.detTracks = [];
+      this.detPersonBoxes = [];
+      if (this.paneTargets) {
+        ['left', 'right'].forEach(k => {
+          const tm = this.paneTargets[k];
+          this.paneCamCtrl[k].reset();
+          this.paneTargetRegion[k] = null;
+          if (tm.refEmbeddings.length > 0 && tm.state !== TRACK_STATE.UNSELECTED) {
+            tm.targetTrackId = null;
+            tm.trackFaceStats.clear();
+            tm.lastVerifyAt = 0;
+            tm.state = tm.isManualView ? TRACK_STATE.MANUAL_VIEW : TRACK_STATE.RECONFIRMING;
+          } else if (tm.state !== TRACK_STATE.UNSELECTED) {
+            tm.targetTrackId = null;
+            tm.state = TRACK_STATE.LOST;
+          }
+        });
+        this.syncFunTrackingUi();
+      }
+      this.needsUpdate = true;
+    },
+    async extractFaceAnchorForTrack(track) {
+      const video = this.$refs.vrVideo;
+      if (!video || !this.detExtractor || !track || !track.box) return null;
+      try {
+        const headRegion = {
+          x1: track.box.x1,
+          y1: track.box.y1,
+          x2: track.box.x2,
+          y2: track.box.y1 + (track.box.y2 - track.box.y1) * 0.52
+        };
+        const roi = this.detExtractor.extractLeftEyeRoi(video, headRegion, 0.15, 360);
+        if (!roi) return null;
+        const dets = await detectFacesWithYuNet(roi.canvas, 0.35, 0.35);
+        if (!Array.isArray(dets) || dets.length === 0) return null;
+        let best = dets[0];
+        let maxArea = 0;
+        for (let i = 0; i < dets.length; i++) {
+          const b = dets[i].boundingBox;
+          const area = b ? b.width * b.height : 0;
+          if (area > maxArea) {
+            maxArea = area;
+            best = dets[i];
+          }
+        }
+        const b = best.boundingBox;
+        const rw = roi.canvas.width;
+        const rh = roi.canvas.height;
+        const localCand = {
+          cx: (b.originX + b.width * 0.5) / rw,
+          cy: (b.originY + b.height * 0.5) / rh,
+          width: b.width / rw,
+          height: b.height / rh,
+          landmarks: best.keypoints || null
+        };
+        return await extractFaceRecEmbedding(roi.canvas, localCand);
+      } catch (e) {
+        return null;
+      }
+    },
+    async selectFunTrackById(trackId, paneOverride = null) {
+      const paneKey = paneOverride || (this.doubleAngle ? this.activePane : 'left');
+      if (!this.isPersonDetEnabled) this.togglePersonDetection();
+      const tr = this.detTracks.find(t => t.id === trackId) || null;
+      const tm = this.paneTargets[paneKey];
+      tm.selectByTrackId(trackId, null);
+      this.syncFunTrackingUi();
+      this.needsUpdate = true;
+      // クリック選択した人物の顔特徴量をアンカー保存し、シーク・カット替わり後も自動再識別できるようにする
+      if (tr) {
+        const anchor = await this.extractFaceAnchorForTrack(tr);
+        if (anchor && !this.isComponentDestroyed && tm.targetTrackId === trackId && tm.lockedCastActorId === null) {
+          tm.refEmbeddings = [anchor];
+          this.syncFunTrackingUi();
+        }
+      }
+    },
+    async selectFunCastActor(actor) {
+      if (!actor) return;
+      const paneKey = this.doubleAngle ? this.activePane : 'left';
+      if (!this.isPersonDetEnabled) this.togglePersonDetection();
+      this.castLockLoading = true;
+      try {
+        let refs = getCachedActorFaceEmbeddings(actor.id);
+        if (!Array.isArray(refs) || refs.length === 0) {
+          const urls = [];
+          if (actor.face_image_url) urls.push(actor.face_image_url);
+          if (actor.image_url && actor.image_url !== actor.face_image_url) urls.push(actor.image_url);
+          const extracted = [];
+          for (let i = 0; i < urls.length; i++) {
+            const img = await new Promise((resolve) => {
+              const el = new Image();
+              el.crossOrigin = 'anonymous';
+              el.onload = () => resolve(el);
+              el.onerror = () => resolve(null);
+              el.src = this.formatCastImageURL(urls[i], '400,fit');
+            });
+            if (!img) continue;
+            const emb = await extractFaceRecEmbeddingFromImage(img);
+            if (emb) extracted.push(emb);
+          }
+          refs = extracted;
+          if (refs.length > 0) setCachedActorFaceEmbeddings(actor.id, refs);
+        }
+        this.paneTargets[paneKey].selectByCastActor(actor.id, refs);
+        this.syncFunTrackingUi();
+        this.needsUpdate = true;
+      } finally {
+        this.castLockLoading = false;
+      }
+    },
+    trySelectTrackByClick(event) {
+      if (!this.vr || !this.vr.frontMesh || !this.$refs.vrCanvas) return false;
+      const rect = this.$refs.vrCanvas.getBoundingClientRect();
+      const paneKey = this.doubleAngle ? this.activePane : 'left';
+      let localX = event.clientX - rect.left;
+      let viewW = rect.width;
+      if (this.doubleAngle) {
+        const splitW = rect.width * (this.doubleAngleLeftRatio / 100);
+        if (paneKey === 'left') {
+          viewW = splitW;
+        } else {
+          localX -= splitW;
+          viewW = rect.width - splitW;
+        }
+      }
+      const ndcX = (localX / Math.max(1, viewW)) * 2 - 1;
+      const ndcY = -((event.clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1;
+      const cam = paneKey === 'right' && this.doubleAngle ? this.vr.cameraRight : this.vr.camera;
+      const hit = raycastClickToLeftEyeImage(ndcX, ndcY, cam, this.vr.frontMesh, this.vrProjectionMode);
+      if (!hit) return false;
+
+      const hits = this.paneTargets[paneKey].findTracksAtPoint(this.detTracks, hit.x, hit.y);
+      if (hits.length === 1) {
+        this.clickCandidates = [];
+        this.selectFunTrackById(hits[0].id, paneKey);
+        return true;
+      }
+      if (hits.length > 1) {
+        this.clickCandidates = hits;
+        this.clickPickerPos = {
+          left: Math.min(rect.width - 190, Math.max(8, event.clientX - rect.left)),
+          top: Math.min(rect.height - 140, Math.max(8, event.clientY - rect.top))
+        };
+        return true;
+      }
+      return false;
+    },
+    confirmFunClickCandidate(cand) {
+      this.clickCandidates = [];
+      this.selectFunTrackById(cand.id, this.doubleAngle ? this.activePane : 'left');
+    },
+    updateLiveTrackThumbs(video, now) {
+      if (!video || !this.detExtractor || this.detTracks.length === 0) {
+        this.liveTrackThumbs = [];
+        return;
+      }
+      if (now - (this.lastThumbAt || 0) < 1200) return;
+      this.lastThumbAt = now;
+      const activeKey = this.doubleAngle ? this.activePane : 'left';
+      const tm = this.paneTargets[activeKey];
+      const thumbs = [];
+      for (let i = 0; i < this.detTracks.length; i++) {
+        const tr = this.detTracks[i];
+        const stat = tm.trackFaceStats.get(tr.id);
+        const cropBox = (stat && stat.faceBox) ? stat.faceBox : {
+          x1: tr.box.x1 + (tr.box.x2 - tr.box.x1) * 0.14,
+          y1: tr.box.y1,
+          x2: tr.box.x2 - (tr.box.x2 - tr.box.x1) * 0.14,
+          y2: tr.box.y1 + (tr.box.y2 - tr.box.y1) * 0.36
+        };
+        const dataUrl = this.detExtractor.cropLeftEyeThumbnail(video, cropBox, 160);
+        if (!dataUrl) continue;
+        const isTarget = tm.targetTrackId === tr.id;
+        thumbs.push({
+          trackId: tr.id,
+          dataUrl,
+          isLocked: isTarget && tm.lockedCastActorId === null && tm.state === TRACK_STATE.TRACKING,
+          isCastMatched: isTarget && tm.lockedCastActorId !== null && tm.state === TRACK_STATE.TRACKING,
+          similarity: stat && stat.emaSim != null ? stat.emaSim : null,
+          rawSimilarity: stat && stat.rawSim != null ? stat.rawSim : null,
+          frontality: stat && stat.frontality != null ? stat.frontality : null
+        });
+      }
+      this.liveTrackThumbs = thumbs;
+    },
     resetMotTracks() {
       if (this.motTracker) this.motTracker.reset();
       this.detTracks = [];
@@ -1808,12 +2265,23 @@ export default {
     stopPersonDetection(disposeWorker = false) {
       this.detPersonBoxes = [];
       this.detTracks = [];
+      this.liveTrackThumbs = [];
+      this.clickCandidates = [];
+      this.funPersonPreview = null;
       this.detInferMs = 0;
       this.detFps = 0;
       this.detStatusMsg = '';
       this.detFpsTimes = [];
       this.detBusy = false;
       if (this.motTracker) this.motTracker.reset();
+      if (this.paneTargets) {
+        this.paneTargets.left.reset();
+        this.paneTargets.right.reset();
+        this.paneCamCtrl.left.reset();
+        this.paneCamCtrl.right.reset();
+        this.paneTargetRegion = { left: null, right: null };
+        this.syncFunTrackingUi();
+      }
       this.clearDetOverlay();
       if (disposeWorker && this.personDetector) {
         this.personDetector.dispose();
@@ -1855,6 +2323,26 @@ export default {
           this.detPersonBoxes = boxes.slice().sort((a, b) => (a.x1 + a.x2) - (b.x1 + b.x2));
           if (!this.motTracker) this.motTracker = new MultiObjectTracker();
           this.detTracks = this.motTracker.update(boxes, full.mediaTime, this.vrProjectionMode);
+
+          // Step 3: ペイン別の顔照合(Re-ID) + 状態遷移 + 中央追従ターゲット更新
+          const panesToRun = this.doubleAngle ? ['left', 'right'] : ['left'];
+          const tStep = performance.now();
+          for (let pi = 0; pi < panesToRun.length; pi++) {
+            const pk = panesToRun[pi];
+            const tm = this.paneTargets[pk];
+            if (tm.refEmbeddings.length > 0 && this.detTracks.length > 0) {
+              await tm.verifyFaces(video, this.detExtractor, this.detTracks, tStep);
+            }
+            const confirmed = tm.step(this.detTracks, tStep);
+            if (confirmed) {
+              this.paneTargetRegion[pk] = confirmed.box;
+              this.paneTargetRegionTime[pk] = full.mediaTime;
+            } else {
+              this.paneTargetRegion[pk] = null;
+            }
+          }
+          this.updateLiveTrackThumbs(video, tStep);
+          this.syncFunTrackingUi();
         }
         const tDone = performance.now();
         if (!Array.isArray(this.detFpsTimes)) this.detFpsTimes = [];
@@ -2070,6 +2558,32 @@ export default {
       }
 
       // 動画フレーム未更新かつカメラ静止時は重複 WebGL レンダリングをスキップ（高リフレッシュレート環境でのGPU負荷軽減）
+      const animNow = performance.now();
+      const animDt = Math.min(0.05, Math.max(0.004, (animNow - (this.lastAnimateAt || animNow)) / 1000));
+      this.lastAnimateAt = animNow;
+
+      // Step 3: TRACKING 状態のペインに対して仮想カメラを平滑化中央追従
+      if (this.isPersonDetEnabled && this.paneTargets) {
+        const curMediaTime = video ? (video.currentTime || 0) : 0;
+        const stepPaneCam = (pk, cam, ctrl) => {
+          const tm = this.paneTargets[pk];
+          const cc = this.paneCamCtrl[pk];
+          const region = this.paneTargetRegion[pk];
+          if (tm && cc && cam && ctrl && tm.state === TRACK_STATE.TRACKING && region) {
+            cc.minFov = this.minFov;
+            cc.maxFov = this.maxFov;
+            cc.updateTarget(region, this.paneTargetRegionTime[pk], curMediaTime, cam, ctrl, this.vrProjectionMode, 0.72);
+            if (cc.applySmoothing(cam, ctrl, animDt)) {
+              this.needsUpdate = true;
+            }
+          }
+        };
+        stepPaneCam('left', this.vr.camera, this.vr.controls);
+        if (this.doubleAngle) {
+          stepPaneCam('right', this.vr.cameraRight, this.vr.controlsRight);
+        }
+      }
+
       if (isVideoPlaying || this.needsUpdate) {
         if (this.vr.controls) this.vr.controls.update();
         if (this.doubleAngle && this.vr.controlsRight) this.vr.controlsRight.update();
@@ -3089,4 +3603,143 @@ export default {
   border-radius: 4px;
   background: #000;
 }
+
+/* Step 3: 状態ピル & 右上人物ロックバー & クリック候補ピッカー */
+.fun-state-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.fun-state-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 700;
+  pointer-events: auto;
+  cursor: pointer;
+}
+
+.fun-state-pill.is-selected { border-color: #38bdf8; }
+.fun-state-dot { width: 7px; height: 7px; border-radius: 999px; background: #64748b; }
+.fun-state-pill.is-tracking .fun-state-dot { background: #22c55e; }
+.fun-state-pill.is-reconfirming .fun-state-dot { background: #f59e0b; }
+.fun-state-pill.is-lost .fun-state-dot { background: #ef4444; }
+.fun-state-pill.is-manual_view .fun-state-dot { background: #38bdf8; }
+.fun-state-pane { padding: 0 4px; border-radius: 4px; background: rgba(56, 189, 248, 0.25); color: #7dd3fc; font-size: 10px; }
+.fun-state-target { color: #93c5fd; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fun-state-warn { color: #fbbf24; font-size: 10px; }
+.fun-resume-btn {
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid #38bdf8;
+  background: rgba(56, 189, 248, 0.22);
+  color: #e0f2fe;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.fun-person-lock-bar {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.45);
+  backdrop-filter: blur(6px);
+}
+
+.fun-lock-label { font-size: 10px; font-weight: 700; color: #cbd5e1; }
+.fun-lock-sep { width: 1px; height: 20px; background: rgba(148, 163, 184, 0.35); margin: 0 2px; }
+.fun-lock-item { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.fun-lock-btn {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 999px;
+  border: 2px solid rgba(148, 163, 184, 0.55);
+  overflow: hidden;
+  background: #0f172a;
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.14s ease;
+}
+.fun-lock-btn:hover { transform: scale(1.1); border-color: #38bdf8; }
+.fun-lock-btn.is-active { border-color: #f43f5e; box-shadow: 0 0 0 2px rgba(244, 63, 94, 0.4); }
+.fun-lock-btn.is-cast.is-active,
+.fun-lock-btn.is-cast-match { border-color: #22c55e; box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.45); }
+.fun-lock-btn.is-loading { opacity: 0.55; cursor: wait; }
+.fun-lock-btn img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center top; }
+.fun-lock-sim { font-size: 10px; font-weight: 700; line-height: 1; color: #cbd5e1; font-variant-numeric: tabular-nums; }
+.fun-lock-sim.is-match { color: #4ade80; }
+.fun-lock-clear {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  background: rgba(30, 41, 59, 0.9);
+  color: #e2e8f0;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.fun-person-preview {
+  position: fixed;
+  z-index: 1600;
+  width: 148px;
+  padding: 6px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.96);
+  border: 1px solid rgba(129, 140, 248, 0.7);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.65);
+  pointer-events: none;
+}
+.fun-person-preview img { display: block; width: 100%; height: 136px; object-fit: cover; object-position: center top; border-radius: 7px; }
+.fun-person-preview-label {
+  margin-top: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #f8fafc;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fun-click-picker {
+  position: absolute;
+  z-index: 20;
+  min-width: 160px;
+  padding: 8px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.95);
+  border: 1px solid rgba(56, 189, 248, 0.65);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.fun-click-picker-title { font-size: 11px; font-weight: 700; color: #93c5fd; }
+.fun-click-picker-btn,
+.fun-click-picker-cancel {
+  padding: 4px 8px;
+  border-radius: 5px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(30, 41, 59, 0.9);
+  color: #f8fafc;
+  font-size: 11px;
+  cursor: pointer;
+  text-align: left;
+}
+.fun-click-picker-btn:hover { border-color: #38bdf8; background: rgba(56, 189, 248, 0.22); }
 </style>
