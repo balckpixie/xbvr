@@ -1170,26 +1170,30 @@ export default {
                   if (edgeDist < validDist + rimMargin + feather) {
                     float fillAlpha = 1.0 - smoothstep(validDist + rimMargin, validDist + rimMargin + feather, edgeDist);
                     float depthRatio = clamp((validDist - edgeDist) / max(validDist, 0.01), 0.0, 1.0);
-                    float cleanBaseU = borderEyeU + dirSign * (validDist + 0.012);
+                    float cleanBaseU = borderEyeU + dirSign * (validDist + 0.008);
+                    // 境界直近の基準色（周囲の壁色など）を取得し、離れた異色物体（腕など）の混入を抑える
+                    vec3 rimRefCol = texture2D(map, vec2(clamp(cleanBaseU, 0.01, 0.99) * 0.5, vMapUv.y)).rgb;
                     vec3 accumColor = vec3(0.0);
                     float accumW = 0.0;
-                    // 4×5（20点）の広い滑らかガウスぼかし：上下タップは半円弧を避けて少し内側へ寄せる
-                    float spreadU = 0.008 + depthRatio * 0.026;
-                    float spreadV = 0.006 + depthRatio * 0.026;
+                    // 水平方向は境界直近に留めつつ（腕などへの到達を防止）、垂直方向とバイラテラル重みで滑らかにぼかす
+                    float spreadU = 0.003 + depthRatio * 0.004;
+                    float spreadV = 0.006 + depthRatio * 0.022;
                     for (int ui = 0; ui < 4; ui++) {
                       float fu = float(ui);
-                      float uW = exp(-0.35 * fu * fu);
+                      float uW = exp(-0.45 * fu * fu);
                       for (int vi = -2; vi <= 2; vi++) {
                         float fv = float(vi);
                         float av = abs(fv);
-                        float curveAvoid = av * spreadV * 0.45;
-                        float sEyeU = clamp(cleanBaseU + dirSign * (fu * spreadU + curveAvoid), 0.015, 0.985);
+                        float curveAvoid = av * spreadV * 0.25;
+                        float sEyeU = clamp(cleanBaseU + dirSign * (fu * spreadU + curveAvoid), 0.01, 0.99);
                         float sV = clamp(vMapUv.y + fv * spreadV, 0.01, 0.99);
                         vec3 sCol = texture2D(map, vec2(sEyeU * 0.5, sV)).rgb;
                         float sMax = max(sCol.r, max(sCol.g, sCol.b));
                         float validW = smoothstep(0.045, 0.085, sMax);
-                        float vW = exp(-0.40 * fv * fv);
-                        float w = uW * vW * validW;
+                        float colorDist = length(sCol - rimRefCol);
+                        float colorW = exp(-colorDist * colorDist * 14.0);
+                        float vW = exp(-0.35 * fv * fv);
+                        float w = uW * vW * validW * colorW;
                         accumColor += sCol * w;
                         accumW += w;
                       }
