@@ -671,6 +671,7 @@ export default {
       },
       // Step 1/2/3: 左眼元映像抽出 + 人物検出 + MOT + TargetManager + CameraController
       isPersonDetEnabled: false,
+      funDefaultFillRatio: 0.88,
       showDetMinimap: true,
       detPersonBoxes: [],
       detTracks: [],
@@ -1363,7 +1364,6 @@ export default {
         this.paneCamCtrl.left.reset();
         this.paneCamCtrl.right.reset();
         this.paneTargetRegion = { left: null, right: null };
-        this.paneTrackZoomScale = { left: 1.0, right: 1.0 };
         this.syncFunTrackingUi();
         if (this.isPersonDetEnabled && Array.isArray(this.castActors) && this.castActors.length === 1) {
           this.selectFunCastActor(this.castActors[0]);
@@ -1874,6 +1874,9 @@ export default {
       this.setRearMeshVisible(!this.isRearVisible);
     },
     onRecenter() {
+      if (this.paneTrackZoomScale) {
+        this.paneTrackZoomScale = { left: 1.0, right: 1.0 };
+      }
       if (this.vr.controls && this.vr.camera) {
         this.vr.controls.reset();
         this.setDistortion(true); // デフォルトのゆがみ補正表示に戻す
@@ -2008,7 +2011,10 @@ export default {
       const ctrl = this.getActiveControls();
       if (!cam || !ctrl) return;
 
-      // 追従中（TRACKING）は「まずカメラ距離で調整、収まらない場合のみ視野角（FOV）調整」の優先順位でズーム倍率を変更する
+      // 追従モード（DET）ON 中のホイール操作：
+      // ・TRACKING 中は「まずカメラ距離で調整、収まらない場合のみ視野角（FOV）調整」で paneTrackZoomScale を更新
+      // ・RECONFIRMING / LOST / MANUAL_VIEW / UNSELECTED 中のホイール操作も倍率を paneTrackZoomScale へ引き継ぎ、
+      //   ID 変更や再識別復帰時に初期倍率へ戻らないようにする
       const wheelPaneKey = this.doubleAngle ? this.activePane : 'left';
       const isPaneTracking = Boolean(
         this.isPersonDetEnabled &&
@@ -2016,40 +2022,42 @@ export default {
         this.paneTargets[wheelPaneKey] &&
         this.paneTargets[wheelPaneKey].state === TRACK_STATE.TRACKING
       );
-      if (isPaneTracking) {
-        event.preventDefault();
-        ctrl.enableZoom = false;
+      if (this.isPersonDetEnabled) {
         if (!this.paneTrackZoomScale) this.paneTrackZoomScale = { left: 1.0, right: 1.0 };
         const factor = event.deltaY < 0 ? 1.12 : (1 / 1.12);
         const curScale = this.paneTrackZoomScale[wheelPaneKey] || 1.0;
         const nextScale = Math.max(0.30, Math.min(4.0, curScale * factor));
         this.paneTrackZoomScale[wheelPaneKey] = nextScale;
-        // 目標距離・FOV を即座に再計算し、応答良く距離優先で反映
-        const cc = this.paneCamCtrl && this.paneCamCtrl[wheelPaneKey];
-        const region = this.paneTargetRegion && this.paneTargetRegion[wheelPaneKey];
-        const video = this.$refs.vrVideo;
-        if (cc && region) {
-          cc.minFov = this.minFov;
-          cc.maxFov = this.maxFov;
-          cc.baseFov = this.correctedFov;
-          cc.minDist = this.tuningMinDist;
-          cc.maxDist = this.tuningMaxDist;
-          cc.updateTarget(
-            region,
-            this.paneTargetRegionTime[wheelPaneKey],
-            video ? (video.currentTime || 0) : 0,
-            cam,
-            ctrl,
-            this.vrProjectionMode,
-            0.72,
-            nextScale
-          );
-          cc.applySmoothing(cam, ctrl, 0.016, true);
-          this.currentFov = cam.fov;
-          this.currentDistance = Math.round(cam.position.distanceTo(ctrl.target));
+        if (isPaneTracking) {
+          event.preventDefault();
+          ctrl.enableZoom = false;
+          // 目標距離・FOV を即座に再計算し、応答良く距離優先で反映
+          const cc = this.paneCamCtrl && this.paneCamCtrl[wheelPaneKey];
+          const region = this.paneTargetRegion && this.paneTargetRegion[wheelPaneKey];
+          const video = this.$refs.vrVideo;
+          if (cc && region) {
+            cc.minFov = this.minFov;
+            cc.maxFov = this.maxFov;
+            cc.baseFov = this.correctedFov;
+            cc.minDist = this.tuningMinDist;
+            cc.maxDist = this.tuningMaxDist;
+            cc.updateTarget(
+              region,
+              this.paneTargetRegionTime[wheelPaneKey],
+              video ? (video.currentTime || 0) : 0,
+              cam,
+              ctrl,
+              this.vrProjectionMode,
+              this.funDefaultFillRatio,
+              nextScale
+            );
+            cc.applySmoothing(cam, ctrl, 0.016, true);
+            this.currentFov = cam.fov;
+            this.currentDistance = Math.round(cam.position.distanceTo(ctrl.target));
+          }
+          this.needsUpdate = true;
+          return;
         }
-        this.needsUpdate = true;
-        return;
       }
 
       // Ctrlキーが押されている場合、またはズームモードONの場合のみ FOV を変更
@@ -2241,7 +2249,6 @@ export default {
       this.paneTargets[paneKey].reset();
       this.paneCamCtrl[paneKey].reset();
       this.paneTargetRegion[paneKey] = null;
-      if (this.paneTrackZoomScale) this.paneTrackZoomScale[paneKey] = 1.0;
       const ctrl = paneKey === 'right' ? this.vr.controlsRight : this.vr.controls;
       if (ctrl && !this.isFovZoomMode) ctrl.enableZoom = true;
       this.syncFunTrackingUi();
@@ -2857,7 +2864,7 @@ export default {
             cc.minDist = this.tuningMinDist;
             cc.maxDist = this.tuningMaxDist;
             const zScale = (this.paneTrackZoomScale && this.paneTrackZoomScale[pk]) || 1.0;
-            cc.updateTarget(region, this.paneTargetRegionTime[pk], curMediaTime, cam, ctrl, this.vrProjectionMode, 0.72, zScale);
+            cc.updateTarget(region, this.paneTargetRegionTime[pk], curMediaTime, cam, ctrl, this.vrProjectionMode, this.funDefaultFillRatio, zScale);
             if (cc.applySmoothing(cam, ctrl, animDt)) {
               if (pk === (this.doubleAngle ? this.activePane : 'left')) {
                 this.currentFov = cam.fov;
