@@ -4,11 +4,11 @@ const INPUT_H = 480
 /**
  * PersonDetector:
  * 左眼元映像全体から 1〜5 人程度の人物 Box を軽量 ONNX (YOLOv8n / Web Worker) で検出する。
- * 将来的に別モデルへ交換可能なインターフェースとする。
+ * ImageBitmap Zero-Copy 転送により、メインスレッドでの getImageData・ピクセル変換ループを排除する。
  */
 export class PersonDetector {
   constructor (options = {}) {
-    this.preferWebGpu = Boolean(options.preferWebGpu)
+    this.preferWebGpu = options.preferWebGpu !== false
     this.worker = null
     this.workerFailed = false
     this.seq = 0
@@ -18,6 +18,10 @@ export class PersonDetector {
     this.padCtx = null
     this.lastInferMs = 0
     this.provider = 'wasm'
+  }
+
+  setPreferWebGpu (prefer) {
+    this.preferWebGpu = Boolean(prefer)
   }
 
   _ensureWorker () {
@@ -84,6 +88,24 @@ export class PersonDetector {
 
     this.isRunning = true
     try {
+      const canUseBitmap = typeof createImageBitmap === 'function' && typeof OffscreenCanvas !== 'undefined'
+      if (canUseBitmap) {
+        const bitmap = await createImageBitmap(canvas)
+        const id = ++this.seq
+        return await new Promise((resolve, reject) => {
+          this.pending.set(id, { resolve, reject })
+          w.postMessage({
+            id,
+            type: 'detect',
+            imageBitmap: bitmap,
+            scoreThreshold,
+            nmsThreshold,
+            preferWebGpu: this.preferWebGpu
+          }, [bitmap])
+        })
+      }
+
+      // フォールバック (OffscreenCanvas 非対応環境)
       const srcW = canvas.width
       const srcH = canvas.height
       const scale = Math.min(INPUT_W / srcW, INPUT_H / srcH)
@@ -98,7 +120,7 @@ export class PersonDetector {
         this.padCanvas.height = INPUT_H
         this.padCtx = this.padCanvas.getContext('2d', { willReadFrequently: true })
       }
-      this.padCtx.fillStyle = '#727272' // YOLOv8 letterbox gray (114)
+      this.padCtx.fillStyle = '#727272'
       this.padCtx.fillRect(0, 0, INPUT_W, INPUT_H)
       this.padCtx.drawImage(canvas, 0, 0, srcW, srcH, padX, padY, drawW, drawH)
 
@@ -106,7 +128,6 @@ export class PersonDetector {
       const planeSize = INPUT_W * INPUT_H
       const buf = new Float32Array(3 * planeSize)
       const inv255 = 1 / 255
-      // YOLOv8n は RGB 順・[0, 1] 正規化
       for (let i = 0; i < planeSize; i++) {
         const off = i * 4
         buf[i] = imgData[off] * inv255
@@ -115,7 +136,7 @@ export class PersonDetector {
       }
 
       const id = ++this.seq
-      const rawBoxes = await new Promise((resolve, reject) => {
+      return await new Promise((resolve, reject) => {
         this.pending.set(id, { resolve, reject })
         w.postMessage({
           id,
@@ -131,45 +152,12 @@ export class PersonDetector {
           preferWebGpu: this.preferWebGpu
         }, [buf.buffer])
       })
-      return this._filterBlackMaskBoxes(rawBoxes, imgData, srcW, srcH, scale, padX, padY)
     } catch (err) {
       console.warn('[PersonDetector] detect error:', err)
       return null
     } finally {
       this.isRunning = false
     }
-  }
-
-  /**
-   * VR180/190°魚眼の左右端に出る真っ黒なレンズマスク（半円黒帯）の誤検出を除外する。
-   */
-  _filterBlackMaskBoxes (boxes, imgData, srcW, srcH, scale, padX, padY) {
-    if (!Array.isArray(boxes) || boxes.length === 0 || !imgData) return boxes || []
-    return boxes.filter(b => {
-      const touchesSideEdge = b.x1 <= 0.03 || b.x2 >= 0.97
-      const bx1 = padX + b.x1 * srcW * scale
-      const by1 = padY + b.y1 * srcH * scale
-      const bx2 = padX + b.x2 * srcW * scale
-      const by2 = padY + b.y2 * srcH * scale
-      const grid = 5
-      let blackCount = 0
-      let total = 0
-      for (let gy = 0; gy < grid; gy++) {
-        const py = Math.max(0, Math.min(INPUT_H - 1, Math.floor(by1 + ((gy + 0.5) / grid) * (by2 - by1))))
-        for (let gx = 0; gx < grid; gx++) {
-          const px = Math.max(0, Math.min(INPUT_W - 1, Math.floor(bx1 + ((gx + 0.5) / grid) * (bx2 - bx1))))
-          const off = (py * INPUT_W + px) * 4
-          if (imgData[off] < 12 && imgData[off + 1] < 12 && imgData[off + 2] < 12) {
-            blackCount++
-          }
-          total++
-        }
-      }
-      const blackRatio = total > 0 ? blackCount / total : 0
-      if (touchesSideEdge && blackRatio >= 0.32) return false
-      if (blackRatio >= 0.55) return false
-      return true
-    })
   }
 
   dispose () {

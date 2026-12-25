@@ -201,7 +201,10 @@ export class TargetManager {
 
     for (let i = 0; i < activeTracks.length; i++) {
       if (i > 0) {
-        await new Promise(resolve => setTimeout(resolve, 0))
+        await new Promise(resolve => {
+          if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => resolve())
+          else setTimeout(resolve, 16)
+        })
       }
       const tr = activeTracks[i]
       // 人物 Box の上部 48% を頭部 ROI として高解像度クロップ

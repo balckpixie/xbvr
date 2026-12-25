@@ -33,6 +33,15 @@
           <button
             type="button"
             class="fun-det-mini-toggle"
+            :class="{ 'is-active': detPreferWebGpu && detActiveProvider === 'webgpu' }"
+            :title="`推論バックエンド切替 (現在: ${detActiveProvider.toUpperCase()})`"
+            @click.stop="toggleDetWebGpu"
+          >
+            {{ detActiveProvider === 'webgpu' ? 'GPU' : 'WASM' }}
+          </button>
+          <button
+            type="button"
+            class="fun-det-mini-toggle"
             title="Track IDをリセット"
             @click.stop="resetMotTracks"
           >
@@ -668,6 +677,8 @@ export default {
       detFps: 0,
       detIntervalMs: 260,
       detStatusMsg: '',
+      detPreferWebGpu: true,
+      detActiveProvider: 'wasm',
       paneTrackState: {
         left: TRACK_STATE.UNSELECTED,
         right: TRACK_STATE.UNSELECTED
@@ -2200,18 +2211,24 @@ export default {
       this.clickCandidates = [];
       this.selectFunTrackById(cand.id, this.doubleAngle ? this.activePane : 'left');
     },
-    updateLiveTrackThumbs(video, now) {
+    async updateLiveTrackThumbs(video, now) {
       if (!video || !this.detExtractor || this.detTracks.length === 0) {
         this.liveTrackThumbs = [];
         return;
       }
-      if (now - (this.lastThumbAt || 0) < 1200) return;
+      if (now - (this.lastThumbAt || 0) < 1400) return;
       this.lastThumbAt = now;
       const activeKey = this.doubleAngle ? this.activePane : 'left';
       const tm = this.paneTargets[activeKey];
+      const tracksSnapshot = this.detTracks.slice();
       const thumbs = [];
-      for (let i = 0; i < this.detTracks.length; i++) {
-        const tr = this.detTracks[i];
+      for (let i = 0; i < tracksSnapshot.length; i++) {
+        // 複数人の toDataURL 同期エンコードをフレームまたぎで分散しカクつきを防止
+        if (i > 0) {
+          await new Promise(resolve => requestAnimationFrame(() => resolve()));
+          if (this.isComponentDestroyed || !this.isPersonDetEnabled) return;
+        }
+        const tr = tracksSnapshot[i];
         const stat = tm.trackFaceStats.get(tr.id);
         const cropBox = (stat && stat.faceBox) ? stat.faceBox : {
           x1: tr.box.x1 + (tr.box.x2 - tr.box.x1) * 0.14,
@@ -2234,6 +2251,19 @@ export default {
       }
       this.liveTrackThumbs = thumbs;
     },
+    toggleDetWebGpu() {
+      this.detPreferWebGpu = !this.detPreferWebGpu;
+      if (this.personDetector) {
+        this.personDetector.setPreferWebGpu(this.detPreferWebGpu);
+        this.detStatusMsg = this.detPreferWebGpu ? 'GPU切替中...' : 'WASM切替中...';
+        this.personDetector.warmup().then(() => {
+          if (!this.isComponentDestroyed && this.personDetector) {
+            this.detActiveProvider = this.personDetector.provider || 'wasm';
+            this.detStatusMsg = '';
+          }
+        });
+      }
+    },
     resetMotTracks() {
       if (this.motTracker) this.motTracker.reset();
       this.detTracks = [];
@@ -2244,7 +2274,8 @@ export default {
       this.isPersonDetEnabled = !this.isPersonDetEnabled;
       if (this.isPersonDetEnabled) {
         if (!this.detExtractor) this.detExtractor = new FrameExtractor();
-        if (!this.personDetector) this.personDetector = new PersonDetector({ preferWebGpu: false });
+        if (!this.personDetector) this.personDetector = new PersonDetector({ preferWebGpu: this.detPreferWebGpu });
+        this.personDetector.setPreferWebGpu(this.detPreferWebGpu);
         if (!this.motTracker) this.motTracker = new MultiObjectTracker();
         this.motTracker.reset();
         this.detStatusMsg = 'モデル読込中...';
@@ -2253,6 +2284,7 @@ export default {
         this.detBusy = false;
         this.personDetector.warmup().then(ok => {
           if (!this.isComponentDestroyed && this.isPersonDetEnabled) {
+            this.detActiveProvider = (this.personDetector && this.personDetector.provider) || 'wasm';
             this.detStatusMsg = ok ? '' : 'モデル読込失敗';
             this.needsUpdate = true;
           }
@@ -2318,6 +2350,7 @@ export default {
         const boxes = await this.personDetector.detect(full.canvas, 0.30, 0.45);
         if (this.isComponentDestroyed || !this.isPersonDetEnabled) return;
         this.detStatusMsg = '';
+        this.detActiveProvider = this.personDetector.provider || 'wasm';
         this.detInferMs = Math.round(performance.now() - t0);
         if (Array.isArray(boxes)) {
           this.detPersonBoxes = boxes.slice().sort((a, b) => (a.x1 + a.x2) - (b.x1 + b.x2));

@@ -52,6 +52,24 @@ export async function detectFacesWithYuNet (canvas, scoreThreshold = 0.45, nmsTh
 
   isRunning = true
   try {
+    const canUseBitmap = typeof createImageBitmap === 'function' && typeof OffscreenCanvas !== 'undefined'
+    if (canUseBitmap) {
+      // メインスレッドでの 640x640 getImageData・40万画素ループを Worker 側へ完全移管
+      const bitmap = await createImageBitmap(canvas)
+      const id = ++workerSeq
+      return await new Promise((resolve, reject) => {
+        workerPending.set(id, { resolve, reject })
+        w.postMessage({
+          id,
+          imageBitmap: bitmap,
+          inputW: INPUT_W,
+          inputH: INPUT_H,
+          scoreThreshold,
+          nmsThreshold
+        }, [bitmap])
+      })
+    }
+
     const srcW = canvas.width
     const srcH = canvas.height
 

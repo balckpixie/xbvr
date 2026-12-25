@@ -4,6 +4,8 @@ const YUNET_MODEL_URL = '/ui/onnx/face_detection_yunet_2023mar.onnx'
 const STRIDES = [8, 16, 32]
 
 let sessionPromise = null
+let padCanvas = null
+let padCtx = null
 
 async function getSession () {
   if (sessionPromise) return sessionPromise
@@ -53,11 +55,41 @@ function applyNMS (boxes, iouThreshold) {
 }
 
 self.onmessage = async (event) => {
-  const { id, inputBuffer, inputW, inputH, srcW, srcH, scale, scoreThreshold, nmsThreshold } = event.data || {}
+  const { id, imageBitmap, inputBuffer, inputW, inputH, srcW: msgSrcW, srcH: msgSrcH, scale: msgScale, scoreThreshold, nmsThreshold } = event.data || {}
   try {
+    let buf = inputBuffer
+    let srcW = msgSrcW
+    let srcH = msgSrcH
+    let scale = msgScale
+
+    if (imageBitmap) {
+      srcW = imageBitmap.width
+      srcH = imageBitmap.height
+      scale = Math.min(inputW / srcW, inputH / srcH)
+      const drawW = Math.round(srcW * scale)
+      const drawH = Math.round(srcH * scale)
+      if (!padCanvas || padCanvas.width !== inputW || padCanvas.height !== inputH) {
+        padCanvas = new OffscreenCanvas(inputW, inputH)
+        padCtx = padCanvas.getContext('2d', { willReadFrequently: true })
+      }
+      padCtx.fillStyle = '#000'
+      padCtx.fillRect(0, 0, inputW, inputH)
+      padCtx.drawImage(imageBitmap, 0, 0, srcW, srcH, 0, 0, drawW, drawH)
+      try { imageBitmap.close() } catch (e) {}
+      const imgData = padCtx.getImageData(0, 0, inputW, inputH).data
+      const planeSize = inputW * inputH
+      buf = new Float32Array(3 * planeSize)
+      for (let i = 0; i < planeSize; i++) {
+        const off = i * 4
+        buf[i] = imgData[off + 2]
+        buf[planeSize + i] = imgData[off + 1]
+        buf[planeSize * 2 + i] = imgData[off]
+      }
+    }
+
     const session = await getSession()
     const inputName = session.inputNames[0] || 'input'
-    const tensor = new ort.Tensor('float32', inputBuffer, [1, 3, inputH, inputW])
+    const tensor = new ort.Tensor('float32', buf, [1, 3, inputH, inputW])
     const outputs = await session.run({ [inputName]: tensor })
 
     const rawBoxes = []
