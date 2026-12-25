@@ -285,48 +285,27 @@
           </div>
           <div class="fun-track-tuning-sep"></div>
           <div class="fun-track-tuning-subheader">
-            <span>初期倍率（{{ getFunModeLabel(activePaneTrackMode) }}）</span>
-            <button
-              type="button"
-              class="fun-track-tuning-reset"
-              @click.stop="showAllModeRatios = !showAllModeRatios"
-            >{{ showAllModeRatios ? '閉じる' : '全8モード' }}</button>
+            <span>初期倍率（全8モード）</span>
+            <span class="fun-track-current-badge">現在: {{ getFunModeLabel(activePaneTrackMode) }}</span>
           </div>
-          <label v-if="!showAllModeRatios" class="fun-track-tuning-row is-current-mode">
-            <div class="fun-track-tuning-row-head">
-              <span class="fun-track-tuning-label">{{ getFunModeLabel(activePaneTrackMode) }}</span>
-              <span class="fun-track-tuning-val">{{ Math.round((modeFillRatios[activePaneTrackMode] || 0.85) * 100) }}%</span>
-            </div>
-            <input
-              type="range"
-              class="fun-track-slider"
-              min="0.25"
-              max="1.80"
-              step="0.05"
-              :value="modeFillRatios[activePaneTrackMode]"
-              @input="onModeFillRatioInput(activePaneTrackMode, $event.target.value)"
-            />
-          </label>
-          <div v-else class="fun-track-mode-ratios">
+          <div class="fun-track-mode-ratios">
             <label
               v-for="mKey in funTrackModes"
               :key="`mr-${mKey}`"
-              class="fun-track-tuning-row"
+              class="fun-track-mode-row"
               :class="{ 'is-current-mode': mKey === activePaneTrackMode }"
             >
-              <div class="fun-track-tuning-row-head">
-                <span class="fun-track-tuning-label">{{ getFunModeLabel(mKey) }}</span>
-                <span class="fun-track-tuning-val">{{ Math.round((modeFillRatios[mKey] || 0.85) * 100) }}%</span>
-              </div>
+              <span class="fun-track-mode-label">{{ getFunModeLabel(mKey) }}</span>
               <input
                 type="range"
-                class="fun-track-slider"
+                class="fun-track-slider is-compact"
                 min="0.25"
                 max="1.80"
                 step="0.05"
                 :value="modeFillRatios[mKey]"
                 @input="onModeFillRatioInput(mKey, $event.target.value)"
               />
+              <span class="fun-track-tuning-val is-compact">{{ Math.round((modeFillRatios[mKey] || 0.85) * 100) }}%</span>
             </label>
           </div>
         </div>
@@ -5228,19 +5207,45 @@ export default {
   color: #38bdf8;
   font-size: 12px;
 }
+.fun-track-current-badge {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(56, 189, 248, 0.16);
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  color: #7dd3fc;
+  font-size: 10px;
+  font-weight: 700;
+}
 .fun-track-mode-ratios {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  max-height: 240px;
-  overflow-y: auto;
-  padding-right: 4px;
+  gap: 8px;
 }
-.fun-track-tuning-row.is-current-mode .fun-track-tuning-label {
+.fun-track-mode-row {
+  display: grid;
+  grid-template-columns: 76px 1fr 48px;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.fun-track-mode-label {
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+  color: #cbd5e1;
+}
+.fun-track-slider.is-compact {
+  margin: 2px 0;
+}
+.fun-track-tuning-val.is-compact {
+  min-width: 48px;
+  padding: 1px 5px;
+}
+.fun-track-mode-row.is-current-mode .fun-track-mode-label {
   color: #38bdf8;
   font-weight: 700;
 }
-.fun-track-tuning-row.is-current-mode .fun-track-tuning-val {
+.fun-track-mode-row.is-current-mode .fun-track-tuning-val {
   border-color: rgba(56, 189, 248, 0.55);
   color: #7dd3fc;
 }
