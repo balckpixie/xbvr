@@ -23,12 +23,21 @@
       >
         <div class="fun-det-chip">
           <span class="fun-det-dot"></span>
-          <span>人物検出: {{ detPersonBoxes.length }}人</span>
+          <span>追跡: {{ detTracks.length }}人</span>
+          <span v-if="crowdedTrackCount > 0" class="fun-det-crowd-badge">⚠密集 {{ crowdedTrackCount }}</span>
           <span v-if="detStatusMsg">{{ detStatusMsg }}</span>
           <template v-else>
             <span>{{ detInferMs }}ms</span>
             <span>{{ detFps }}fps</span>
           </template>
+          <button
+            type="button"
+            class="fun-det-mini-toggle"
+            title="Track IDをリセット"
+            @click.stop="resetMotTracks"
+          >
+            IDリセット
+          </button>
           <button
             type="button"
             class="fun-det-mini-toggle"
@@ -381,7 +390,10 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls';
 import { calculateTileHeight, parseThumbnailParams } from '@/utils/thumbnailSprite';
 import { FrameExtractor } from '@/utils/newplayer/frameExtractor';
 import { PersonDetector } from '@/utils/newplayer/personDetector';
+import { MultiObjectTracker } from '@/utils/newplayer/tracker';
 import { leftEyeImageToSpherePoint, directionToLeftEyeImage } from '@/utils/newplayer/projectionMapper';
+
+const TRACK_COLORS = ['#22c55e', '#38bdf8', '#f59e0b', '#f472b6', '#a78bfa', '#84cc16', '#fb923c', '#2dd4bf'];
 
 const ZOOM_TUNING_SETTINGS_STORAGE_KEY = 'xbvr_funplayer_zoom_tuning_v1';
 
@@ -508,10 +520,11 @@ export default {
         width: '160px',
         height: '90px'
       },
-      // Step 1: 左眼元映像抽出 + 人物検出状態 (デフォルト OFF)
+      // Step 1/2: 左眼元映像抽出 + 人物検出 + MOT (ByteTrack) 状態 (デフォルト OFF)
       isPersonDetEnabled: false,
       showDetMinimap: true,
       detPersonBoxes: [],
+      detTracks: [],
       detInferMs: 0,
       detFps: 0,
       detIntervalMs: 260,
@@ -569,11 +582,15 @@ export default {
       return {
         filter: `brightness(${this.enhanceBrightness.toFixed(3)}) contrast(${this.enhanceContrast.toFixed(3)})`
       };
+    },
+    crowdedTrackCount() {
+      return this.detTracks.filter(t => t && t.isCrowded).length;
     }
   },
   mounted() {
     this.detExtractor = null;
     this.personDetector = null;
+    this.motTracker = null;
     this.lastDetRunAt = 0;
     this.detFpsTimes = [];
     this.detBusy = false;
@@ -1023,6 +1040,7 @@ export default {
 
       // 1. スプライトパラメータを計算して保持
       this.updateSpriteParams(file);
+      this.resetMotTracks();
 
       // 2. 動画ソースの設定と再生
       video.src = `/api/dms/file/${file.id}?dnt=true`;
@@ -1616,6 +1634,7 @@ export default {
       }
 
       this.isSeeking = false;
+      this.resetMotTracks();
       this.handleMouseMove();
     },
 
@@ -1755,11 +1774,22 @@ export default {
       }
     },
 
+    getTrackColor(trackId) {
+      return TRACK_COLORS[Math.abs((trackId || 1) - 1) % TRACK_COLORS.length];
+    },
+    resetMotTracks() {
+      if (this.motTracker) this.motTracker.reset();
+      this.detTracks = [];
+      this.detPersonBoxes = [];
+      this.needsUpdate = true;
+    },
     togglePersonDetection() {
       this.isPersonDetEnabled = !this.isPersonDetEnabled;
       if (this.isPersonDetEnabled) {
         if (!this.detExtractor) this.detExtractor = new FrameExtractor();
         if (!this.personDetector) this.personDetector = new PersonDetector({ preferWebGpu: false });
+        if (!this.motTracker) this.motTracker = new MultiObjectTracker();
+        this.motTracker.reset();
         this.detStatusMsg = 'モデル読込中...';
         this.detFpsTimes = [];
         this.lastDetRunAt = 0;
@@ -1777,11 +1807,13 @@ export default {
     },
     stopPersonDetection(disposeWorker = false) {
       this.detPersonBoxes = [];
+      this.detTracks = [];
       this.detInferMs = 0;
       this.detFps = 0;
       this.detStatusMsg = '';
       this.detFpsTimes = [];
       this.detBusy = false;
+      if (this.motTracker) this.motTracker.reset();
       this.clearDetOverlay();
       if (disposeWorker && this.personDetector) {
         this.personDetector.dispose();
@@ -1821,6 +1853,8 @@ export default {
         this.detInferMs = Math.round(performance.now() - t0);
         if (Array.isArray(boxes)) {
           this.detPersonBoxes = boxes.slice().sort((a, b) => (a.x1 + a.x2) - (b.x1 + b.x2));
+          if (!this.motTracker) this.motTracker = new MultiObjectTracker();
+          this.detTracks = this.motTracker.update(boxes, full.mediaTime, this.vrProjectionMode);
         }
         const tDone = performance.now();
         if (!Array.isArray(this.detFpsTimes)) this.detFpsTimes = [];
@@ -1900,21 +1934,29 @@ export default {
         }
       }
 
-      // 検出人物 Box 描画 (画面外も含む全員)
-      for (let i = 0; i < this.detPersonBoxes.length; i++) {
-        const b = this.detPersonBoxes[i];
+      // Step 2: MOT Track ID 別カラー + 密集/交差警告付き描画 (画面外も含む全員)
+      for (let i = 0; i < this.detTracks.length; i++) {
+        const tr = this.detTracks[i];
+        const b = tr.box;
         const x = b.x1 * mw;
         const y = b.y1 * mh;
         const bw = (b.x2 - b.x1) * mw;
         const bh = (b.y2 - b.y1) * mh;
-        ctx.strokeStyle = '#22c55e';
-        ctx.lineWidth = 1.5;
+        const color = tr.isCrowded ? '#f59e0b' : this.getTrackColor(tr.id);
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = tr.isCrowded ? 2 : 1.5;
+        if (tr.isCrowded) ctx.setLineDash([4, 2]);
         ctx.strokeRect(x, y, bw, bh);
-        ctx.fillStyle = 'rgba(34, 197, 94, 0.85)';
-        ctx.fillRect(x, Math.max(0, y - 12), 46, 12);
-        ctx.fillStyle = '#052e16';
+        ctx.setLineDash([]);
+        const label = tr.isCrowded ? `#${tr.id} ⚠` : `#${tr.id} ${Math.round(tr.score * 100)}%`;
         ctx.font = 'bold 9px sans-serif';
-        ctx.fillText(`P${i + 1} ${Math.round(b.score * 100)}%`, x + 2, Math.max(9, y - 3));
+        const tw = ctx.measureText(label).width + 6;
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+        ctx.fillRect(x, Math.max(0, y - 12), tw, 12);
+        ctx.fillStyle = color;
+        ctx.fillText(label, x + 3, Math.max(9, y - 3));
+        ctx.restore();
       }
     },
     drawDetOverlay(w, h, leftW, rightX, rightW) {
@@ -1927,7 +1969,7 @@ export default {
       const ctx = ov.getContext('2d');
       if (!ctx) return;
       ctx.clearRect(0, 0, w, h);
-      if (!this.isPersonDetEnabled || this.detPersonBoxes.length === 0) return;
+      if (!this.isPersonDetEnabled || this.detTracks.length === 0) return;
 
       const drawForViewport = (cam, vpX, vpW, vpH) => {
         if (!cam || vpW <= 0 || vpH <= 0) return;
@@ -1949,26 +1991,24 @@ export default {
           };
         };
 
-        for (let i = 0; i < this.detPersonBoxes.length; i++) {
-          const b = this.detPersonBoxes[i];
+        for (let i = 0; i < this.detTracks.length; i++) {
+          const tr = this.detTracks[i];
+          const b = tr.box;
+          const color = tr.isCrowded ? '#f59e0b' : this.getTrackColor(tr.id);
           const steps = 8;
           const perimeter = [];
-          // 上辺 (左→右)
           for (let s = 0; s < steps; s++) perimeter.push([b.x1 + ((b.x2 - b.x1) * s) / steps, b.y1]);
-          // 右辺 (上→下)
           for (let s = 0; s < steps; s++) perimeter.push([b.x2, b.y1 + ((b.y2 - b.y1) * s) / steps]);
-          // 下辺 (右→左)
           for (let s = 0; s < steps; s++) perimeter.push([b.x2 - ((b.x2 - b.x1) * s) / steps, b.y2]);
-          // 左辺 (下→上)
           for (let s = 0; s < steps; s++) perimeter.push([b.x1, b.y2 - ((b.y2 - b.y1) * s) / steps]);
 
           const projected = perimeter.map(([u, v]) => projectPoint(u, v));
           const visiblePts = projected.filter(Boolean);
           if (visiblePts.length < 3) continue;
 
-          // 球面投影された正確な曲線ポリゴンとして枠を描画（上下チルト時のズレを解消）
-          ctx.strokeStyle = '#22c55e';
-          ctx.lineWidth = 2;
+          ctx.strokeStyle = color;
+          ctx.lineWidth = tr.isCrowded ? 2.5 : 2;
+          ctx.setLineDash(tr.isCrowded ? [6, 4] : []);
           ctx.beginPath();
           let started = false;
           for (let k = 0; k <= projected.length; k++) {
@@ -1985,21 +2025,23 @@ export default {
             }
           }
           ctx.stroke();
+          ctx.setLineDash([]);
 
-          // ラベルは頭上中央 ([cx, b.y1]) に配置（画面外なら可視点の最上端）
           const topCenter = projectPoint((b.x1 + b.x2) * 0.5, b.y1);
           let labelPt = topCenter;
           if (!labelPt || labelPt.x < vpX || labelPt.x > vpX + vpW || labelPt.y < 18 || labelPt.y > vpH) {
             labelPt = visiblePts.reduce((best, p) => (p.y < best.y ? p : best), visiblePts[0]);
           }
-          const label = `P${i + 1} (${Math.round(b.score * 100)}%)`;
+          const label = tr.isCrowded
+            ? `ID#${tr.id} (${Math.round(tr.score * 100)}%) ⚠密集`
+            : `ID#${tr.id} (${Math.round(tr.score * 100)}%)`;
           ctx.font = 'bold 12px sans-serif';
           const tw = ctx.measureText(label).width + 10;
           const lx = Math.max(vpX + 2, Math.min(vpX + vpW - tw - 2, labelPt.x - tw * 0.5));
           const ly = Math.max(20, Math.min(vpH - 4, labelPt.y - 4));
           ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
           ctx.fillRect(lx, ly - 18, tw, 18);
-          ctx.fillStyle = '#4ade80';
+          ctx.fillStyle = color;
           ctx.fillText(label, lx + 5, ly - 5);
         }
         ctx.restore();
@@ -2997,6 +3039,15 @@ export default {
   height: 8px;
   border-radius: 999px;
   background: #22c55e;
+}
+
+.fun-det-crowd-badge {
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.22);
+  border: 1px solid rgba(245, 158, 11, 0.65);
+  color: #fbbf24;
+  font-size: 10px;
 }
 
 .fun-det-mini-toggle {
