@@ -1226,7 +1226,8 @@ export default {
         uHighlightCompress: { value: 0.0 },
         uFillBlackMask: { value: this.isRearVisible ? 1.0 : 0.0 },
         uLensMaskW: { value: 0.0 },
-        uLensMaskH: { value: 0.42 }
+        uLensMaskH: { value: 0.42 },
+        uLensMaskCy: { value: 0.5 }
       };
       this.vr.enhanceUniforms = enhanceUniforms;
       material.onBeforeCompile = (shader) => {
@@ -1237,6 +1238,7 @@ export default {
         shader.uniforms.uFillBlackMask = enhanceUniforms.uFillBlackMask;
         shader.uniforms.uLensMaskW = enhanceUniforms.uLensMaskW;
         shader.uniforms.uLensMaskH = enhanceUniforms.uLensMaskH;
+        shader.uniforms.uLensMaskCy = enhanceUniforms.uLensMaskCy;
         shader.fragmentShader =
           'uniform float uEnhanceEnabled;\n' +
           'uniform float uBrightness;\n' +
@@ -1245,6 +1247,7 @@ export default {
           'uniform float uFillBlackMask;\n' +
           'uniform float uLensMaskW;\n' +
           'uniform float uLensMaskH;\n' +
+          'uniform float uLensMaskCy;\n' +
           shader.fragmentShader;
         shader.fragmentShader = shader.fragmentShader.replace(
           '#include <dithering_fragment>',
@@ -1253,7 +1256,7 @@ export default {
           if (uFillBlackMask > 0.5 && uLensMaskW > 0.005) {
             float eyeU = vMapUv.x * 2.0;
             float edgeDist = min(eyeU, 1.0 - eyeU);
-            float nv = (vMapUv.y - 0.5) / max(uLensMaskH, 0.15);
+            float nv = (vMapUv.y - uLensMaskCy) / max(uLensMaskH, 0.15);
             if (abs(nv) < 1.02 && edgeDist < uLensMaskW + 0.016) {
               // 動画からフィット済みの完全滑らかな半円弧 validDist(v) を使用するため、
               // 暗い葉・格子・テレビ等で行ごとに境界がガタつく横縞が原理的に発生しない
@@ -1420,6 +1423,7 @@ export default {
       if (this.vr && this.vr.enhanceUniforms) {
         if (this.vr.enhanceUniforms.uLensMaskW) this.vr.enhanceUniforms.uLensMaskW.value = 0.0;
         if (this.vr.enhanceUniforms.uLensMaskH) this.vr.enhanceUniforms.uLensMaskH.value = 0.42;
+        if (this.vr.enhanceUniforms.uLensMaskCy) this.vr.enhanceUniforms.uLensMaskCy.value = 0.5;
       }
       // projection に応じて初期モードを自動判定
       this.viewMode = file.projection === 'flat' ? 'flat' : 'vr';
@@ -1992,27 +1996,34 @@ export default {
           const cx = Math.max(0, Math.min(S - 1, x));
           const cy = Math.max(0, Math.min(S - 1, y));
           const o = (cy * S + cx) * 4;
-          return Math.max(data[o], data[o + 1], data[o + 2]) < 15;
+          return Math.max(data[o], data[o + 1], data[o + 2]) < 18;
         };
 
-        // 左右それぞれの黒帯幅を計測（端付近のメーカーロゴは奥が黒なら読み飛ばす）
+        // 左右それぞれの黒帯幅を計測（最大35%幅まで対応、IPPA/メーカーロゴ等の内部小領域は連続非黒判定で読み飛ばす）
         const wSym = new Float32Array(S);
-        const maxScan = Math.floor(S * 0.20);
-        for (let y = 10; y < S - 10; y++) {
+        const maxScan = Math.floor(S * 0.35);
+        const isSustainedValid = (startX, y, dir) => {
+          let nonBlack = 0;
+          for (let k = 0; k < 6; k++) {
+            if (!isBlack(startX + dir * k * 2, y)) nonBlack++;
+          }
+          return nonBlack >= 5;
+        };
+        for (let y = 4; y < S - 4; y++) {
           let wL = 0;
           for (let d = 0; d < maxScan; d++) {
-            if (!isBlack(d, y)) {
-              if (d < 10 && isBlack(d + 5, y)) continue;
-              if (!isBlack(d + 2, y)) { wL = d; break; }
+            if (!isBlack(d, y) && isSustainedValid(d, y, 1)) {
+              wL = d;
+              break;
             }
             wL = d + 1;
           }
           let wR = 0;
           for (let d = 0; d < maxScan; d++) {
             const x = S - 1 - d;
-            if (!isBlack(x, y)) {
-              if (d < 10 && isBlack(x - 5, y)) continue;
-              if (!isBlack(x - 2, y)) { wR = d; break; }
+            if (!isBlack(x, y) && isSustainedValid(x, y, -1)) {
+              wR = d;
+              break;
             }
             wR = d + 1;
           }
@@ -2020,11 +2031,11 @@ export default {
           wSym[y] = Math.min(wL, wR) / S;
         }
 
-        // 中央付近（v = 0.45〜0.55）の中央値から黒半円の有無を判定
+        // 中央帯（v = 0.40〜0.60）の上位75%点から黒半円の最大幅を推定
         const midSamples = [];
-        for (let y = 72; y <= 88; y++) midSamples.push(wSym[y]);
+        for (let y = 64; y <= 96; y++) midSamples.push(wSym[y]);
         midSamples.sort((a, b) => a - b);
-        const midW = midSamples[Math.floor(midSamples.length / 2)] || 0;
+        const midW = midSamples[Math.floor(midSamples.length * 0.75)] || 0;
 
         if (midW < 0.015) {
           // この動画には黒半円レンズケラレが存在しない
@@ -2036,32 +2047,40 @@ export default {
           return;
         }
 
-        // 滑らかな楕円弧 W(v) = Wmax * sqrt(max(0, 1 - ((v - 0.5) / Hhalf)^2)) を L1 フィッティング
+        // 滑らかな楕円弧 W(v) = Wmax * sqrt(max(0, 1 - ((v - Cy) / Hhalf)^2)) を (Wmax, Hhalf, Cy) で L1 フィッティング
+        // はみ出し（黒の取り残し）を防ぐため、過小評価に 2.2 倍の重みを与える非対称 L1 誤差を使用
         let bestW = midW;
-        let bestH = 0.40;
+        let bestH = 0.42;
+        let bestCy = 0.5;
         let bestErr = Infinity;
-        for (let wi = -3; wi <= 3; wi++) {
-          const candW = Math.max(0.015, Math.min(0.18, midW + wi * 0.004));
-          for (let hi = 24; hi <= 65; hi++) {
-            const candH = hi * 0.01;
-            let err = 0;
-            for (let y = 6; y <= 153; y += 2) {
-              const v = (y + 0.5) / S;
-              const nv = (v - 0.5) / candH;
-              const pred = Math.abs(nv) < 1 ? candW * Math.sqrt(1 - nv * nv) : 0;
-              err += Math.abs(wSym[y] - pred);
-            }
-            if (err < bestErr) {
-              bestErr = err;
-              bestW = candW;
-              bestH = candH;
+        for (let ci = -4; ci <= 4; ci++) {
+          const candCy = 0.5 + ci * 0.015;
+          for (let wi = -2; wi <= 5; wi++) {
+            const candW = Math.max(0.015, Math.min(0.34, midW + wi * 0.005));
+            for (let hi = 24; hi <= 66; hi += 2) {
+              const candH = hi * 0.01;
+              let err = 0;
+              for (let y = 6; y <= 153; y += 3) {
+                const v = (y + 0.5) / S;
+                const nv = (v - candCy) / candH;
+                const pred = Math.abs(nv) < 1 ? candW * Math.sqrt(1 - nv * nv) : 0;
+                const diff = wSym[y] - pred;
+                err += diff > 0 ? diff * 2.2 : -diff;
+              }
+              if (err < bestErr) {
+                bestErr = err;
+                bestW = candW;
+                bestH = candH;
+                bestCy = candCy;
+              }
             }
           }
         }
 
         if (this.vr && this.vr.enhanceUniforms) {
-          if (this.vr.enhanceUniforms.uLensMaskW) this.vr.enhanceUniforms.uLensMaskW.value = bestW;
+          if (this.vr.enhanceUniforms.uLensMaskW) this.vr.enhanceUniforms.uLensMaskW.value = Math.min(0.35, bestW + 0.004);
           if (this.vr.enhanceUniforms.uLensMaskH) this.vr.enhanceUniforms.uLensMaskH.value = bestH;
+          if (this.vr.enhanceUniforms.uLensMaskCy) this.vr.enhanceUniforms.uLensMaskCy.value = bestCy;
         }
         this.lensMaskCalibrated = true;
         this.needsUpdate = true;
