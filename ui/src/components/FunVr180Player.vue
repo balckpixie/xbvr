@@ -11,7 +11,7 @@
       >
       <canvas v-show="viewMode === 'vr'" ref="vrCanvas" class="vr-canvas"></canvas>
       <!-- Step 1: VRビューポート上の3D投影人物検出枠オーバーレイ -->
-      <canvas v-show="viewMode === 'vr' && isPersonDetEnabled" ref="detOverlayCanvas" class="fun-det-overlay"></canvas>
+      <canvas v-show="viewMode === 'vr' && isPersonDetEnabled && showDetOverlay" ref="detOverlayCanvas" class="fun-det-overlay"></canvas>
 
       <!-- Step 1: 人物検出ステータス & 診断チップ（左上） -->
       <div
@@ -63,6 +63,15 @@
             @click.stop="showDetMinimap = !showDetMinimap"
           >
             {{ showDetMinimap ? 'ミニマップ ON' : 'ミニマップ OFF' }}
+          </button>
+          <button
+            type="button"
+            class="fun-det-mini-toggle"
+            :class="{ 'is-active': showDetOverlay }"
+            title="メイン画面上の人物検出枠の表示/非表示"
+            @click.stop="showDetOverlay = !showDetOverlay; needsUpdate = true"
+          >
+            {{ showDetOverlay ? '検出枠 ON' : '検出枠 OFF' }}
           </button>
         </div>
 
@@ -1006,6 +1015,7 @@ export default {
       isPersonDetEnabled: false,
       funDefaultFillRatio: 0.88,
       showDetMinimap: true,
+      showDetOverlay: true,
       showTrackTuning: false,
       trackDirSpeed: savedTrackTuning.trackDirSpeed,
       trackZoomSpeed: savedTrackTuning.trackZoomSpeed,
@@ -3614,7 +3624,7 @@ export default {
       const ctx = ov.getContext('2d');
       if (!ctx) return;
       ctx.clearRect(0, 0, w, h);
-      if (!this.isPersonDetEnabled || this.detTracks.length === 0) return;
+      if (!this.isPersonDetEnabled || !this.showDetOverlay || this.detTracks.length === 0) return;
 
       const drawForViewport = (cam, vpX, vpW, vpH) => {
         if (!cam || vpW <= 0 || vpH <= 0) return;
