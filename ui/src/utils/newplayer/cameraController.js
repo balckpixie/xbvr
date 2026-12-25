@@ -15,13 +15,15 @@ export class CameraController {
     this.maxDist = options.maxDist || 1200
     this.sphereRadius = options.sphereRadius || 1000
     this.dirSmooth = options.dirSmooth || 0.14
-    this.fovSmooth = options.fovSmooth || 0.14
-    this.distSmooth = options.distSmooth || 0.16
+    this.fovSmooth = options.fovSmooth || 0.06
+    this.distSmooth = options.distSmooth || 0.06
+    this.zoomDeadbandRatio = options.zoomDeadbandRatio || 0.12
     this.maxStaleSec = options.maxStaleSec || 0.85
 
     this.targetAngles = null
     this.targetFov = null
     this.targetDist = null
+    this.stableBaseFov = null
     this.clampedAtBoundary = false
   }
 
@@ -29,6 +31,7 @@ export class CameraController {
     this.targetAngles = null
     this.targetFov = null
     this.targetDist = null
+    this.stableBaseFov = null
     this.clampedAtBoundary = false
   }
 
@@ -58,11 +61,26 @@ export class CameraController {
     const aspect = Math.max(0.5, camera.aspect || 1.777)
     const fill = Math.max(0.15, Math.min(0.95, targetFillRatio || 0.45))
 
-    // 垂直・水平それぞれの必要実効画角（球面中心基準）から大きい方を採用し、ユーザーズーム倍率を適用
+    // 高さ (spanV) 基準を基本とし、腕の開閉など横幅 (spanH) の一時的な変動によるズーム暴れを防ぐ
+    // （寝姿勢などで極端に横長な場合のみ、画面から大きく切れない緩やかな下限のみ考慮）
     const reqFovV = spec.spanV / fill
-    const reqFovH = spec.spanH / (fill * aspect)
+    const reqFovHGuard = (spec.spanH / aspect) * 0.65
+    const rawBaseFov = Math.max(8, Math.min(150, Math.max(reqFovV, reqFovHGuard)))
+
+    // 自動ズームのデッドバンド（±12%以内のブレは無視）＋緩やか追従
+    if (this.stableBaseFov == null) {
+      this.stableBaseFov = rawBaseFov
+    } else {
+      const deadband = this.zoomDeadbandRatio || 0.12
+      const relDiff = Math.abs(rawBaseFov - this.stableBaseFov) / Math.max(10, this.stableBaseFov)
+      if (relDiff > deadband) {
+        this.stableBaseFov += (rawBaseFov - this.stableBaseFov) * 0.08
+      }
+    }
+
+    // ユーザーのホイールズーム倍率は不感帯をバイパスして即時反映
     const safeZoom = Math.max(0.30, Math.min(4.0, Number(zoomScale) || 1.0))
-    const reqEffectiveFov = Math.max(8, Math.min(150, Math.max(reqFovV, reqFovH) / safeZoom))
+    const reqEffectiveFov = Math.max(8, Math.min(150, this.stableBaseFov / safeZoom))
 
     // 歪みを抑えるため、まず低歪みの基準視野角 (baseFov) のままカメラ距離 (minDist〜maxDist) で調整し、
     // 距離範囲で収まらない場合のみ視野角 (minFov〜maxFov) を調整する
@@ -113,13 +131,13 @@ export class CameraController {
    * @param {number} dtSec
    * @returns {boolean} カメラが変化したか
    */
-  applySmoothing (camera, controls, dtSec = 0.016) {
+  applySmoothing (camera, controls, dtSec = 0.016, fastZoom = false) {
     if (!this.targetAngles || !camera || !controls) return false
 
     const frameScale = Math.min(2.5, Math.max(0.3, dtSec / 0.016))
     const dirAlpha = 1 - Math.pow(1 - this.dirSmooth, frameScale)
-    const distAlpha = 1 - Math.pow(1 - this.distSmooth, frameScale)
-    const fovAlpha = 1 - Math.pow(1 - this.fovSmooth, frameScale)
+    const distAlpha = fastZoom ? 0.45 : (1 - Math.pow(1 - this.distSmooth, frameScale))
+    const fovAlpha = fastZoom ? 0.45 : (1 - Math.pow(1 - this.fovSmooth, frameScale))
 
     const offset = camera.position.clone().sub(controls.target)
     const sph = new THREE.Spherical().setFromVector3(offset)

@@ -2044,7 +2044,7 @@ export default {
             0.72,
             nextScale
           );
-          cc.applySmoothing(cam, ctrl, 0.04);
+          cc.applySmoothing(cam, ctrl, 0.016, true);
           this.currentFov = cam.fov;
           this.currentDistance = Math.round(cam.position.distanceTo(ctrl.target));
         }
