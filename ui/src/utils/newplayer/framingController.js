@@ -197,15 +197,15 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
     }
     if (parts.vzoneBox) {
       const vh = Math.max(0.04, parts.vzoneBox.y2 - parts.vzoneBox.y1)
-      // Vゾーン下端に余裕を持たせて下方向へ拡張（下端が見切れず中心も適正位置へ）
+      // Vゾーン下端に余裕を持たせて下方向へ拡張（tb.y2での頭打ちも解消）
       pts.push(
         { x: parts.vzoneBox.x1, y: parts.vzoneBox.y1 },
-        { x: parts.vzoneBox.x2, y: Math.min(tb.y2, parts.vzoneBox.y2 + vh * 0.42) }
+        { x: parts.vzoneBox.x2, y: Math.min(0.99, parts.vzoneBox.y2 + vh * 0.42) }
       )
     } else if (lHip || rHip) {
       // 骨格の腰(hip)はVゾーンより上にあるため下端を下方へ補正
-      if (lHip) pts.push({ x: lHip.x, y: Math.min(tb.y2, lHip.y + torsoSpanY * 0.32) })
-      if (rHip) pts.push({ x: rHip.x, y: Math.min(tb.y2, rHip.y + torsoSpanY * 0.32) })
+      if (lHip) pts.push({ x: lHip.x, y: Math.min(0.99, lHip.y + torsoSpanY * 0.32) })
+      if (rHip) pts.push({ x: rHip.x, y: Math.min(0.99, rHip.y + torsoSpanY * 0.32) })
     }
     // バストまたはVゾーンの片方＋骨格が不足している場合は相方を推定補完して上下バランスを保つ
     if (parts.vzoneBox && !parts.bustBox && !lSh && !rSh) {
@@ -254,14 +254,14 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
       const vh = Math.max(0.04, parts.vzoneBox.y2 - parts.vzoneBox.y1)
       pts.push(
         { x: parts.vzoneBox.x1, y: parts.vzoneBox.y1 },
-        { x: parts.vzoneBox.x2, y: Math.min(tb.y2, parts.vzoneBox.y2 + vh * 0.42) }
+        { x: parts.vzoneBox.x2, y: Math.min(0.99, parts.vzoneBox.y2 + vh * 0.42) }
       )
     } else if (lHip || rHip) {
       const hipY = (lHip && rHip) ? ((lHip.y + rHip.y) * 0.5) : (lHip ? lHip.y : rHip.y)
       const topRefY = (lSh && rSh) ? (lSh.y + rSh.y) * 0.5 : tb.y1 + th * 0.2
       const spanY = Math.max(0.10, hipY - topRefY)
-      if (lHip) pts.push({ x: lHip.x, y: Math.min(tb.y2, lHip.y + spanY * 0.32) })
-      if (rHip) pts.push({ x: rHip.x, y: Math.min(tb.y2, rHip.y + spanY * 0.32) })
+      if (lHip) pts.push({ x: lHip.x, y: Math.min(0.99, lHip.y + spanY * 0.32) })
+      if (rHip) pts.push({ x: rHip.x, y: Math.min(0.99, rHip.y + spanY * 0.32) })
     }
     if (nose && lSh && rSh) {
       const shW = Math.max(0.06, Math.hypot(rSh.x - lSh.x, rSh.y - lSh.y))
