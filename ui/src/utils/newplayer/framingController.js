@@ -149,14 +149,37 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
     return { ...clampBox(tb.x1 + tw * 0.2, tb.y1 + th * 0.48, tb.x2 - tw * 0.2, tb.y1 + th * 0.74), source: 'box-vzone-fallback', isFallback: true }
   }
 
-  // 5. トルソー (torso)
+  // 5. トルソー (torso: 胸〜Vゾーン)
   if (mode === 'torso') {
-    const pts = [lSh, rSh, lHip, rHip]
+    const pts = []
     if (parts.bustBox) {
       pts.push({ x: parts.bustBox.x1, y: parts.bustBox.y1 }, { x: parts.bustBox.x2, y: parts.bustBox.y2 })
     }
-    const b = boundingBoxOfPoints(pts, 0.16, 0.14)
-    if (b) return { ...b, source: 'pose-torso', isFallback: false }
+    if (parts.vzoneBox) {
+      pts.push({ x: parts.vzoneBox.x1, y: parts.vzoneBox.y1 }, { x: parts.vzoneBox.x2, y: parts.vzoneBox.y2 })
+    }
+    if (lSh) pts.push(lSh)
+    if (rSh) pts.push(rSh)
+    if (!parts.vzoneBox) {
+      if (lHip) pts.push(lHip)
+      if (rHip) pts.push(rHip)
+    }
+    // バストまたはVゾーンの片方＋骨格が不足している場合は相方を推定補完して上下バランスを保つ
+    if (parts.vzoneBox && !parts.bustBox && !lSh && !rSh) {
+      const vw = Math.max(0.05, parts.vzoneBox.x2 - parts.vzoneBox.x1)
+      const vh = Math.max(0.05, parts.vzoneBox.y2 - parts.vzoneBox.y1)
+      const vcx = (parts.vzoneBox.x1 + parts.vzoneBox.x2) * 0.5
+      pts.push({ x: vcx - vw * 0.75, y: Math.max(tb.y1, parts.vzoneBox.y1 - vh * 2.1) })
+      pts.push({ x: vcx + vw * 0.75, y: Math.max(tb.y1, parts.vzoneBox.y1 - vh * 2.1) })
+    } else if (parts.bustBox && !parts.vzoneBox && !lHip && !rHip) {
+      const bw = Math.max(0.06, parts.bustBox.x2 - parts.bustBox.x1)
+      const bh = Math.max(0.05, parts.bustBox.y2 - parts.bustBox.y1)
+      const bcx = (parts.bustBox.x1 + parts.bustBox.x2) * 0.5
+      pts.push({ x: bcx - bw * 0.5, y: Math.min(tb.y2, parts.bustBox.y2 + bh * 1.9) })
+      pts.push({ x: bcx + bw * 0.5, y: Math.min(tb.y2, parts.bustBox.y2 + bh * 1.9) })
+    }
+    const b = boundingBoxOfPoints(pts, 0.14, 0.10)
+    if (b) return { ...b, source: parts.vzoneBox ? 'onnx-pose-torso' : 'pose-torso', isFallback: false }
     return { ...clampBox(tb.x1 + tw * 0.1, tb.y1 + th * 0.18, tb.x2 - tw * 0.1, tb.y1 + th * 0.66), source: 'box-torso-fallback', isFallback: true }
   }
 
@@ -175,15 +198,24 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
     return { ...clampBox(tb.x1 + tw * 0.08, tb.y1, tb.x2 - tw * 0.08, tb.y1 + th * 0.50), source: 'box-busttop-fallback', isFallback: true }
   }
 
-  // 7. 上半身 (upper)
+  // 7. 上半身 (upper: 頭〜Vゾーン、肘の広がりによる左右ブレを除外しVゾーンを最優先アンカー)
   if (mode === 'upper') {
-    const pts = [nose, lEye, rEye, lSh, rSh, lElb, rElb, lHip, rHip]
+    const pts = [nose, lEye, rEye, lSh, rSh]
+    if (parts.vzoneBox) {
+      pts.push({ x: parts.vzoneBox.x1, y: parts.vzoneBox.y1 }, { x: parts.vzoneBox.x2, y: parts.vzoneBox.y2 })
+    } else {
+      if (lHip) pts.push(lHip)
+      if (rHip) pts.push(rHip)
+    }
     if (nose && lSh && rSh) {
       const shW = Math.max(0.06, Math.hypot(rSh.x - lSh.x, rSh.y - lSh.y))
-      pts.push({ x: nose.x, y: Math.max(0.01, nose.y - shW * 0.5) })
+      pts.push({ x: nose.x, y: Math.max(0.01, nose.y - shW * 0.52) })
+    } else if (parts.vzoneBox && !nose && !lSh && !rSh) {
+      // 骨格未検出でもVゾーンが取れていれば頭頂(tb.y1)〜Vゾーン下端で上半身を構成
+      pts.push({ x: (parts.vzoneBox.x1 + parts.vzoneBox.x2) * 0.5, y: tb.y1 })
     }
     const b = boundingBoxOfPoints(pts, 0.12, 0.08)
-    if (b) return { ...b, source: 'pose-upper', isFallback: false }
+    if (b) return { ...b, source: parts.vzoneBox ? 'onnx-pose-upper' : 'pose-upper', isFallback: false }
     return { ...clampBox(tb.x1 + tw * 0.04, tb.y1, tb.x2 - tw * 0.04, tb.y1 + th * 0.68), source: 'box-upper-fallback', isFallback: true }
   }
 

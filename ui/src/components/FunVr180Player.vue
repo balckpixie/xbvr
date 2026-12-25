@@ -3266,9 +3266,10 @@ export default {
         const hasDetectedPart = Boolean(
           parts && (
             ((mode === 'face' || mode === 'mouth') && parts.faceBox) ||
-            ((mode === 'bust' || mode === 'busttop' || mode === 'torso') && (parts.bustBox || parts.poseLandmarks)) ||
+            ((mode === 'bust' || mode === 'busttop') && (parts.bustBox || parts.poseLandmarks)) ||
+            (mode === 'torso' && (parts.vzoneBox || parts.bustBox || parts.poseLandmarks)) ||
             (mode === 'vzone' && (parts.vzoneBox || parts.poseLandmarks)) ||
-            (mode === 'upper' && parts.poseLandmarks)
+            (mode === 'upper' && (parts.vzoneBox || parts.poseLandmarks))
           )
         );
 

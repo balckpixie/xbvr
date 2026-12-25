@@ -1,6 +1,6 @@
 import { detectFacesWithYuNet, detectFacesWithYuNetBitmap } from '@/utils/yunetDetector'
 import { detectBodyByPose } from '@/utils/faceTracker'
-import { detectBestBust, detectBestVzone } from '@/utils/bustTracker'
+import { detectBestBust, detectBestVzone, detectBestBustAndVzone } from '@/utils/bustTracker'
 
 /**
  * ROI 内正規化矩形 (cx, cy, width, height) を左眼元映像座標 (x1, y1, x2, y2) へ復元する。
@@ -49,13 +49,17 @@ export class PartEstimator {
   constructor () {
     this.lastOnnxAt = 0
     this.cachedBust = null
+    this.cachedBustAt = 0
     this.cachedVzone = null
+    this.cachedVzoneAt = 0
     this.lastTargetTrackId = null
   }
 
   resetCache () {
     this.cachedBust = null
+    this.cachedBustAt = 0
     this.cachedVzone = null
+    this.cachedVzoneAt = 0
     this.lastOnnxAt = 0
   }
 
@@ -79,7 +83,7 @@ export class PartEstimator {
     const needFace = mode === 'face' || mode === 'mouth'
     const needPose = mode === 'torso' || mode === 'busttop' || mode === 'upper' || mode === 'bust' || mode === 'vzone'
     const needBustOnnx = mode === 'bust' || mode === 'busttop' || mode === 'torso'
-    const needVzoneOnnx = mode === 'vzone'
+    const needVzoneOnnx = mode === 'vzone' || mode === 'torso' || mode === 'upper'
 
     // 全身モードは人物Box＋顔Xアンカーで十分高速・安定なため追加推論をスキップ
     if (mode === 'body') {
@@ -159,30 +163,74 @@ export class PartEstimator {
       }
     }
 
-    // ONNX 部位検出 (320n.onnx) は 320ms 間隔で間引き実行して軽量化
-    const shouldRunOnnx = (needBustOnnx || needVzoneOnnx) && (now - this.lastOnnxAt >= 320)
+    // ONNX 部位検出 (320n.onnx) は 280ms 間隔で実行（バスト＋Vゾーン同時時は 1 回の推論で両方取得）
+    const shouldRunOnnx = (needBustOnnx || needVzoneOnnx) && (now - this.lastOnnxAt >= 280)
     if (shouldRunOnnx) {
       this.lastOnnxAt = now
-      if (needBustOnnx) {
+      const vzoneOpts = { allowBackView: true }
+      if (needBustOnnx && needVzoneOnnx) {
+        try {
+          const both = await detectBestBustAndVzone(bodyRoi.canvas, null, null, null, null, vzoneOpts)
+          if (both && both.bust) {
+            this.cachedBust = restoreBoxFromRoi(both.bust, bodyRoi.rect)
+            this.cachedBustAt = now
+          }
+          if (both && both.vzone) {
+            this.cachedVzone = restoreBoxFromRoi(both.vzone, bodyRoi.rect)
+            this.cachedVzoneAt = now
+          }
+        } catch (e) {
+          // ignore transient ONNX errors
+        }
+      } else if (needBustOnnx) {
         try {
           const bRes = await detectBestBust(bodyRoi.canvas, null)
-          this.cachedBust = bRes ? restoreBoxFromRoi(bRes, bodyRoi.rect) : null
+          if (bRes) {
+            this.cachedBust = restoreBoxFromRoi(bRes, bodyRoi.rect)
+            this.cachedBustAt = now
+          }
         } catch (e) {
-          this.cachedBust = null
+          // ignore
+        }
+      } else if (needVzoneOnnx) {
+        try {
+          const vRes = await detectBestVzone(bodyRoi.canvas, null, null, null, null, vzoneOpts)
+          if (vRes) {
+            this.cachedVzone = restoreBoxFromRoi(vRes, bodyRoi.rect)
+            this.cachedVzoneAt = now
+          }
+        } catch (e) {
+          // ignore
         }
       }
-      if (needVzoneOnnx) {
-        try {
-          const vRes = await detectBestVzone(bodyRoi.canvas, null)
-          this.cachedVzone = vRes ? restoreBoxFromRoi(vRes, bodyRoi.rect) : null
-        } catch (e) {
-          this.cachedVzone = null
+
+      // Vゾーンが全身ROIで未検出だった場合、腰〜下腹部サブROI（約2倍解像度）で再検出して認識率を大幅に向上
+      if (needVzoneOnnx && (now - this.cachedVzoneAt > 500 || !this.cachedVzone)) {
+        const tb = track.box
+        const th = Math.max(0.05, tb.y2 - tb.y1)
+        const pelvisSubBox = {
+          x1: tb.x1,
+          y1: Math.min(0.95, tb.y1 + th * 0.28),
+          x2: tb.x2,
+          y2: Math.min(1.0, tb.y1 + th * 0.92)
+        }
+        const pelvisRoi = extractor.extractLeftEyeRoi(video, pelvisSubBox, 0.12, 384)
+        if (pelvisRoi) {
+          try {
+            const vSub = await detectBestVzone(pelvisRoi.canvas, null, null, null, null, vzoneOpts)
+            if (vSub) {
+              this.cachedVzone = restoreBoxFromRoi(vSub, pelvisRoi.rect)
+              this.cachedVzoneAt = now
+            }
+          } catch (e) {
+            // ignore
+          }
         }
       }
     }
 
-    if (needBustOnnx && this.cachedBust) out.bustBox = this.cachedBust
-    if (needVzoneOnnx && this.cachedVzone) out.vzoneBox = this.cachedVzone
+    if (needBustOnnx && this.cachedBust && (now - this.cachedBustAt) < 1800) out.bustBox = this.cachedBust
+    if (needVzoneOnnx && this.cachedVzone && (now - this.cachedVzoneAt) < 1800) out.vzoneBox = this.cachedVzone
 
     return out
   }
