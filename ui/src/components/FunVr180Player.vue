@@ -1139,34 +1139,48 @@ export default {
                                || (bDnMax < 0.055)
                                || (bFarUpMax < 0.055 && bFarDnMax < 0.055);
                 if (inMaskBand) {
-                  // 内側（有効映像側 d=0.175）から外側（端 d=0）へ向かって走査することで、
-                  // 黒半円内にメーカーロゴや文字があっても必ず半円の外周境界 validDist を正確に検出する
-                  float lo = -1.0;
-                  float hi = 0.175;
-                  for (int si = 1; si <= 12; si++) {
-                    float d = 0.175 - float(si) * 0.0145;
-                    if (d < 0.001) d = 0.001;
+                  // 端（d=0）から内側（d=0.145）へ向かって走査し、有効映像の開始境界 validDist を特定する。
+                  // ・内側からの走査と異なり、半円より奥にある黒いテレビや家具には到達しない。
+                  // ・端付近（d < 0.055）にメーカーロゴ（本中など）があっても、その奥（+0.030）が黒ならロゴとみなして読み飛ばす。
+                  float lo = 0.0;
+                  float hi = -1.0;
+                  for (int si = 1; si <= 11; si++) {
+                    float d = float(si) * 0.013;
                     float tEyeU = clamp(borderEyeU + dirSign * d, 0.001, 0.999);
                     vec3 tCol = texture2D(map, vec2(tEyeU * 0.5, vMapUv.y)).rgb;
                     float tMax = max(tCol.r, max(tCol.g, tCol.b));
-                    if (tMax < 0.050) {
-                      lo = d;
-                      break;
+                    if (tMax > 0.055) {
+                      float nEyeU = clamp(borderEyeU + dirSign * (d + 0.012), 0.001, 0.999);
+                      vec3 nCol = texture2D(map, vec2(nEyeU * 0.5, vMapUv.y)).rgb;
+                      float nMax = max(nCol.r, max(nCol.g, nCol.b));
+                      bool isLogo = false;
+                      if (d < 0.055) {
+                        float fEyeU = clamp(borderEyeU + dirSign * (d + 0.030), 0.001, 0.999);
+                        vec3 fCol = texture2D(map, vec2(fEyeU * 0.5, vMapUv.y)).rgb;
+                        float fMax = max(fCol.r, max(fCol.g, fCol.b));
+                        if (fMax < 0.050) {
+                          isLogo = true;
+                        }
+                      }
+                      if (!isLogo && nMax > 0.055) {
+                        hi = d;
+                        break;
+                      }
                     }
-                    hi = d;
+                    lo = d;
                   }
                   float validDist = -1.0;
-                  if (lo >= 0.0) {
-                    // 5回二分探索でサブピクセル精度（約0.00045）まで境界を精密化
+                  if (hi > 0.0) {
+                    // 5回二分探索でサブピクセル精度（約0.0004）まで境界を精密化
                     for (int bi = 0; bi < 5; bi++) {
                       float mid = 0.5 * (lo + hi);
                       float tEyeU = clamp(borderEyeU + dirSign * mid, 0.001, 0.999);
                       vec3 tCol = texture2D(map, vec2(tEyeU * 0.5, vMapUv.y)).rgb;
                       float tMax = max(tCol.r, max(tCol.g, tCol.b));
-                      if (tMax < 0.050) {
-                        lo = mid;
-                      } else {
+                      if (tMax > 0.055) {
                         hi = mid;
+                      } else {
+                        lo = mid;
                       }
                     }
                     validDist = hi;
