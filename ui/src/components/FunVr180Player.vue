@@ -22,36 +22,11 @@
         @click.stop
       >
         <div class="fun-det-chip">
-          <span class="fun-det-dot"></span>
-          <span>追跡: {{ detTracks.length }}人</span>
-          <span v-if="crowdedTrackCount > 0" class="fun-det-crowd-badge">⚠密集 {{ crowdedTrackCount }}</span>
-          <span v-if="detStatusMsg">{{ detStatusMsg }}</span>
-          <template v-else>
-            <span>{{ detInferMs }}ms</span>
-            <span>{{ detFps }}fps</span>
-          </template>
-          <button
-            type="button"
-            class="fun-det-mini-toggle"
-            :class="{ 'is-active': detPreferWebGpu && detActiveProvider === 'webgpu' }"
-            :title="`推論バックエンド切替 (現在: ${detActiveProvider.toUpperCase()})`"
-            @click.stop="toggleDetWebGpu"
-          >
-            {{ detActiveProvider === 'webgpu' ? 'GPU' : 'WASM' }}
-          </button>
-          <button
-            type="button"
-            class="fun-det-mini-toggle"
-            title="Track IDをリセット"
-            @click.stop="resetMotTracks"
-          >
-            IDリセット
-          </button>
           <button
             type="button"
             class="fun-det-mini-toggle"
             :class="{ 'is-active': showTrackTuning }"
-            title="追従スピード・不感帯（遊び）を調整"
+            title="追従スピード・不感帯（遊び）・デバッグ設定を調整"
             @click.stop="showTrackTuning = !showTrackTuning"
           >
             追従設定
@@ -60,22 +35,14 @@
             type="button"
             class="fun-det-mini-toggle"
             :class="{ 'is-active': showDetMinimap }"
+            title="左下ミニマップの表示/非表示"
             @click.stop="showDetMinimap = !showDetMinimap"
           >
-            {{ showDetMinimap ? 'ミニマップ ON' : 'ミニマップ OFF' }}
-          </button>
-          <button
-            type="button"
-            class="fun-det-mini-toggle"
-            :class="{ 'is-active': showDetOverlay }"
-            title="メイン画面上の人物検出枠の表示/非表示"
-            @click.stop="showDetOverlay = !showDetOverlay; needsUpdate = true"
-          >
-            {{ showDetOverlay ? '検出枠 ON' : '検出枠 OFF' }}
+            ミニマップ
           </button>
         </div>
 
-        <!-- 追従パラメータ調整パネル（スピード・遊び/不感帯） -->
+        <!-- 追従パラメータ調整パネル（スピード・遊び/不感帯・操作） -->
         <div
           v-if="showTrackTuning"
           class="fun-track-tuning-panel"
@@ -87,6 +54,34 @@
           <div class="fun-track-tuning-header">
             <span>追従パラメータ</span>
             <button type="button" class="fun-track-tuning-reset" @click.stop="resetTrackTuning">リセット</button>
+          </div>
+          <div class="fun-track-tuning-actions">
+            <button
+              type="button"
+              class="fun-det-mini-toggle"
+              :class="{ 'is-active': detPreferWebGpu && detActiveProvider === 'webgpu' }"
+              :title="`推論バックエンド切替 (現在: ${detActiveProvider.toUpperCase()})`"
+              @click.stop="toggleDetWebGpu"
+            >
+              {{ detActiveProvider === 'webgpu' ? 'GPU' : 'WASM' }}
+            </button>
+            <button
+              type="button"
+              class="fun-det-mini-toggle"
+              title="Track IDをリセット"
+              @click.stop="resetMotTracks"
+            >
+              IDリセット
+            </button>
+            <button
+              type="button"
+              class="fun-det-mini-toggle"
+              :class="{ 'is-active': showDetOverlay }"
+              title="メイン画面上の人物検出枠の表示/非表示"
+              @click.stop="showDetOverlay = !showDetOverlay; needsUpdate = true"
+            >
+              {{ showDetOverlay ? '検出枠 ON' : '検出枠 OFF' }}
+            </button>
           </div>
           <label class="fun-track-tuning-row">
             <span class="fun-track-tuning-label">追従スピード</span>
@@ -204,11 +199,30 @@
             >追従へ戻る</button>
           </div>
         </div>
+      </div>
 
-        <!-- Step 1: 左眼元映像全体ミニマップ（画面外の人物検出＆表示視野確認用） -->
-        <div v-show="showDetMinimap" class="fun-det-minimap-wrap">
+      <!-- Step 1: 左眼元映像全体ミニマップ & 追跡統計（左下） -->
+      <div
+        v-if="viewMode === 'vr' && isPersonDetEnabled"
+        v-show="showDetMinimap"
+        class="fun-det-bottom-left"
+        @mousedown.stop
+        @pointerdown.stop
+        @click.stop
+      >
+        <div class="fun-det-minimap-wrap">
           <div class="fun-det-minimap-title">左眼元映像 (AI解析範囲)</div>
           <canvas ref="detMinimapCanvas" width="200" height="200" class="fun-det-minimap-canvas"></canvas>
+        </div>
+        <div class="fun-det-chip fun-det-stats-chip">
+          <span class="fun-det-dot"></span>
+          <span>追跡: {{ detTracks.length }}人</span>
+          <span v-if="crowdedTrackCount > 0" class="fun-det-crowd-badge">⚠密集 {{ crowdedTrackCount }}</span>
+          <span v-if="detStatusMsg">{{ detStatusMsg }}</span>
+          <template v-else>
+            <span>{{ detInferMs }}ms</span>
+            <span>{{ detFps }}fps</span>
+          </template>
         </div>
       </div>
 
@@ -4761,6 +4775,31 @@ export default {
   background: rgba(15, 23, 42, 0.88);
   border: 1px solid rgba(148, 163, 184, 0.45);
   pointer-events: auto;
+}
+
+.fun-det-bottom-left {
+  position: absolute;
+  left: 10px;
+  bottom: 108px;
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  pointer-events: none;
+}
+
+.fun-det-stats-chip {
+  padding: 3px 9px;
+  font-size: 11px;
+}
+
+.fun-track-tuning-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.2);
 }
 
 .fun-det-minimap-title {
