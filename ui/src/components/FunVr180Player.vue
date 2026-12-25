@@ -141,7 +141,7 @@
             <input
               type="range"
               min="0.25"
-              max="1.40"
+              max="1.80"
               step="0.05"
               :value="modeFillRatios[activePaneTrackMode]"
               @input="onModeFillRatioInput(activePaneTrackMode, $event.target.value)"
@@ -159,7 +159,7 @@
               <input
                 type="range"
                 min="0.25"
-                max="1.40"
+                max="1.80"
                 step="0.05"
                 :value="modeFillRatios[mKey]"
                 @input="onModeFillRatioInput(mKey, $event.target.value)"
@@ -821,10 +821,10 @@ const DEFAULT_MODE_FILL_RATIOS = {
   mouth: 0.38,
   bust: 0.55,
   vzone: 0.55,
-  torso: 0.78,
-  busttop: 0.82,
-  upper: 0.86,
-  body: 0.88
+  torso: 0.82,
+  busttop: 1.05,
+  upper: 1.10,
+  body: 1.15
 };
 
 function loadModeFillRatios () {
@@ -834,10 +834,14 @@ function loadModeFillRatios () {
     if (!raw) return out;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return out;
+    const legacyDefaults = { busttop: 0.82, upper: 0.86, body: 0.88 };
     for (let i = 0; i < FUN_TRACK_MODES.length; i++) {
       const k = FUN_TRACK_MODES[i];
       if (typeof parsed[k] === 'number' && Number.isFinite(parsed[k])) {
-        out[k] = Math.max(0.25, Math.min(1.40, parsed[k]));
+        if (legacyDefaults[k] != null && Math.abs(parsed[k] - legacyDefaults[k]) < 1e-4) {
+          continue;
+        }
+        out[k] = Math.max(0.25, Math.min(1.80, parsed[k]));
       }
     }
   } catch (e) {
@@ -1490,7 +1494,7 @@ export default {
       }
     },
     onModeFillRatioInput(mode, rawVal) {
-      const val = Math.max(0.25, Math.min(1.40, Number(rawVal) || 0.85));
+      const val = Math.max(0.25, Math.min(1.80, Number(rawVal) || 0.85));
       this.$set(this.modeFillRatios, mode, val);
       this.saveModeFillRatios();
       // 対象モードで追従中のペインへ即座にズーム反映

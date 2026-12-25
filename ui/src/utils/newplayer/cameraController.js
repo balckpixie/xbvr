@@ -80,7 +80,7 @@ export class CameraController {
 
     const spec = leftEyeBoxToViewSpec(region, projectionMode)
     const aspect = Math.max(0.5, camera.aspect || 1.777)
-    const fill = Math.max(0.15, Math.min(0.95, targetFillRatio || 0.45))
+    const fill = Math.max(0.15, Math.min(2.0, targetFillRatio || 0.45))
 
     // 高さ (spanV) 基準を基本とし、腕の開閉など横幅 (spanH) の一時的な変動によるズーム暴れを防ぐ
     // （寝姿勢などで極端に横長な場合のみ、画面から大きく切れない緩やかな下限のみ考慮）
