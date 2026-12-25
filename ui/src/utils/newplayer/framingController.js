@@ -192,7 +192,7 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
       pts.push({ x: bcx - bw * 0.5, y: Math.min(tb.y2, parts.bustBox.y2 + bh * 2.15) })
       pts.push({ x: bcx + bw * 0.5, y: Math.min(tb.y2, parts.bustBox.y2 + bh * 2.15) })
     }
-    const b = boundingBoxOfPoints(pts, 0.14, 0.08)
+    const b = boundingBoxOfPoints(pts, 0.12, 0.03)
     if (b) return { ...b, source: parts.vzoneBox ? 'onnx-pose-torso' : 'pose-torso', isFallback: false }
     return { ...clampBox(tb.x1 + tw * 0.1, tb.y1 + th * 0.22, tb.x2 - tw * 0.1, tb.y1 + th * 0.72), source: 'box-torso-fallback', isFallback: true }
   }

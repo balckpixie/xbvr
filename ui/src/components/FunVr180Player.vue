@@ -821,7 +821,7 @@ const DEFAULT_MODE_FILL_RATIOS = {
   mouth: 0.38,
   bust: 0.55,
   vzone: 0.55,
-  torso: 0.82,
+  torso: 1.02,
   busttop: 1.05,
   upper: 1.10,
   body: 1.15
@@ -834,11 +834,12 @@ function loadModeFillRatios () {
     if (!raw) return out;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return out;
-    const legacyDefaults = { busttop: 0.82, upper: 0.86, body: 0.88 };
+    const legacyDefaults = { torso: [0.78, 0.82], busttop: [0.82], upper: [0.86], body: [0.88] };
     for (let i = 0; i < FUN_TRACK_MODES.length; i++) {
       const k = FUN_TRACK_MODES[i];
       if (typeof parsed[k] === 'number' && Number.isFinite(parsed[k])) {
-        if (legacyDefaults[k] != null && Math.abs(parsed[k] - legacyDefaults[k]) < 1e-4) {
+        const legacies = legacyDefaults[k];
+        if (legacies && legacies.some(v => Math.abs(parsed[k] - v) < 1e-4)) {
           continue;
         }
         out[k] = Math.max(0.25, Math.min(1.80, parsed[k]));
