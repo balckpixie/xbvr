@@ -1109,32 +1109,46 @@ export default {
           if (uFillBlackMask > 0.5) {
             float eyeU = vMapUv.x * 2.0;
             float edgeDist = min(eyeU, 1.0 - eyeU);
-            if (edgeDist < 0.24) {
-              float curLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-              float edgeWeight = smoothstep(0.24, 0.14, edgeDist);
-              float darkMask = (1.0 - smoothstep(0.012, 0.085, curLuma)) * edgeWeight;
+            if (edgeDist < 0.18) {
+              // VideoTexture(SRGBColorSpace) はリニア空間にデコード済みのため、
+              // 純黒レンズケラレ（sRGB 0〜15/255 ≒ linear 0.0〜0.005）のみを対象にする
+              float curMax = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b));
+              float edgeWeight = smoothstep(0.18, 0.13, edgeDist);
+              float darkMask = (1.0 - smoothstep(0.003, 0.008, curMax)) * edgeWeight;
+              if (darkMask > 0.005) {
+                // 左右端と中間点も純黒であることを確認し、暗いソファや影への誤適用を防ぐ
+                float borderEyeU = (eyeU < 0.5) ? 0.003 : 0.997;
+                float midEyeU = mix(borderEyeU, eyeU, 0.5);
+                vec3 bCol = texture2D(map, vec2(borderEyeU * 0.5, vMapUv.y)).rgb;
+                vec3 mCol = texture2D(map, vec2(midEyeU * 0.5, vMapUv.y)).rgb;
+                float borderMax = max(bCol.r, max(bCol.g, bCol.b));
+                float midMax = max(mCol.r, max(mCol.g, mCol.b));
+                float connected = (1.0 - smoothstep(0.004, 0.012, borderMax))
+                                * (1.0 - smoothstep(0.004, 0.012, midMax));
+                darkMask *= connected;
+              }
               if (darkMask > 0.005) {
                 float dirSign = (eyeU < 0.5) ? 1.0 : -1.0;
                 vec3 accumColor = vec3(0.0);
                 float accumW = 0.0;
                 // 内側（有効映像方向）の 4×3 = 12点から非黒画素のみをぼかしサンプリング
                 float uSteps[4];
-                uSteps[0] = 0.05;
-                uSteps[1] = 0.10;
-                uSteps[2] = 0.16;
-                uSteps[3] = 0.22;
+                uSteps[0] = 0.04;
+                uSteps[1] = 0.085;
+                uSteps[2] = 0.135;
+                uSteps[3] = 0.185;
                 float vOffsets[3];
-                vOffsets[0] = -0.065;
+                vOffsets[0] = -0.055;
                 vOffsets[1] = 0.0;
-                vOffsets[2] = 0.065;
+                vOffsets[2] = 0.055;
                 for (int ui = 0; ui < 4; ui++) {
-                  float sEyeU = clamp(eyeU + dirSign * uSteps[ui], 0.04, 0.96);
-                  float uW = 1.0 - float(ui) * 0.16;
+                  float sEyeU = clamp(eyeU + dirSign * uSteps[ui], 0.03, 0.97);
+                  float uW = 1.0 - float(ui) * 0.18;
                   for (int vi = 0; vi < 3; vi++) {
                     float sV = clamp(vMapUv.y + vOffsets[vi], 0.02, 0.98);
                     vec3 sCol = texture2D(map, vec2(sEyeU * 0.5, sV)).rgb;
-                    float sLuma = dot(sCol, vec3(0.299, 0.587, 0.114));
-                    float validW = smoothstep(0.018, 0.065, sLuma);
+                    float sMax = max(sCol.r, max(sCol.g, sCol.b));
+                    float validW = smoothstep(0.003, 0.009, sMax);
                     float vW = (vi == 1) ? 1.0 : 0.72;
                     float w = uW * vW * validW;
                     accumColor += sCol * w;
