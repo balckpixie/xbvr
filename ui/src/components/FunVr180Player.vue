@@ -1254,18 +1254,18 @@ export default {
             float eyeU = vMapUv.x * 2.0;
             float edgeDist = min(eyeU, 1.0 - eyeU);
             float nv = (vMapUv.y - 0.5) / max(uLensMaskH, 0.15);
-            if (abs(nv) < 1.02 && edgeDist < uLensMaskW + 0.036) {
+            if (abs(nv) < 1.02 && edgeDist < uLensMaskW + 0.016) {
               // 動画からフィット済みの完全滑らかな半円弧 validDist(v) を使用するため、
               // 暗い葉・格子・テレビ等で行ごとに境界がガタつく横縞が原理的に発生しない
               float validDist = uLensMaskW * sqrt(max(0.0, 1.0 - nv * nv));
-              float rimMargin = 0.005;
-              float feather = 0.026;
+              float rimMargin = 0.0025;
+              float feather = 0.009;
               if (edgeDist < validDist + rimMargin + feather) {
                 float dirSign = (eyeU < 0.5) ? 1.0 : -1.0;
                 float borderEyeU = (eyeU < 0.5) ? 0.0002 : 0.9998;
                 float fillAlpha = 1.0 - smoothstep(validDist + rimMargin, validDist + rimMargin + feather, edgeDist);
                 float depthRatio = clamp((validDist - edgeDist) / max(validDist, 0.01), 0.0, 1.0);
-                float cleanBaseU = borderEyeU + dirSign * (validDist + 0.009);
+                float cleanBaseU = borderEyeU + dirSign * (validDist + 0.006);
                 vec3 accumColor = vec3(0.0);
                 float accumW = 0.0;
                 // 24点 黄金角ボーゲルディスクによる等方性ガウス／レンズブラー
@@ -2036,10 +2036,10 @@ export default {
         let bestErr = Infinity;
         for (let wi = -3; wi <= 3; wi++) {
           const candW = Math.max(0.015, Math.min(0.18, midW + wi * 0.004));
-          for (let hi = 24; hi <= 52; hi++) {
+          for (let hi = 24; hi <= 65; hi++) {
             const candH = hi * 0.01;
             let err = 0;
-            for (let y = 14; y <= 145; y += 2) {
+            for (let y = 6; y <= 153; y += 2) {
               const v = (y + 0.5) / S;
               const nv = (v - 0.5) / candH;
               const pred = Math.abs(nv) < 1 ? candW * Math.sqrt(1 - nv * nv) : 0;
