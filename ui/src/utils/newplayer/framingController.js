@@ -154,17 +154,22 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
     if (parts.vzoneBox) {
       const vb = parts.vzoneBox
       const vh = Math.max(0.04, vb.y2 - vb.y1)
-      const expanded = clampBox(vb.x1, vb.y1, vb.x2, Math.min(tb.y2, vb.y2 + vh * 0.42))
+      // ONNX検出は恥骨上部・下腹部まで上寄りになりやすいため上端を引き締め、
+      // 下端のtb.y2クランプを緩めてしっかり下方向へ拡張する
+      const y1 = vb.y1 + vh * 0.16
+      const y2 = Math.min(0.99, Math.max(vb.y2, vb.y2 + vh * 0.50))
+      const expanded = clampBox(vb.x1, y1, vb.x2, y2)
       return { ...applyDownwardPitchShift(expanded, 0.03), source: 'onnx-vzone', isFallback: false }
     }
     if (lHip && rHip) {
       const hx = (lHip.x + rHip.x) * 0.5
       const hy = (lHip.y + rHip.y) * 0.5
       const hw = Math.max(0.06, Math.hypot(rHip.x - lHip.x, rHip.y - lHip.y))
-      const expanded = clampBox(hx - hw * 0.65, hy - hw * 0.45, hx + hw * 0.65, Math.min(tb.y2, hy + hw * 0.90))
+      // MediaPipeのlHip/rHipは下腹部〜腰のラインにあるため、上端を下げて股下・Vゾーン中心を狙う
+      const expanded = clampBox(hx - hw * 0.65, hy + hw * 0.05, hx + hw * 0.65, Math.min(0.99, hy + hw * 1.10))
       return { ...applyDownwardPitchShift(expanded, 0.03), source: 'pose-vzone', isFallback: false }
     }
-    return { ...clampBox(tb.x1 + tw * 0.2, tb.y1 + th * 0.48, tb.x2 - tw * 0.2, tb.y1 + th * 0.74), source: 'box-vzone-fallback', isFallback: true }
+    return { ...clampBox(tb.x1 + tw * 0.2, tb.y1 + th * 0.54, tb.x2 - tw * 0.2, tb.y1 + th * 0.80), source: 'box-vzone-fallback', isFallback: true }
   }
 
   // 5. トルソー (torso: 胸〜Vゾーン)

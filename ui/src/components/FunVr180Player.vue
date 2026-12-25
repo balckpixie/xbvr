@@ -3589,6 +3589,18 @@ export default {
           (reg.y2 - reg.y1) * mh
         );
         ctx.setLineDash([]);
+        if (reg.source) {
+          const rx = reg.x1 * mw;
+          const ry = reg.y1 * mh;
+          const srcLabel = this.doubleAngle ? `${pk === 'right' ? 'R' : 'L'}:${reg.source}` : reg.source;
+          ctx.font = 'bold 8px sans-serif';
+          const stw = ctx.measureText(srcLabel).width + 5;
+          const sly = (ry + 11 > mh) ? Math.max(0, ry - 11) : Math.min(mh - 11, ry + (reg.y2 - reg.y1) * mh);
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+          ctx.fillRect(Math.min(mw - stw, Math.max(0, rx)), sly, stw, 10);
+          ctx.fillStyle = pCol;
+          ctx.fillText(srcLabel, Math.min(mw - stw, Math.max(0, rx)) + 2.5, sly + 8);
+        }
         ctx.restore();
       }
     },
