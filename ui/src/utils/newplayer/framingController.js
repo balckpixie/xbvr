@@ -51,6 +51,20 @@ function boundingBoxOfPoints (pts, padX = 0.03, padY = 0.03) {
 }
 
 /**
+ * 視聴者の俯角（yが0.5より下＝見下ろし）や座り・かがみ姿勢（縦横比が低い）に応じて
+ * 中心が上方向へ寄らないよう下方へ微シフトする。
+ */
+function applyDownwardPitchShift (box, baseShiftRatio = 0.04) {
+  const bh = Math.max(0.02, box.y2 - box.y1)
+  const bw = Math.max(0.02, box.x2 - box.x1)
+  const midY = (box.y1 + box.y2) * 0.5
+  const downwardPitch = Math.max(0, midY - 0.5)
+  const crouchFactor = Math.max(0, Math.min(1, (bw / bh - 0.65) * 1.2))
+  const shiftDown = bh * (baseShiftRatio + downwardPitch * 0.18 + crouchFactor * 0.05)
+  return clampBox(box.x1, box.y1 + shiftDown, box.x2, box.y2 + shiftDown)
+}
+
+/**
  * FramingController:
  * 確定した Track Box と PartEstimator の結果から、8 モード別の左眼元映像領域 (FrameRegion) を算出する。
  *
@@ -138,13 +152,17 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
   // 4. Vゾーン (vzone)
   if (mode === 'vzone') {
     if (parts.vzoneBox) {
-      return { ...clampBox(parts.vzoneBox.x1, parts.vzoneBox.y1, parts.vzoneBox.x2, parts.vzoneBox.y2), source: 'onnx-vzone', isFallback: false }
+      const vb = parts.vzoneBox
+      const vh = Math.max(0.04, vb.y2 - vb.y1)
+      const expanded = clampBox(vb.x1, vb.y1, vb.x2, Math.min(tb.y2, vb.y2 + vh * 0.42))
+      return { ...applyDownwardPitchShift(expanded, 0.03), source: 'onnx-vzone', isFallback: false }
     }
     if (lHip && rHip) {
       const hx = (lHip.x + rHip.x) * 0.5
       const hy = (lHip.y + rHip.y) * 0.5
       const hw = Math.max(0.06, Math.hypot(rHip.x - lHip.x, rHip.y - lHip.y))
-      return { ...clampBox(hx - hw * 0.65, hy - hw * 0.45, hx + hw * 0.65, hy + hw * 0.65), source: 'pose-vzone', isFallback: false }
+      const expanded = clampBox(hx - hw * 0.65, hy - hw * 0.45, hx + hw * 0.65, Math.min(tb.y2, hy + hw * 0.90))
+      return { ...applyDownwardPitchShift(expanded, 0.03), source: 'pose-vzone', isFallback: false }
     }
     return { ...clampBox(tb.x1 + tw * 0.2, tb.y1 + th * 0.48, tb.x2 - tw * 0.2, tb.y1 + th * 0.74), source: 'box-vzone-fallback', isFallback: true }
   }
@@ -200,16 +218,8 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
     }
     const b = boundingBoxOfPoints(pts, 0.12, 0.03)
     if (b) {
-      // 視聴者の俯角（yが0.5より下＝見下ろし）や横向き・座り姿勢（縦横比が低い）に応じて
-      // 中心が上へ寄らないようわずかに下方へシフト
-      const bh = b.y2 - b.y1
-      const bw = b.x2 - b.x1
-      const midY = (b.y1 + b.y2) * 0.5
-      const downwardPitch = Math.max(0, midY - 0.5)
-      const crouchFactor = Math.max(0, Math.min(1, (bw / Math.max(0.04, bh) - 0.65) * 1.2))
-      const shiftDown = bh * (0.04 + downwardPitch * 0.18 + crouchFactor * 0.05)
       return {
-        ...clampBox(b.x1, b.y1 + shiftDown, b.x2, b.y2 + shiftDown),
+        ...applyDownwardPitchShift(b, 0.04),
         source: parts.vzoneBox ? 'onnx-pose-torso' : 'pose-torso',
         isFallback: false
       }
@@ -239,14 +249,14 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
       const vh = Math.max(0.04, parts.vzoneBox.y2 - parts.vzoneBox.y1)
       pts.push(
         { x: parts.vzoneBox.x1, y: parts.vzoneBox.y1 },
-        { x: parts.vzoneBox.x2, y: Math.min(tb.y2, parts.vzoneBox.y2 + vh * 0.25) }
+        { x: parts.vzoneBox.x2, y: Math.min(tb.y2, parts.vzoneBox.y2 + vh * 0.42) }
       )
     } else if (lHip || rHip) {
       const hipY = (lHip && rHip) ? ((lHip.y + rHip.y) * 0.5) : (lHip ? lHip.y : rHip.y)
       const topRefY = (lSh && rSh) ? (lSh.y + rSh.y) * 0.5 : tb.y1 + th * 0.2
       const spanY = Math.max(0.10, hipY - topRefY)
-      if (lHip) pts.push({ x: lHip.x, y: Math.min(tb.y2, lHip.y + spanY * 0.22) })
-      if (rHip) pts.push({ x: rHip.x, y: Math.min(tb.y2, rHip.y + spanY * 0.22) })
+      if (lHip) pts.push({ x: lHip.x, y: Math.min(tb.y2, lHip.y + spanY * 0.32) })
+      if (rHip) pts.push({ x: rHip.x, y: Math.min(tb.y2, rHip.y + spanY * 0.32) })
     }
     if (nose && lSh && rSh) {
       const shW = Math.max(0.06, Math.hypot(rSh.x - lSh.x, rSh.y - lSh.y))
@@ -256,7 +266,13 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
       pts.push({ x: (parts.vzoneBox.x1 + parts.vzoneBox.x2) * 0.5, y: tb.y1 })
     }
     const b = boundingBoxOfPoints(pts, 0.12, 0.08)
-    if (b) return { ...b, source: parts.vzoneBox ? 'onnx-pose-upper' : 'pose-upper', isFallback: false }
+    if (b) {
+      return {
+        ...applyDownwardPitchShift(b, 0.04),
+        source: parts.vzoneBox ? 'onnx-pose-upper' : 'pose-upper',
+        isFallback: false
+      }
+    }
     return { ...clampBox(tb.x1 + tw * 0.04, tb.y1, tb.x2 - tw * 0.04, tb.y1 + th * 0.68), source: 'box-upper-fallback', isFallback: true }
   }
 
