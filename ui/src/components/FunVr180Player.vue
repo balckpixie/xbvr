@@ -1224,7 +1224,9 @@ export default {
         uBrightness: { value: 1.0 },
         uContrast: { value: 1.0 },
         uHighlightCompress: { value: 0.0 },
-        uFillBlackMask: { value: this.isRearVisible ? 1.0 : 0.0 }
+        uFillBlackMask: { value: this.isRearVisible ? 1.0 : 0.0 },
+        uLensMaskW: { value: 0.0 },
+        uLensMaskH: { value: 0.42 }
       };
       this.vr.enhanceUniforms = enhanceUniforms;
       material.onBeforeCompile = (shader) => {
@@ -1233,137 +1235,62 @@ export default {
         shader.uniforms.uContrast = enhanceUniforms.uContrast;
         shader.uniforms.uHighlightCompress = enhanceUniforms.uHighlightCompress;
         shader.uniforms.uFillBlackMask = enhanceUniforms.uFillBlackMask;
+        shader.uniforms.uLensMaskW = enhanceUniforms.uLensMaskW;
+        shader.uniforms.uLensMaskH = enhanceUniforms.uLensMaskH;
         shader.fragmentShader =
           'uniform float uEnhanceEnabled;\n' +
           'uniform float uBrightness;\n' +
           'uniform float uContrast;\n' +
           'uniform float uHighlightCompress;\n' +
           'uniform float uFillBlackMask;\n' +
+          'uniform float uLensMaskW;\n' +
+          'uniform float uLensMaskH;\n' +
           shader.fragmentShader;
         shader.fragmentShader = shader.fragmentShader.replace(
           '#include <dithering_fragment>',
           `
           #ifdef USE_MAP
-          if (uFillBlackMask > 0.5) {
+          if (uFillBlackMask > 0.5 && uLensMaskW > 0.005) {
             float eyeU = vMapUv.x * 2.0;
             float edgeDist = min(eyeU, 1.0 - eyeU);
-            if (edgeDist < 0.18 && vMapUv.y > 0.08 && vMapUv.y < 0.92) {
-              // この動画自体に左右対称な黒半円レンズケラレが存在するか4点（左右端 × v=0.38, 0.62）で確認
-              // （黒半円のない動画で境界上の黒い服などに誤発動するのを完全に防止）
-              vec3 chkL1 = texture2D(map, vec2(0.0002 * 0.5, 0.38)).rgb;
-              vec3 chkL2 = texture2D(map, vec2(0.0002 * 0.5, 0.62)).rgb;
-              vec3 chkR1 = texture2D(map, vec2(0.9998 * 0.5, 0.38)).rgb;
-              vec3 chkR2 = texture2D(map, vec2(0.9998 * 0.5, 0.62)).rgb;
-              bool hasLensMask = max(chkL1.r, max(chkL1.g, chkL1.b)) < 0.045
-                              && max(chkL2.r, max(chkL2.g, chkL2.b)) < 0.045
-                              && max(chkR1.r, max(chkR1.g, chkR1.b)) < 0.045
-                              && max(chkR2.r, max(chkR2.g, chkR2.b)) < 0.045;
-              if (hasLensMask) {
+            float nv = (vMapUv.y - 0.5) / max(uLensMaskH, 0.15);
+            if (abs(nv) < 1.02 && edgeDist < uLensMaskW + 0.036) {
+              // 動画からフィット済みの完全滑らかな半円弧 validDist(v) を使用するため、
+              // 暗い葉・格子・テレビ等で行ごとに境界がガタつく横縞が原理的に発生しない
+              float validDist = uLensMaskW * sqrt(max(0.0, 1.0 - nv * nv));
+              float rimMargin = 0.005;
+              float feather = 0.026;
+              if (edgeDist < validDist + rimMargin + feather) {
                 float dirSign = (eyeU < 0.5) ? 1.0 : -1.0;
                 float borderEyeU = (eyeU < 0.5) ? 0.0002 : 0.9998;
-                // colorspace_fragment 後のため gl_FragColor.rgb も texture2D(map,...) も同一の sRGB 空間
-                // 左右端（上下先端＋ロゴ埋め込み行を跨ぐ ±0.06 位置）が純黒レンズケラレか確認
-                vec3 bCol = texture2D(map, vec2(borderEyeU * 0.5, vMapUv.y)).rgb;
-                vec3 bColUp = texture2D(map, vec2(borderEyeU * 0.5, clamp(vMapUv.y - 0.005, 0.001, 0.999))).rgb;
-                vec3 bColDn = texture2D(map, vec2(borderEyeU * 0.5, clamp(vMapUv.y + 0.005, 0.001, 0.999))).rgb;
-                vec3 bColFarUp = texture2D(map, vec2(borderEyeU * 0.5, clamp(vMapUv.y - 0.06, 0.001, 0.999))).rgb;
-                vec3 bColFarDn = texture2D(map, vec2(borderEyeU * 0.5, clamp(vMapUv.y + 0.06, 0.001, 0.999))).rgb;
-                float bMax = max(bCol.r, max(bCol.g, bCol.b));
-                float bUpMax = max(bColUp.r, max(bColUp.g, bColUp.b));
-                float bDnMax = max(bColDn.r, max(bColDn.g, bColDn.b));
-                float bFarUpMax = max(bColFarUp.r, max(bColFarUp.g, bColFarUp.b));
-                float bFarDnMax = max(bColFarDn.r, max(bColFarDn.g, bColFarDn.b));
-                bool inMaskBand = (bMax < 0.055)
-                               || (bUpMax < 0.055)
-                               || (bDnMax < 0.055)
-                               || (bFarUpMax < 0.055 && bFarDnMax < 0.055);
-                if (inMaskBand) {
-                  // 端（d=0）から内側（d=0.145）へ向かって走査し、有効映像の開始境界 validDist を特定する。
-                  // ・内側からの走査と異なり、半円より奥にある黒いテレビや家具には到達しない。
-                  // ・端付近（d < 0.055）にメーカーロゴ（本中など）があっても、その奥（+0.030）が黒ならロゴとみなして読み飛ばす。
-                  float lo = 0.0;
-                  float hi = -1.0;
-                  for (int si = 1; si <= 11; si++) {
-                    float d = float(si) * 0.013;
-                    float tEyeU = clamp(borderEyeU + dirSign * d, 0.001, 0.999);
-                    vec3 tCol = texture2D(map, vec2(tEyeU * 0.5, vMapUv.y)).rgb;
-                    float tMax = max(tCol.r, max(tCol.g, tCol.b));
-                    if (tMax > 0.055) {
-                      float nEyeU = clamp(borderEyeU + dirSign * (d + 0.012), 0.001, 0.999);
-                      vec3 nCol = texture2D(map, vec2(nEyeU * 0.5, vMapUv.y)).rgb;
-                      float nMax = max(nCol.r, max(nCol.g, nCol.b));
-                      bool isLogo = false;
-                      if (d < 0.055) {
-                        float fEyeU = clamp(borderEyeU + dirSign * (d + 0.030), 0.001, 0.999);
-                        vec3 fCol = texture2D(map, vec2(fEyeU * 0.5, vMapUv.y)).rgb;
-                        float fMax = max(fCol.r, max(fCol.g, fCol.b));
-                        if (fMax < 0.050) {
-                          isLogo = true;
-                        }
-                      }
-                      if (!isLogo && nMax > 0.055) {
-                        hi = d;
-                        break;
-                      }
-                    }
-                    lo = d;
-                  }
-                  float validDist = -1.0;
-                  if (hi > 0.0) {
-                    // 5回二分探索でサブピクセル精度（約0.0004）まで境界を精密化
-                    for (int bi = 0; bi < 5; bi++) {
-                      float mid = 0.5 * (lo + hi);
-                      float tEyeU = clamp(borderEyeU + dirSign * mid, 0.001, 0.999);
-                      vec3 tCol = texture2D(map, vec2(tEyeU * 0.5, vMapUv.y)).rgb;
-                      float tMax = max(tCol.r, max(tCol.g, tCol.b));
-                      if (tMax > 0.055) {
-                        hi = mid;
-                      } else {
-                        lo = mid;
-                      }
-                    }
-                    validDist = hi;
-                  } else if (bUpMax < 0.055 || bDnMax < 0.055) {
-                    // 上下先端のアンチエイリアス黒点領域
-                    validDist = 0.006;
-                  }
-                  if (validDist > 0.0) {
-                    // 黒縁＋ロゴ領域を完全に覆い、外側へ広く滑らかにフェザー同化
-                    float rimMargin = 0.005;
-                    float feather = 0.024;
-                    if (edgeDist < validDist + rimMargin + feather) {
-                      float fillAlpha = 1.0 - smoothstep(validDist + rimMargin, validDist + rimMargin + feather, edgeDist);
-                      float depthRatio = clamp((validDist - edgeDist) / max(validDist, 0.01), 0.0, 1.0);
-                      float cleanBaseU = borderEyeU + dirSign * (validDist + 0.008);
-                      vec3 accumColor = vec3(0.0);
-                      float accumW = 0.0;
-                      // 24点 黄金角ボーゲルディスクによるガウス／レンズブラー（横縞・格子アーティファクトを解消）
-                      // 水平方向は境界直近に保ちつつ（離れた腕等の混入防止）、垂直・2D方向へ滑らかにボケを広げる
-                      float radiusU = 0.008 + depthRatio * 0.016;
-                      float radiusV = 0.018 + depthRatio * 0.056;
-                      for (int k = 0; k < 24; k++) {
-                        float fk = float(k);
-                        float r = sqrt((fk + 0.5) / 24.0);
-                        float ang = fk * 2.39996323;
-                        float dx = cos(ang) * r;
-                        float dy = sin(ang) * r;
-                        float uOffset = (dx * 0.5 + 0.5) * radiusU + abs(dy) * radiusV * 0.22;
-                        float sEyeU = clamp(cleanBaseU + dirSign * uOffset, 0.01, 0.99);
-                        float sV = clamp(vMapUv.y + dy * radiusV, 0.01, 0.99);
-                        vec3 sCol = texture2D(map, vec2(sEyeU * 0.5, sV)).rgb;
-                        float sMax = max(sCol.r, max(sCol.g, sCol.b));
-                        float validW = smoothstep(0.04, 0.08, sMax);
-                        float gaussW = exp(-1.6 * r * r);
-                        float w = gaussW * validW;
-                        accumColor += sCol * w;
-                        accumW += w;
-                      }
-                      if (accumW > 0.001) {
-                        vec3 fillCol = accumColor / accumW;
-                        gl_FragColor.rgb = mix(gl_FragColor.rgb, fillCol, fillAlpha);
-                      }
-                    }
-                  }
+                float fillAlpha = 1.0 - smoothstep(validDist + rimMargin, validDist + rimMargin + feather, edgeDist);
+                float depthRatio = clamp((validDist - edgeDist) / max(validDist, 0.01), 0.0, 1.0);
+                float cleanBaseU = borderEyeU + dirSign * (validDist + 0.009);
+                vec3 accumColor = vec3(0.0);
+                float accumW = 0.0;
+                // 24点 黄金角ボーゲルディスクによる等方性ガウス／レンズブラー
+                float radiusU = 0.010 + depthRatio * 0.018;
+                float radiusV = 0.022 + depthRatio * 0.062;
+                for (int k = 0; k < 24; k++) {
+                  float fk = float(k);
+                  float r = sqrt((fk + 0.5) / 24.0);
+                  float ang = fk * 2.39996323;
+                  float dx = cos(ang) * r;
+                  float dy = sin(ang) * r;
+                  float uOffset = (dx * 0.5 + 0.5) * radiusU + abs(dy) * radiusV * 0.24;
+                  float sEyeU = clamp(cleanBaseU + dirSign * uOffset, 0.01, 0.99);
+                  float sV = clamp(vMapUv.y + dy * radiusV, 0.01, 0.99);
+                  vec3 sCol = texture2D(map, vec2(sEyeU * 0.5, sV)).rgb;
+                  float sMax = max(sCol.r, max(sCol.g, sCol.b));
+                  float validW = smoothstep(0.035, 0.075, sMax);
+                  float gaussW = exp(-1.5 * r * r);
+                  float w = gaussW * validW;
+                  accumColor += sCol * w;
+                  accumW += w;
+                }
+                if (accumW > 0.001) {
+                  vec3 fillCol = accumColor / accumW;
+                  gl_FragColor.rgb = mix(gl_FragColor.rgb, fillCol, fillAlpha);
                 }
               }
             }
@@ -1481,6 +1408,13 @@ export default {
       this.isBuffering = false;
       this.autoEnhanceTimeline = null;
       this._spriteImage = null;
+      this.lensMaskCalibrated = false;
+      this.lensMaskCalibBusy = false;
+      this.lastLensMaskCalibAt = 0;
+      if (this.vr && this.vr.enhanceUniforms) {
+        if (this.vr.enhanceUniforms.uLensMaskW) this.vr.enhanceUniforms.uLensMaskW.value = 0.0;
+        if (this.vr.enhanceUniforms.uLensMaskH) this.vr.enhanceUniforms.uLensMaskH.value = 0.42;
+      }
       // projection に応じて初期モードを自動判定
       this.viewMode = file.projection === 'flat' ? 'flat' : 'vr';
       this.vrProjectionMode = (file.projection === 'fisheye190' || file.projection === 'fisheye')
@@ -2006,6 +1940,130 @@ export default {
       if (!this.vr.rearMesh) return;
       this.rearVisibleBeforeFaceTrack = null;
       this.setRearMeshVisible(!this.isRearVisible);
+    },
+    async calibrateLensMask(video) {
+      if (this.lensMaskCalibrated || this.lensMaskCalibBusy || !video || video.readyState < 2) return;
+      const now = performance.now();
+      if (now - (this.lastLensMaskCalibAt || 0) < 900) return;
+      if (!video.videoWidth || !video.videoHeight || typeof createImageBitmap !== 'function') return;
+
+      this.lastLensMaskCalibAt = now;
+      this.lensMaskCalibBusy = true;
+      try {
+        const S = 160;
+        const eyeW = Math.floor(video.videoWidth * 0.5);
+        const eyeH = video.videoHeight;
+        if (eyeW < 64 || eyeH < 64) return;
+        const bitmap = await createImageBitmap(video, 0, 0, eyeW, eyeH, {
+          resizeWidth: S,
+          resizeHeight: S,
+          resizeQuality: 'low'
+        });
+        if (!this._lensMaskCanvas) {
+          this._lensMaskCanvas = document.createElement('canvas');
+          this._lensMaskCanvas.width = S;
+          this._lensMaskCanvas.height = S;
+          this._lensMaskCtx = this._lensMaskCanvas.getContext('2d', { willReadFrequently: true });
+        }
+        const ctx = this._lensMaskCtx;
+        ctx.drawImage(bitmap, 0, 0, S, S);
+        bitmap.close();
+        const data = ctx.getImageData(0, 0, S, S).data;
+
+        // 暗転・フェードイン中のフレームはスキップして1秒後に再計測
+        let centerSum = 0;
+        let centerCnt = 0;
+        for (let y = 48; y < 112; y += 4) {
+          for (let x = 48; x < 112; x += 4) {
+            const o = (y * S + x) * 4;
+            centerSum += Math.max(data[o], data[o + 1], data[o + 2]);
+            centerCnt++;
+          }
+        }
+        if (centerCnt === 0 || (centerSum / centerCnt) < 18) return;
+
+        const isBlack = (x, y) => {
+          const cx = Math.max(0, Math.min(S - 1, x));
+          const cy = Math.max(0, Math.min(S - 1, y));
+          const o = (cy * S + cx) * 4;
+          return Math.max(data[o], data[o + 1], data[o + 2]) < 15;
+        };
+
+        // 左右それぞれの黒帯幅を計測（端付近のメーカーロゴは奥が黒なら読み飛ばす）
+        const wSym = new Float32Array(S);
+        const maxScan = Math.floor(S * 0.20);
+        for (let y = 10; y < S - 10; y++) {
+          let wL = 0;
+          for (let d = 0; d < maxScan; d++) {
+            if (!isBlack(d, y)) {
+              if (d < 10 && isBlack(d + 5, y)) continue;
+              if (!isBlack(d + 2, y)) { wL = d; break; }
+            }
+            wL = d + 1;
+          }
+          let wR = 0;
+          for (let d = 0; d < maxScan; d++) {
+            const x = S - 1 - d;
+            if (!isBlack(x, y)) {
+              if (d < 10 && isBlack(x - 5, y)) continue;
+              if (!isBlack(x - 2, y)) { wR = d; break; }
+            }
+            wR = d + 1;
+          }
+          // 左右対称な物理レンズケラレのみを抽出し、片側の暗い植物・テレビ・服を完全除外
+          wSym[y] = Math.min(wL, wR) / S;
+        }
+
+        // 中央付近（v = 0.45〜0.55）の中央値から黒半円の有無を判定
+        const midSamples = [];
+        for (let y = 72; y <= 88; y++) midSamples.push(wSym[y]);
+        midSamples.sort((a, b) => a - b);
+        const midW = midSamples[Math.floor(midSamples.length / 2)] || 0;
+
+        if (midW < 0.015) {
+          // この動画には黒半円レンズケラレが存在しない
+          if (this.vr && this.vr.enhanceUniforms) {
+            if (this.vr.enhanceUniforms.uLensMaskW) this.vr.enhanceUniforms.uLensMaskW.value = 0.0;
+          }
+          this.lensMaskCalibrated = true;
+          this.needsUpdate = true;
+          return;
+        }
+
+        // 滑らかな楕円弧 W(v) = Wmax * sqrt(max(0, 1 - ((v - 0.5) / Hhalf)^2)) を L1 フィッティング
+        let bestW = midW;
+        let bestH = 0.40;
+        let bestErr = Infinity;
+        for (let wi = -3; wi <= 3; wi++) {
+          const candW = Math.max(0.015, Math.min(0.18, midW + wi * 0.004));
+          for (let hi = 24; hi <= 52; hi++) {
+            const candH = hi * 0.01;
+            let err = 0;
+            for (let y = 14; y <= 145; y += 2) {
+              const v = (y + 0.5) / S;
+              const nv = (v - 0.5) / candH;
+              const pred = Math.abs(nv) < 1 ? candW * Math.sqrt(1 - nv * nv) : 0;
+              err += Math.abs(wSym[y] - pred);
+            }
+            if (err < bestErr) {
+              bestErr = err;
+              bestW = candW;
+              bestH = candH;
+            }
+          }
+        }
+
+        if (this.vr && this.vr.enhanceUniforms) {
+          if (this.vr.enhanceUniforms.uLensMaskW) this.vr.enhanceUniforms.uLensMaskW.value = bestW;
+          if (this.vr.enhanceUniforms.uLensMaskH) this.vr.enhanceUniforms.uLensMaskH.value = bestH;
+        }
+        this.lensMaskCalibrated = true;
+        this.needsUpdate = true;
+      } catch (e) {
+        // ignore transient errors
+      } finally {
+        this.lensMaskCalibBusy = false;
+      }
     },
     onRecenter() {
       if (this.paneTrackZoomScale) {
@@ -3118,6 +3176,9 @@ export default {
         if (videoFrameUpdated) {
           this.vr.hasNewVideoFrame = false;
           this.vr.lastRenderedVideoTime = video.currentTime;
+        }
+        if (!this.lensMaskCalibrated && video && video.readyState >= 2) {
+          this.calibrateLensMask(video);
         }
 
         const activeCam = this.getActiveCamera();
