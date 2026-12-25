@@ -82,11 +82,13 @@ export class CameraController {
     const aspect = Math.max(0.5, camera.aspect || 1.777)
     const fill = Math.max(0.15, Math.min(2.0, targetFillRatio || 0.45))
 
-    // 高さ (spanV) 基準を基本とし、腕の開閉など横幅 (spanH) の一時的な変動によるズーム暴れを防ぐ
-    // （寝姿勢などで極端に横長な場合のみ、画面から大きく切れない緩やかな下限のみ考慮）
-    const reqFovV = spec.spanV / fill
-    const reqFovHGuard = (spec.spanH / aspect) * 0.65
-    const rawBaseFov = Math.max(8, Math.min(150, Math.max(reqFovV, reqFovHGuard)))
+    // 球面上の実際の被写体半角（VR180半球内にクランプ）
+    // tan(spanV/2) による平面近似は全身・上半身など広角時に発散して縮小されすぎるため、
+    // 球面座標 (R*sin(α), R*cos(α)) で厳密に距離・FOV を計算する。
+    const halfVRad = (Math.min(164, Math.max(4, spec.spanV)) * 0.5 * Math.PI) / 180
+    const halfHGuardRad = (Math.min(164, Math.max(4, (spec.spanH / aspect) * 0.65)) * 0.5 * Math.PI) / 180
+    const rawHalfObjRad = Math.max(halfVRad, halfHGuardRad)
+    const rawBaseAngleDeg = (rawHalfObjRad * 2 * 180) / Math.PI
 
     // 自動ズームのヒステリシス付き不感帯：
     // ・モード切替ブースト中は不感帯をスキップし、新モードの倍率へ素早く移行する
@@ -98,16 +100,16 @@ export class CameraController {
     const holdZoomForFallback = Boolean(region.isFallback) && this.stableBaseFov != null
     if (!holdZoomForFallback) {
       if (this.stableBaseFov == null || trigger <= 0.001 || inModeBoost) {
-        this.stableBaseFov = rawBaseFov
+        this.stableBaseFov = rawBaseAngleDeg
         this.isAutoZooming = false
       } else {
-        const relDiff = Math.abs(rawBaseFov - this.stableBaseFov) / Math.max(10, this.stableBaseFov)
+        const relDiff = Math.abs(rawBaseAngleDeg - this.stableBaseFov) / Math.max(10, this.stableBaseFov)
         if (!this.isAutoZooming && relDiff > trigger) {
           this.isAutoZooming = true
         }
         if (this.isAutoZooming) {
-          this.stableBaseFov += (rawBaseFov - this.stableBaseFov) * 0.18
-          const afterDiff = Math.abs(rawBaseFov - this.stableBaseFov) / Math.max(10, this.stableBaseFov)
+          this.stableBaseFov += (rawBaseAngleDeg - this.stableBaseFov) * 0.18
+          const afterDiff = Math.abs(rawBaseAngleDeg - this.stableBaseFov) / Math.max(10, this.stableBaseFov)
           if (afterDiff <= settle) {
             this.isAutoZooming = false
           }
@@ -115,23 +117,25 @@ export class CameraController {
       }
     }
 
-    // ユーザーのホイールズーム倍率は不感帯をバイパスして即時反映
+    // ユーザーのホイールズーム倍率とモード初期占有率 (fill) を適用
     const safeZoom = Math.max(0.30, Math.min(4.0, Number(zoomScale) || 1.0))
-    const reqEffectiveFov = Math.max(8, Math.min(150, this.stableBaseFov / safeZoom))
+    const effFill = fill * safeZoom
+    const halfObjRad = (Math.min(164, Math.max(4, this.stableBaseFov)) * 0.5 * Math.PI) / 180
 
     // 歪みを抑えるため、まず低歪みの基準視野角 (baseFov) のままカメラ距離 (minDist〜maxDist) で調整し、
     // 距離範囲で収まらない場合のみ視野角 (minFov〜maxFov) を調整する
     const R = this.sphereRadius || 1000
+    const yObj = R * Math.sin(halfObjRad)
+    const zObj = R * Math.cos(halfObjRad)
     const baseFov = Math.max(this.minFov, Math.min(this.maxFov, this.baseFov || 50))
     const tanBase = Math.tan(((baseFov * 0.5) * Math.PI) / 180)
-    const tanReq = Math.tan(((reqEffectiveFov * 0.5) * Math.PI) / 180)
-    const rawDist = R * ((tanReq / Math.max(1e-4, tanBase)) - 1)
+    const rawDist = (yObj / Math.max(1e-4, effFill * tanBase)) - zObj
     const minD = Math.max(10, this.minDist || 10)
     const maxD = Math.max(minD + 10, this.maxDist || 1200)
     const desiredDist = Math.max(minD, Math.min(maxD, rawDist))
 
     // 距離クランプ後の残差のみ FOV で補う
-    const tanNeededFov = tanReq * (R / (R + desiredDist))
+    const tanNeededFov = yObj / Math.max(1e-4, effFill * (zObj + desiredDist))
     const computedFov = (2 * Math.atan(tanNeededFov) * 180) / Math.PI
     const desiredFov = Math.max(this.minFov, Math.min(this.maxFov, computedFov))
 
@@ -140,7 +144,8 @@ export class CameraController {
     const sph = new THREE.Spherical().setFromVector3(camOffset)
 
     // 投影境界クランプ（VR180 背面・黒帯に入り込まない範囲）
-    const halfFovRad = ((Math.min(110, reqEffectiveFov) * 0.5) * Math.PI) / 180
+    const reqEffectiveFov = Math.max(8, Math.min(110, (rawBaseAngleDeg / Math.max(0.35, effFill))))
+    const halfFovRad = ((reqEffectiveFov * 0.5) * Math.PI) / 180
     const minPhi = Math.max(0.18, halfFovRad * 0.65)
     const maxPhi = Math.min(Math.PI - 0.18, Math.PI - halfFovRad * 0.65)
     const clampedPhi = Math.max(minPhi, Math.min(maxPhi, sph.phi))
