@@ -4267,7 +4267,7 @@ export default {
   width: 268px;
   padding: 8px 10px;
   border-radius: 10px;
-  background: rgba(15, 23, 42, 0.90);
+  background: rgba(15, 23, 42, 0.92);
   border: 1px solid rgba(56, 189, 248, 0.45);
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.5);
   display: flex;
@@ -4275,6 +4275,8 @@ export default {
   gap: 6px;
   color: #e2e8f0;
   font-size: 11px;
+  pointer-events: auto;
+  user-select: none;
 }
 .fun-track-tuning-header {
   display: flex;
