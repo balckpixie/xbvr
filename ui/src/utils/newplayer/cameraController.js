@@ -48,7 +48,7 @@ export class CameraController {
   /**
    * 追従モード切替直後の一定時間、ズーム・移動スピード制限と不感帯を一時解放する。
    */
-  triggerModeSwitchBoost (durationMs = 1400) {
+  triggerModeSwitchBoost (durationMs = 500) {
     this.stableBaseFov = null
     this.stableAngles = null
     this.isAutoZooming = false
@@ -203,7 +203,7 @@ export class CameraController {
     if (!this.targetAngles || !camera || !controls) return false
 
     const inModeBoost = performance.now() < (this.modeBoostUntil || 0)
-    const effDirSmooth = inModeBoost ? Math.max(this.dirSmooth, 0.20) : this.dirSmooth
+    const effDirSmooth = inModeBoost ? Math.max(this.dirSmooth, 0.1) : this.dirSmooth
     const effDistSmooth = inModeBoost ? Math.max(this.distSmooth, 0.22) : this.distSmooth
     const effFovSmooth = inModeBoost ? Math.max(this.fovSmooth, 0.22) : this.fovSmooth
 
