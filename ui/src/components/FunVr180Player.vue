@@ -1084,7 +1084,8 @@ export default {
         uEnhanceEnabled: { value: this.isAutoEnhance ? 1.0 : 0.0 },
         uBrightness: { value: 1.0 },
         uContrast: { value: 1.0 },
-        uHighlightCompress: { value: 0.0 }
+        uHighlightCompress: { value: 0.0 },
+        uFillBlackMask: { value: this.isRearVisible ? 1.0 : 0.0 }
       };
       this.vr.enhanceUniforms = enhanceUniforms;
       material.onBeforeCompile = (shader) => {
@@ -1092,12 +1093,64 @@ export default {
         shader.uniforms.uBrightness = enhanceUniforms.uBrightness;
         shader.uniforms.uContrast = enhanceUniforms.uContrast;
         shader.uniforms.uHighlightCompress = enhanceUniforms.uHighlightCompress;
+        shader.uniforms.uFillBlackMask = enhanceUniforms.uFillBlackMask;
         shader.fragmentShader =
           'uniform float uEnhanceEnabled;\n' +
           'uniform float uBrightness;\n' +
           'uniform float uContrast;\n' +
           'uniform float uHighlightCompress;\n' +
+          'uniform float uFillBlackMask;\n' +
           shader.fragmentShader;
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <map_fragment>',
+          `
+          #include <map_fragment>
+          #ifdef USE_MAP
+          if (uFillBlackMask > 0.5) {
+            float eyeU = vMapUv.x * 2.0;
+            float edgeDist = min(eyeU, 1.0 - eyeU);
+            if (edgeDist < 0.24) {
+              float curLuma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+              float edgeWeight = smoothstep(0.24, 0.14, edgeDist);
+              float darkMask = (1.0 - smoothstep(0.012, 0.085, curLuma)) * edgeWeight;
+              if (darkMask > 0.005) {
+                float dirSign = (eyeU < 0.5) ? 1.0 : -1.0;
+                vec3 accumColor = vec3(0.0);
+                float accumW = 0.0;
+                // 内側（有効映像方向）の 4×3 = 12点から非黒画素のみをぼかしサンプリング
+                float uSteps[4];
+                uSteps[0] = 0.05;
+                uSteps[1] = 0.10;
+                uSteps[2] = 0.16;
+                uSteps[3] = 0.22;
+                float vOffsets[3];
+                vOffsets[0] = -0.065;
+                vOffsets[1] = 0.0;
+                vOffsets[2] = 0.065;
+                for (int ui = 0; ui < 4; ui++) {
+                  float sEyeU = clamp(eyeU + dirSign * uSteps[ui], 0.04, 0.96);
+                  float uW = 1.0 - float(ui) * 0.16;
+                  for (int vi = 0; vi < 3; vi++) {
+                    float sV = clamp(vMapUv.y + vOffsets[vi], 0.02, 0.98);
+                    vec3 sCol = texture2D(map, vec2(sEyeU * 0.5, sV)).rgb;
+                    float sLuma = dot(sCol, vec3(0.299, 0.587, 0.114));
+                    float validW = smoothstep(0.018, 0.065, sLuma);
+                    float vW = (vi == 1) ? 1.0 : 0.72;
+                    float w = uW * vW * validW;
+                    accumColor += sCol * w;
+                    accumW += w;
+                  }
+                }
+                if (accumW > 0.001) {
+                  vec3 fillCol = accumColor / accumW;
+                  diffuseColor.rgb = mix(diffuseColor.rgb, fillCol, darkMask);
+                }
+              }
+            }
+          }
+          #endif
+          `
+        );
         shader.fragmentShader = shader.fragmentShader.replace(
           '#include <dithering_fragment>',
           `
@@ -1720,6 +1773,9 @@ export default {
       if (!this.vr.rearMesh) return;
       this.isRearVisible = !!visible;
       this.vr.rearMesh.visible = this.isRearVisible;
+      if (this.vr.enhanceUniforms && this.vr.enhanceUniforms.uFillBlackMask) {
+        this.vr.enhanceUniforms.uFillBlackMask.value = this.isRearVisible ? 1.0 : 0.0;
+      }
       if (this.isRearVisible) {
         this.vr.scene.add(this.vr.rearMesh);
       } else {
