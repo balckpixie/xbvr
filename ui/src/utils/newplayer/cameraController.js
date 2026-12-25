@@ -8,20 +8,27 @@ import { leftEyeBoxToViewSpec } from './projectionMapper'
  */
 export class CameraController {
   constructor (options = {}) {
-    this.minFov = options.minFov || 24
-    this.maxFov = options.maxFov || 105
+    this.minFov = options.minFov || 15
+    this.maxFov = options.maxFov || 100
+    this.baseFov = options.baseFov || 50
+    this.minDist = options.minDist || 10
+    this.maxDist = options.maxDist || 1200
+    this.sphereRadius = options.sphereRadius || 1000
     this.dirSmooth = options.dirSmooth || 0.14
-    this.fovSmooth = options.fovSmooth || 0.10
+    this.fovSmooth = options.fovSmooth || 0.14
+    this.distSmooth = options.distSmooth || 0.16
     this.maxStaleSec = options.maxStaleSec || 0.85
 
     this.targetAngles = null
     this.targetFov = null
+    this.targetDist = null
     this.clampedAtBoundary = false
   }
 
   reset () {
     this.targetAngles = null
     this.targetFov = null
+    this.targetDist = null
     this.clampedAtBoundary = false
   }
 
@@ -51,19 +58,34 @@ export class CameraController {
     const aspect = Math.max(0.5, camera.aspect || 1.777)
     const fill = Math.max(0.15, Math.min(0.95, targetFillRatio || 0.45))
 
-    // 垂直・水平それぞれの必要 FOV から大きい方を採用し、ユーザー光学ズーム倍率を適用
+    // 垂直・水平それぞれの必要実効画角（球面中心基準）から大きい方を採用し、ユーザーズーム倍率を適用
     const reqFovV = spec.spanV / fill
     const reqFovH = spec.spanH / (fill * aspect)
-    const safeZoom = Math.max(0.35, Math.min(2.5, Number(zoomScale) || 1.0))
-    const desiredFov = Math.max(this.minFov, Math.min(this.maxFov, Math.max(reqFovV, reqFovH) / safeZoom))
+    const safeZoom = Math.max(0.30, Math.min(4.0, Number(zoomScale) || 1.0))
+    const reqEffectiveFov = Math.max(8, Math.min(150, Math.max(reqFovV, reqFovH) / safeZoom))
+
+    // 歪みを抑えるため、まず低歪みの基準視野角 (baseFov) のままカメラ距離 (minDist〜maxDist) で調整し、
+    // 距離範囲で収まらない場合のみ視野角 (minFov〜maxFov) を調整する
+    const R = this.sphereRadius || 1000
+    const baseFov = Math.max(this.minFov, Math.min(this.maxFov, this.baseFov || 50))
+    const tanBase = Math.tan(((baseFov * 0.5) * Math.PI) / 180)
+    const tanReq = Math.tan(((reqEffectiveFov * 0.5) * Math.PI) / 180)
+    const rawDist = R * ((tanReq / Math.max(1e-4, tanBase)) - 1)
+    const minD = Math.max(10, this.minDist || 10)
+    const maxD = Math.max(minD + 10, this.maxDist || 1200)
+    const desiredDist = Math.max(minD, Math.min(maxD, rawDist))
+
+    // 距離クランプ後の残差のみ FOV で補う
+    const tanNeededFov = tanReq * (R / (R + desiredDist))
+    const computedFov = (2 * Math.atan(tanNeededFov) * 180) / Math.PI
+    const desiredFov = Math.max(this.minFov, Math.min(this.maxFov, computedFov))
 
     // OrbitControls のカメラ位置は球面中心から見て「注視方向の反対側」
-    const orbitRadius = Math.max(10, camera.position.distanceTo(controls.target))
-    const camOffset = spec.centerDir.clone().negate().multiplyScalar(orbitRadius)
+    const camOffset = spec.centerDir.clone().negate().multiplyScalar(desiredDist)
     const sph = new THREE.Spherical().setFromVector3(camOffset)
 
     // 投影境界クランプ（VR180 背面・黒帯に入り込まない範囲）
-    const halfFovRad = ((desiredFov * 0.5) * Math.PI) / 180
+    const halfFovRad = ((Math.min(110, reqEffectiveFov) * 0.5) * Math.PI) / 180
     const minPhi = Math.max(0.18, halfFovRad * 0.65)
     const maxPhi = Math.min(Math.PI - 0.18, Math.PI - halfFovRad * 0.65)
     const clampedPhi = Math.max(minPhi, Math.min(maxPhi, sph.phi))
@@ -78,12 +100,13 @@ export class CameraController {
 
     this.clampedAtBoundary = (Math.abs(clampedPhi - sph.phi) > 0.02 || Math.abs(clampedTheta - theta) > 0.02)
     this.targetAngles = { theta: clampedTheta, phi: clampedPhi }
+    this.targetDist = desiredDist
     this.targetFov = desiredFov
     return true
   }
 
   /**
-   * 描画フレームごとにカメラ方向・FOV を平滑化適用する。
+   * 描画フレームごとにカメラ方向・距離・FOV を平滑化適用する。
    *
    * @param {THREE.PerspectiveCamera} camera
    * @param {object} controls
@@ -95,6 +118,7 @@ export class CameraController {
 
     const frameScale = Math.min(2.5, Math.max(0.3, dtSec / 0.016))
     const dirAlpha = 1 - Math.pow(1 - this.dirSmooth, frameScale)
+    const distAlpha = 1 - Math.pow(1 - this.distSmooth, frameScale)
     const fovAlpha = 1 - Math.pow(1 - this.fovSmooth, frameScale)
 
     const offset = camera.position.clone().sub(controls.target)
@@ -107,13 +131,13 @@ export class CameraController {
     const dPhi = this.targetAngles.phi - sph.phi
 
     let changed = false
-    const targetRadius = 100
+    const targetRadius = this.targetDist != null ? this.targetDist : sph.radius
     const radiusChanged = Math.abs(sph.radius - targetRadius) > 0.5
     if (Math.abs(dTheta) > 0.0008 || Math.abs(dPhi) > 0.0008 || radiusChanged) {
       sph.theta += dTheta * dirAlpha
       sph.phi = Math.max(0.12, Math.min(Math.PI - 0.12, sph.phi + dPhi * dirAlpha))
       if (radiusChanged) {
-        sph.radius += (targetRadius - sph.radius) * dirAlpha
+        sph.radius += (targetRadius - sph.radius) * distAlpha
       }
       offset.setFromSpherical(sph)
       camera.position.copy(controls.target).add(offset)
