@@ -162,33 +162,10 @@
           </div>
 
           <div
-            v-if="isPersonDetEnabled || paneTrackState[activePane] !== 'UNSELECTED'"
+            v-if="paneTrackState[activePane] !== 'UNSELECTED'"
             class="fun-ribbon-actions"
           >
             <button
-              v-if="isPersonDetEnabled"
-              type="button"
-              class="fun-lock-icon-btn"
-              :class="{ 'is-active': showTrackTuning }"
-              title="追従設定"
-              aria-label="追従設定"
-              @click.stop="showTrackTuning = !showTrackTuning"
-            >
-              <span class="material-icons">settings</span>
-            </button>
-            <button
-              v-if="isPersonDetEnabled"
-              type="button"
-              class="fun-lock-icon-btn"
-              :class="{ 'is-active': showDetMinimap }"
-              title="ミニマップ表示/非表示"
-              aria-label="ミニマップ表示/非表示"
-              @click.stop="showDetMinimap = !showDetMinimap"
-            >
-              <span class="material-icons">map</span>
-            </button>
-            <button
-              v-if="paneTrackState[activePane] !== 'UNSELECTED'"
               type="button"
               class="fun-lock-icon-btn is-clear"
               title="追従対象を解除"
@@ -827,6 +804,18 @@
             >
               <span class="material-icons">person</span>
               <span class="ctrl-sub-label">AUTO</span>
+            </button>
+
+            <button
+              type="button"
+              class="ctrl-btn"
+              :class="{ 'is-active': isPersonDetEnabled && showTrackTuning }"
+              :disabled="!isPersonDetEnabled"
+              @click.stop="showTrackTuning = !showTrackTuning"
+              title="追従設定"
+              aria-label="追従設定"
+            >
+              <span class="material-icons">settings</span>
             </button>
 
             <button
@@ -4475,12 +4464,12 @@ export default {
 
 .zoom-tuning-hud {
   position: absolute;
-  top: 10px;
-  right: 66px;
+  bottom: 108px;
+  right: 14px;
   z-index: 120;
   width: 328px;
-  max-width: calc(100% - 76px);
-  max-height: calc(100% - 86px);
+  max-width: calc(100% - 28px);
+  max-height: calc(100% - 124px);
   overflow-y: auto;
   scrollbar-width: thin;
   scrollbar-color: rgba(56, 189, 248, 0.35) transparent;
