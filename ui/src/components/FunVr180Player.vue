@@ -2507,10 +2507,10 @@ export default {
         const maxScan = Math.floor(S * 0.35);
         const isSustainedValid = (startX, y, dir) => {
           let nonBlack = 0;
-          for (let k = 0; k < 6; k++) {
+          for (let k = 0; k < 8; k++) {
             if (!isBlack(startX + dir * k * 2, y)) nonBlack++;
           }
-          return nonBlack >= 5;
+          return nonBlack >= 6;
         };
         for (let y = 4; y < S - 4; y++) {
           let wL = 0;
@@ -2544,10 +2544,10 @@ export default {
 
         const rejectOrRetry = () => {
           this._lensMaskSkipCount = (this._lensMaskSkipCount || 0) + 1;
-          if (this.vr && this.vr.enhanceUniforms && this._lensMaskSamples && this._lensMaskSamples.length === 0) {
+          if (this.vr && this.vr.enhanceUniforms && (!this._lensMaskSamples || this._lensMaskSamples.length === 0)) {
             if (this.vr.enhanceUniforms.uLensMaskW) this.vr.enhanceUniforms.uLensMaskW.value = 0.0;
           }
-          if (this._lensMaskSkipCount >= 8) {
+          if (this._lensMaskSkipCount >= 15) {
             this.lensMaskCalibrated = true;
           }
           this.needsUpdate = true;
@@ -2574,13 +2574,13 @@ export default {
         }
 
         // 対策①: 上限飽和チェック（黒背景・暗転フレームの誤検出を防止）
-        if (midW >= 0.32) {
+        if (midW >= 0.33) {
           rejectOrRetry();
           return;
         }
 
-        // 対策①: 左右対称性チェック（片側のみ暗い被写体を除外）
-        if (medianOf(midDiffs) > 0.08) {
+        // 対策①: 左右対称性チェック（片側のみ大きく暗い場合を除外。暗い壁やロゴによる軽微な非対称は許容）
+        if (medianOf(midDiffs) > 0.16) {
           rejectOrRetry();
           return;
         }
@@ -2592,7 +2592,7 @@ export default {
         for (let y = 142; y <= 154; y++) botSamples.push(wSym[y]);
         const topW = medianOf(topSamples);
         const botW = medianOf(botSamples);
-        const edgeLimit = Math.max(0.06, midW * 0.35);
+        const edgeLimit = Math.max(0.06, midW * 0.40);
         if (topW > edgeLimit && botW > edgeLimit) {
           rejectOrRetry();
           return;
@@ -2630,9 +2630,16 @@ export default {
           }
         }
 
-        // 対策①: 楕円フィッティング適合度チェック（誤差が大きい場合は矩形の黒背景とみなして棄却）
-        const avgErr = sampleCount > 0 ? bestErr / sampleCount : Infinity;
-        if (avgErr > 0.025) {
+        // 対策①: 楕円フィッティング適合度チェック（重みなしL1平均誤差で判定し、2.2倍重みやロゴ/暗床の影響を緩和）
+        let rawErrSum = 0;
+        for (let y = 6; y <= 153; y += 3) {
+          const v = (y + 0.5) / S;
+          const nv = (v - bestCy) / bestH;
+          const pred = Math.abs(nv) < 1 ? bestW * Math.sqrt(1 - nv * nv) : 0;
+          rawErrSum += Math.abs(wSym[y] - pred);
+        }
+        const avgRawErr = sampleCount > 0 ? rawErrSum / sampleCount : Infinity;
+        if (avgRawErr > 0.055) {
           rejectOrRetry();
           return;
         }
