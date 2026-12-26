@@ -119,7 +119,7 @@
                 :key="`fun-trk-${opt.trackId}`"
                 type="button"
                 class="fun-lock-btn"
-                :class="{ 'is-active': opt.isLocked, 'is-cast-match': opt.isCastMatched }"
+                :class="{ 'is-active': opt.isLocked, 'is-cast-match': opt.isCastMatched, 'is-stale': opt.isStale }"
                 @mouseenter="showFunPersonPreview($event, opt.dataUrl, formatFunTrackPreviewLabel(opt))"
                 @mouseleave="funPersonPreview = null"
                 @click.stop="selectFunTrackById(opt.trackId)"
@@ -3218,16 +3218,43 @@ export default {
       }
     },
     async updateLiveTrackThumbs(video, now) {
-      if (!video || !this.detExtractor || this.detTracks.length === 0) {
-        this.revokeLiveTrackThumbUrls(this.liveTrackThumbs);
+      const THUMB_HOLD_MS = 3500;
+      const prev = this.liveTrackThumbs || [];
+      if (!video || !this.detExtractor) {
+        this.revokeLiveTrackThumbUrls(prev);
         this.liveTrackThumbs = [];
         return;
       }
+
+      if (this.detTracks.length === 0) {
+        const kept = [];
+        const expired = [];
+        for (let i = 0; i < prev.length; i++) {
+          const item = prev[i];
+          if (item && now - (item.lastSeenAt || 0) <= THUMB_HOLD_MS) {
+            kept.push({
+              ...item,
+              isLocked: false,
+              isCastMatched: false,
+              isStale: true
+            });
+          } else {
+            expired.push(item);
+          }
+        }
+        if (expired.length > 0 || kept.some((k, idx) => prev[idx] && k.isStale !== prev[idx].isStale)) {
+          this.liveTrackThumbs = kept;
+          this.revokeLiveTrackThumbUrls(expired);
+        }
+        return;
+      }
+
       if (now - (this.lastThumbAt || 0) < 1600) return;
       this.lastThumbAt = now;
       const activeKey = this.doubleAngle ? this.activePane : 'left';
       const tm = this.paneTargets[activeKey];
       const tracksSnapshot = this.detTracks.slice();
+      const activeIds = new Set(tracksSnapshot.map(t => t.id));
       const thumbs = [];
       for (let i = 0; i < tracksSnapshot.length; i++) {
         if (i > 0) {
@@ -3253,14 +3280,33 @@ export default {
           dataUrl,
           isLocked: isTarget && tm.lockedCastActorId === null && tm.state === TRACK_STATE.TRACKING,
           isCastMatched: isTarget && tm.lockedCastActorId !== null && tm.state === TRACK_STATE.TRACKING,
+          isStale: false,
+          lastSeenAt: now,
           similarity: stat && stat.emaSim != null ? stat.emaSim : null,
           rawSimilarity: stat && stat.rawSim != null ? stat.rawSim : null,
           frontality: stat && stat.frontality != null ? stat.frontality : null
         });
       }
-      const prev = this.liveTrackThumbs;
+
+      // 一時的に見失ったIDのサムネイルも一定時間保持してチラつきを防ぐ
+      const reusedUrls = new Set();
+      for (let i = 0; i < prev.length; i++) {
+        const item = prev[i];
+        if (!item || activeIds.has(item.trackId)) continue;
+        if (now - (item.lastSeenAt || 0) <= THUMB_HOLD_MS) {
+          thumbs.push({
+            ...item,
+            isLocked: false,
+            isCastMatched: false,
+            isStale: true
+          });
+          if (item.dataUrl) reusedUrls.add(item.dataUrl);
+        }
+      }
+
       this.liveTrackThumbs = thumbs;
-      this.revokeLiveTrackThumbUrls(prev);
+      const toRevoke = prev.filter(item => item && item.dataUrl && !reusedUrls.has(item.dataUrl));
+      this.revokeLiveTrackThumbUrls(toRevoke);
     },
     async toggleDetWebGpu() {
       if (this.detProviderSwitching) return;
@@ -5327,6 +5373,10 @@ export default {
 .fun-lock-btn.is-loading {
   opacity: 0.55;
   cursor: wait;
+}
+.fun-lock-btn.is-stale {
+  opacity: 0.55;
+  filter: grayscale(0.25);
 }
 .fun-lock-btn img {
   display: block;
