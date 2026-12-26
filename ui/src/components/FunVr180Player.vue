@@ -4189,7 +4189,7 @@ export default {
 .vr-controls {
   position: absolute;
   bottom: 0; left: 0; right: 0;
-  padding: 40px 20px 20px;
+  padding: 36px 12px 16px;
   background: linear-gradient(transparent, rgba(0, 0, 0, 0.8));
   color: white;
   z-index: 100;
@@ -4229,17 +4229,23 @@ export default {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 4px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.button-row::-webkit-scrollbar {
+  display: none;
 }
 .ctrl-group {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 2px;
+  flex-shrink: 0;
 }
 .ctrl-sep {
   width: 1px;
-  height: 22px;
+  height: 20px;
   background: rgba(255, 255, 255, 0.22);
   margin: 0 2px;
   flex-shrink: 0;
@@ -4249,18 +4255,20 @@ export default {
   background: transparent;
   color: rgba(248, 250, 252, 0.92);
   border: 1px solid transparent;
-  border-radius: 8px;
-  min-width: 32px;
-  height: 32px;
-  padding: 0 6px;
+  border-radius: 7px;
+  min-width: 28px;
+  height: 30px;
+  padding: 0 4px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
+  white-space: nowrap;
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
 }
 .ctrl-btn .material-icons {
-  font-size: 21px;
+  font-size: 20px;
   line-height: 1;
 }
 .ctrl-btn.is-active {
@@ -4278,11 +4286,11 @@ export default {
 .ctrl-btn.is-stacked {
   flex-direction: column;
   gap: 1px;
-  height: 36px;
-  padding: 2px 5px;
+  height: 34px;
+  padding: 2px 3px;
 }
 .ctrl-btn.is-stacked .material-icons {
-  font-size: 19px;
+  font-size: 18px;
 }
 .ctrl-sub-label {
   font-size: 8px;
@@ -4345,10 +4353,11 @@ export default {
 
 /* ボリュームバーをスリムに */
 .volume-bar {
-  width: 72px;
+  width: 56px;
   height: 4px;
   cursor: pointer;
   accent-color: #22d3ee;
+  flex-shrink: 0;
 }
 
 /* スプライト画像を表示するメインコンテナ */
