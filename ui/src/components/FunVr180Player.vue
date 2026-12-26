@@ -1905,6 +1905,8 @@ export default {
       this.lensMaskCalibrated = false;
       this.lensMaskCalibBusy = false;
       this.lastLensMaskCalibAt = 0;
+      this._lensMaskSamples = [];
+      this._lensMaskSkipCount = 0;
       if (this.vr && this.vr.enhanceUniforms) {
         if (this.vr.enhanceUniforms.uLensMaskW) this.vr.enhanceUniforms.uLensMaskW.value = 0.0;
         if (this.vr.enhanceUniforms.uLensMaskH) this.vr.enhanceUniforms.uLensMaskH.value = 0.42;
@@ -2500,6 +2502,8 @@ export default {
 
         // 左右それぞれの黒帯幅を計測（最大35%幅まで対応、IPPA/メーカーロゴ等の内部小領域は連続非黒判定で読み飛ばす）
         const wSym = new Float32Array(S);
+        const wLeft = new Float32Array(S);
+        const wRight = new Float32Array(S);
         const maxScan = Math.floor(S * 0.35);
         const isSustainedValid = (startX, y, dir) => {
           let nonBlack = 0;
@@ -2526,23 +2530,71 @@ export default {
             }
             wR = d + 1;
           }
+          wLeft[y] = wL / S;
+          wRight[y] = wR / S;
           // 左右対称な物理レンズケラレのみを抽出し、片側の暗い植物・テレビ・服を完全除外
           wSym[y] = Math.min(wL, wR) / S;
         }
 
+        const medianOf = (arr) => {
+          if (!arr.length) return 0;
+          const sorted = arr.slice().sort((a, b) => a - b);
+          return sorted[Math.floor(sorted.length * 0.5)];
+        };
+
+        const rejectOrRetry = () => {
+          this._lensMaskSkipCount = (this._lensMaskSkipCount || 0) + 1;
+          if (this.vr && this.vr.enhanceUniforms && this._lensMaskSamples && this._lensMaskSamples.length === 0) {
+            if (this.vr.enhanceUniforms.uLensMaskW) this.vr.enhanceUniforms.uLensMaskW.value = 0.0;
+          }
+          if (this._lensMaskSkipCount >= 8) {
+            this.lensMaskCalibrated = true;
+          }
+          this.needsUpdate = true;
+        };
+
         // 中央帯（v = 0.40〜0.60）の上位75%点から黒半円の最大幅を推定
         const midSamples = [];
-        for (let y = 64; y <= 96; y++) midSamples.push(wSym[y]);
+        const midDiffs = [];
+        for (let y = 64; y <= 96; y++) {
+          midSamples.push(wSym[y]);
+          midDiffs.push(Math.abs(wLeft[y] - wRight[y]));
+        }
         midSamples.sort((a, b) => a - b);
         const midW = midSamples[Math.floor(midSamples.length * 0.75)] || 0;
 
         if (midW < 0.015) {
-          // この動画には黒半円レンズケラレが存在しない
+          // この動画には黒半円レンズケラレが存在しない（即確定）
           if (this.vr && this.vr.enhanceUniforms) {
             if (this.vr.enhanceUniforms.uLensMaskW) this.vr.enhanceUniforms.uLensMaskW.value = 0.0;
           }
           this.lensMaskCalibrated = true;
           this.needsUpdate = true;
+          return;
+        }
+
+        // 対策①: 上限飽和チェック（黒背景・暗転フレームの誤検出を防止）
+        if (midW >= 0.32) {
+          rejectOrRetry();
+          return;
+        }
+
+        // 対策①: 左右対称性チェック（片側のみ暗い被写体を除外）
+        if (medianOf(midDiffs) > 0.08) {
+          rejectOrRetry();
+          return;
+        }
+
+        // 対策①: 上下端チェック（物理的な黒半円なら上下端は細く収束する。両方とも広く黒ければ黒背景）
+        const topSamples = [];
+        const botSamples = [];
+        for (let y = 6; y <= 18; y++) topSamples.push(wSym[y]);
+        for (let y = 142; y <= 154; y++) botSamples.push(wSym[y]);
+        const topW = medianOf(topSamples);
+        const botW = medianOf(botSamples);
+        const edgeLimit = Math.max(0.06, midW * 0.35);
+        if (topW > edgeLimit && botW > edgeLimit) {
+          rejectOrRetry();
           return;
         }
 
@@ -2552,10 +2604,12 @@ export default {
         let bestH = 0.42;
         let bestCy = 0.5;
         let bestErr = Infinity;
+        let sampleCount = 0;
+        for (let y = 6; y <= 153; y += 3) sampleCount++;
         for (let ci = -4; ci <= 4; ci++) {
           const candCy = 0.5 + ci * 0.015;
           for (let wi = -2; wi <= 5; wi++) {
-            const candW = Math.max(0.015, Math.min(0.34, midW + wi * 0.005));
+            const candW = Math.max(0.015, Math.min(0.32, midW + wi * 0.005));
             for (let hi = 24; hi <= 66; hi += 2) {
               const candH = hi * 0.01;
               let err = 0;
@@ -2576,12 +2630,35 @@ export default {
           }
         }
 
-        if (this.vr && this.vr.enhanceUniforms) {
-          if (this.vr.enhanceUniforms.uLensMaskW) this.vr.enhanceUniforms.uLensMaskW.value = Math.min(0.35, bestW + 0.004);
-          if (this.vr.enhanceUniforms.uLensMaskH) this.vr.enhanceUniforms.uLensMaskH.value = bestH;
-          if (this.vr.enhanceUniforms.uLensMaskCy) this.vr.enhanceUniforms.uLensMaskCy.value = bestCy;
+        // 対策①: 楕円フィッティング適合度チェック（誤差が大きい場合は矩形の黒背景とみなして棄却）
+        const avgErr = sampleCount > 0 ? bestErr / sampleCount : Infinity;
+        if (avgErr > 0.025) {
+          rejectOrRetry();
+          return;
         }
-        this.lensMaskCalibrated = true;
+
+        // 対策②: 複数フレーム計測（2回目で仮適用、3回目の中央値で確定）
+        if (!Array.isArray(this._lensMaskSamples)) this._lensMaskSamples = [];
+        this._lensMaskSamples.push({ w: bestW, h: bestH, cy: bestCy });
+        if (this._lensMaskSamples.length < 2) {
+          return;
+        }
+        const pickMedian = (key) => {
+          const vals = this._lensMaskSamples.map(s => s[key]).sort((a, b) => a - b);
+          return vals[Math.floor((vals.length - 1) / 2)];
+        };
+        const finalW = pickMedian('w');
+        const finalH = pickMedian('h');
+        const finalCy = pickMedian('cy');
+
+        if (this.vr && this.vr.enhanceUniforms) {
+          if (this.vr.enhanceUniforms.uLensMaskW) this.vr.enhanceUniforms.uLensMaskW.value = Math.min(0.32, finalW + 0.004);
+          if (this.vr.enhanceUniforms.uLensMaskH) this.vr.enhanceUniforms.uLensMaskH.value = finalH;
+          if (this.vr.enhanceUniforms.uLensMaskCy) this.vr.enhanceUniforms.uLensMaskCy.value = finalCy;
+        }
+        if (this._lensMaskSamples.length >= 3) {
+          this.lensMaskCalibrated = true;
+        }
         this.needsUpdate = true;
       } catch (e) {
         // ignore transient errors
