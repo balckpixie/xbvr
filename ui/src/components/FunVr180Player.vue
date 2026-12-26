@@ -1098,7 +1098,7 @@ export default {
       // Step 1/2/3: 左眼元映像抽出 + 人物検出 + MOT + TargetManager + CameraController
       isPersonDetEnabled: false,
       funDefaultFillRatio: 0.88,
-      showDetMinimap: true,
+      showDetMinimap: false,
       showDetOverlay: false,
       showTrackTuning: false,
       trackDirSpeed: savedTrackTuning.trackDirSpeed,
@@ -3309,6 +3309,53 @@ export default {
       if (!ctx) return;
       const eyeW = video.videoWidth * 0.5;
       ctx.drawImage(video, 0, 0, eyeW, video.videoHeight, 0, 0, mm.width, mm.height);
+      this.drawMinimapCameraViews(ctx, mm.width, mm.height);
+    },
+    drawMinimapCameraViews(ctx, mw, mh) {
+      if (!this.vr) return;
+      const drawCamView = (cam, color, label) => {
+        if (!cam) return;
+        const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion).normalize();
+        const center = directionToLeftEyeImage(dir, this.vrProjectionMode);
+        if (!center.inBounds) return;
+        const halfV = ((cam.fov * 0.5) * Math.PI) / 180;
+        const halfH = Math.atan(Math.tan(halfV) * Math.max(0.5, cam.aspect || 1));
+        const right = new THREE.Vector3(1, 0, 0).applyQuaternion(cam.quaternion).normalize();
+        const up = new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion).normalize();
+        const corners = [
+          [-1, -1], [1, -1], [1, 1], [-1, 1]
+        ].map(([sx, sy]) => {
+          const v = dir.clone()
+            .addScaledVector(right, Math.tan(halfH) * sx)
+            .addScaledVector(up, Math.tan(halfV) * sy)
+            .normalize();
+          const pt = directionToLeftEyeImage(v, this.vrProjectionMode);
+          return [pt.x * mw, pt.y * mh];
+        });
+        ctx.save();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(corners[0][0], corners[0][1]);
+        for (let i = 1; i < corners.length; i++) ctx.lineTo(corners[i][0], corners[i][1]);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(center.x * mw, center.y * mh, 3, 0, Math.PI * 2);
+        ctx.fill();
+        if (label) {
+          ctx.font = 'bold 10px sans-serif';
+          ctx.fillText(label, center.x * mw + 4, center.y * mh - 3);
+        }
+        ctx.restore();
+      };
+      drawCamView(this.vr.camera, '#38bdf8', this.doubleAngle ? 'L' : '');
+      if (this.doubleAngle && this.vr.cameraRight) {
+        drawCamView(this.vr.cameraRight, '#f59e0b', 'R');
+      }
     },
     async runPersonDetectionStep(video) {
       if (!this.isPersonDetEnabled || this.detBusy || this.detProviderSwitching || !video || video.readyState < 2) return;
@@ -3638,52 +3685,7 @@ export default {
       ctx.drawImage(fullLeftEyeCanvas, 0, 0, mw, mh);
 
       // 現在の表示カメラの視線中心・視野角をミニマップ上に可視化
-      const drawCamView = (cam, color, label) => {
-        if (!cam) return;
-        const dir = new THREE.Vector3(0, 0, -1).applyQuaternion(cam.quaternion).normalize();
-        const center = directionToLeftEyeImage(dir, this.vrProjectionMode);
-        if (!center.inBounds) return;
-        const halfV = ((cam.fov * 0.5) * Math.PI) / 180;
-        const halfH = Math.atan(Math.tan(halfV) * Math.max(0.5, cam.aspect || 1));
-        const right = new THREE.Vector3(1, 0, 0).applyQuaternion(cam.quaternion).normalize();
-        const up = new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion).normalize();
-        const corners = [
-          [-1, -1], [1, -1], [1, 1], [-1, 1]
-        ].map(([sx, sy]) => {
-          const v = dir.clone()
-            .addScaledVector(right, Math.tan(halfH) * sx)
-            .addScaledVector(up, Math.tan(halfV) * sy)
-            .normalize();
-          const pt = directionToLeftEyeImage(v, this.vrProjectionMode);
-          return [pt.x * mw, pt.y * mh];
-        });
-        ctx.save();
-        ctx.strokeStyle = color;
-        ctx.lineWidth = 1.5;
-        ctx.setLineDash([4, 3]);
-        ctx.beginPath();
-        ctx.moveTo(corners[0][0], corners[0][1]);
-        for (let i = 1; i < corners.length; i++) ctx.lineTo(corners[i][0], corners[i][1]);
-        ctx.closePath();
-        ctx.stroke();
-        ctx.setLineDash([]);
-        // 中心点
-        ctx.fillStyle = color;
-        ctx.beginPath();
-        ctx.arc(center.x * mw, center.y * mh, 3, 0, Math.PI * 2);
-        ctx.fill();
-        if (label) {
-          ctx.font = 'bold 10px sans-serif';
-          ctx.fillText(label, center.x * mw + 4, center.y * mh - 3);
-        }
-        ctx.restore();
-      };
-      if (this.vr) {
-        drawCamView(this.vr.camera, '#38bdf8', this.doubleAngle ? 'L' : '');
-        if (this.doubleAngle && this.vr.cameraRight) {
-          drawCamView(this.vr.cameraRight, '#f59e0b', 'R');
-        }
-      }
+      this.drawMinimapCameraViews(ctx, mw, mh);
 
       // Step 2: MOT Track ID 別カラー + 密集/交差警告付き描画 (画面外も含む全員)
       for (let i = 0; i < this.detTracks.length; i++) {
