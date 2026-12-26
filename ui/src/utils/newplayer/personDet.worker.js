@@ -89,28 +89,45 @@ function applyNMS (boxes, nmsThreshold, maxDetections = 8) {
 function filterBlackMaskBoxes (boxes, imgData, srcW, srcH, scale, padX, padY) {
   if (!Array.isArray(boxes) || boxes.length === 0 || !imgData) return boxes || []
   return boxes.filter(b => {
-    const touchesSideEdge = b.x1 <= 0.03 || b.x2 >= 0.97
+    const bwNorm = b.x2 - b.x1
+    // 左右の黒い半円ケラレに収まる「片側端寄りの細い矩形」のみを厳格判定する
+    const isNarrowSideEdge = (b.x1 <= 0.03 && b.x2 <= 0.38) || (b.x2 >= 0.97 && b.x1 >= 0.62)
     const bx1 = padX + b.x1 * srcW * scale
     const by1 = padY + b.y1 * srcH * scale
     const bx2 = padX + b.x2 * srcW * scale
     const by2 = padY + b.y2 * srcH * scale
     const grid = 5
     let blackCount = 0
+    let brightCount = 0
+    let lumSum = 0
     let total = 0
     for (let gy = 0; gy < grid; gy++) {
       const py = Math.max(0, Math.min(INPUT_H - 1, Math.floor(by1 + ((gy + 0.5) / grid) * (by2 - by1))))
       for (let gx = 0; gx < grid; gx++) {
         const px = Math.max(0, Math.min(INPUT_W - 1, Math.floor(bx1 + ((gx + 0.5) / grid) * (bx2 - bx1))))
         const off = (py * INPUT_W + px) * 4
-        if (imgData[off] < 12 && imgData[off + 1] < 12 && imgData[off + 2] < 12) {
+        const mx = Math.max(imgData[off], imgData[off + 1], imgData[off + 2])
+        lumSum += mx
+        if (mx < 12) {
           blackCount++
+        } else if (mx >= 64) {
+          brightCount++
         }
         total++
       }
     }
     const blackRatio = total > 0 ? blackCount / total : 0
-    if (touchesSideEdge && blackRatio >= 0.32) return false
-    if (blackRatio >= 0.55) return false
+    const brightRatio = total > 0 ? brightCount / total : 0
+    const avgLum = total > 0 ? lumSum / total : 0
+
+    // 1. 片側端の細い黒半円マスク誤検出を除外（人物の肌・明るい服が含まれる場合は残す）
+    if (isNarrowSideEdge && bwNorm <= 0.36 && blackRatio >= 0.60 && brightRatio < 0.15 && avgLum < 28) {
+      return false
+    }
+    // 2. ほぼ完全な真っ黒領域のみを除外（黒背景・黒い服の人物を誤って消さない）
+    if (blackRatio >= 0.85 && avgLum < 16) {
+      return false
+    }
     return true
   })
 }
