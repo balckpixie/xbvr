@@ -3245,7 +3245,7 @@ export default {
           x2: tr.box.x2 - (tr.box.x2 - tr.box.x1) * 0.14,
           y2: tr.box.y1 + (tr.box.y2 - tr.box.y1) * 0.36
         };
-        const dataUrl = await this.detExtractor.cropLeftEyeThumbBlobUrl(video, cropBox, 160);
+        const dataUrl = await this.detExtractor.cropLeftEyeThumbBlobUrl(video, cropBox, 160, this.vrProjectionMode);
         if (!dataUrl) continue;
         const isTarget = tm.targetTrackId === tr.id;
         thumbs.push({

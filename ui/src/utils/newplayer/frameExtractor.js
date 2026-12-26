@@ -57,12 +57,32 @@ export class FrameExtractor {
 
   /**
    * 左眼元映像から正方形サムネイルを非同期 Blob URL として生成する（同期 toDataURL のカクつきを排除）。
+   * 高歪み領域では接平面ゆがみ補正後の画像をそのままサムネイル化する。
    */
-  async cropLeftEyeThumbBlobUrl (video, normBox, size = 160) {
+  async cropLeftEyeThumbBlobUrl (video, normBox, size = 160, projectionMode = '180_sbs') {
     if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight || !normBox) return ''
     const eyeW = Math.floor(video.videoWidth * 0.5)
     const eyeH = video.videoHeight
     if (eyeW < 32 || eyeH < 32) return ''
+
+    // 高歪み領域は接平面補正後の ROI をそのままサムネイル表示に利用する
+    const rectRoi = this.extractRectilinearRoi(video, normBox, projectionMode, 0.22, size)
+    if (rectRoi && rectRoi.canvas) {
+      const { canvas, ctx } = this._ensureCanvas('thumbCanvas', 'thumbCtx', size, size)
+      if (ctx) {
+        try {
+          ctx.clearRect(0, 0, size, size)
+          ctx.drawImage(rectRoi.canvas, 0, 0, size, size)
+          if (typeof canvas.toBlob === 'function') {
+            const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.82))
+            return blob ? URL.createObjectURL(blob) : ''
+          }
+          return canvas.toDataURL('image/jpeg', 0.82)
+        } catch (e) {
+          // fallback to raw crop below
+        }
+      }
+    }
 
     const cx = ((normBox.x1 + normBox.x2) * 0.5) * eyeW
     const cy = ((normBox.y1 + normBox.y2) * 0.5) * eyeH
@@ -175,8 +195,8 @@ export class FrameExtractor {
     const cx = (normBox.x1 + normBox.x2) * 0.5
     const cy = (normBox.y1 + normBox.y2) * 0.5
     const isHighDistortion = projectionMode === 'fisheye190'
-      ? Math.hypot((cx - 0.5) * 2, (cy - 0.5) * 2) > 0.55
-      : (cy < 0.25 || cy > 0.75 || normBox.y1 < 0.16 || normBox.y2 > 0.84)
+      ? Math.hypot((cx - 0.5) * 2, (cy - 0.5) * 2) > 0.40
+      : (cy < 0.34 || cy > 0.66 || normBox.y1 < 0.24 || normBox.y2 > 0.76)
     if (!isHighDistortion) return null
 
     const bw = Math.max(0.02, normBox.x2 - normBox.x1)
