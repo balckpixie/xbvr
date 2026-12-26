@@ -60,18 +60,22 @@
         @click.stop
       >
         <div class="fun-det-minimap-wrap">
-          <div class="fun-det-minimap-title">左眼元映像 (AI解析範囲)</div>
           <canvas ref="detMinimapCanvas" width="200" height="200" class="fun-det-minimap-canvas"></canvas>
-        </div>
-        <div class="fun-det-chip fun-det-stats-chip">
-          <span class="fun-det-dot"></span>
-          <span>追跡: {{ detTracks.length }}人</span>
-          <span v-if="crowdedTrackCount > 0" class="fun-det-crowd-badge">⚠密集 {{ crowdedTrackCount }}</span>
-          <span v-if="detStatusMsg">{{ detStatusMsg }}</span>
-          <template v-else>
-            <span>{{ detInferMs }}ms</span>
-            <span>{{ detFps }}fps</span>
-          </template>
+          <div class="fun-det-minimap-status">
+            <span class="fun-det-dot"></span>
+            <span>追跡: {{ detTracks.length }}人</span>
+            <span v-if="crowdedTrackCount > 0" class="fun-det-crowd-badge">⚠密集 {{ crowdedTrackCount }}</span>
+            <template v-if="detStatusMsg">
+              <span class="fun-det-status-sep">|</span>
+              <span class="fun-det-status-msg">{{ detStatusMsg }}</span>
+            </template>
+            <template v-else>
+              <span class="fun-det-status-sep">|</span>
+              <span>{{ detInferMs }}ms</span>
+              <span class="fun-det-status-sep">|</span>
+              <span>{{ detFps }}fps</span>
+            </template>
+          </div>
         </div>
       </div>
 
@@ -4825,10 +4829,13 @@ export default {
 
 .fun-det-minimap-wrap {
   width: fit-content;
-  padding: 5px;
-  border-radius: 8px;
-  background: rgba(15, 23, 42, 0.88);
-  border: 1px solid rgba(148, 163, 184, 0.45);
+  padding: 6px 6px 0;
+  border-radius: 10px;
+  background: rgba(22, 24, 28, 0.90);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(8px);
+  overflow: hidden;
   pointer-events: auto;
 }
 
@@ -4840,7 +4847,6 @@ export default {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 5px;
   pointer-events: none;
   transition: bottom 0.35s ease;
 }
@@ -4849,9 +4855,36 @@ export default {
   bottom: 10px;
 }
 
-.fun-det-stats-chip {
-  padding: 3px 9px;
+.fun-det-minimap-status {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 3px;
+  color: #e2e8f0;
   font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.fun-det-minimap-status .fun-det-dot {
+  width: 7px;
+  height: 7px;
+  background: #22d3ee;
+  box-shadow: 0 0 6px rgba(34, 211, 238, 0.7);
+  flex-shrink: 0;
+}
+
+.fun-det-status-sep {
+  color: rgba(148, 163, 184, 0.45);
+  font-weight: 400;
+}
+
+.fun-det-status-msg {
+  color: #cbd5e1;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .fun-track-tuning-actions {
@@ -4862,18 +4895,11 @@ export default {
   border-bottom: 1px solid rgba(148, 163, 184, 0.2);
 }
 
-.fun-det-minimap-title {
-  font-size: 10px;
-  font-weight: 700;
-  color: #94a3b8;
-  margin-bottom: 4px;
-}
-
 .fun-det-minimap-canvas {
   display: block;
-  width: 200px;
-  height: 200px;
-  border-radius: 4px;
+  width: 210px;
+  height: 210px;
+  border-radius: 6px;
   background: #000;
 }
 
