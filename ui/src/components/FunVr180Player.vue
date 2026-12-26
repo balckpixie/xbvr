@@ -13,9 +13,9 @@
       <!-- Step 1: VRビューポート上の3D投影人物検出枠オーバーレイ -->
       <canvas v-show="viewMode === 'vr' && isPersonDetEnabled && showDetOverlay" ref="detOverlayCanvas" class="fun-det-overlay"></canvas>
 
-      <!-- Step 1: 人物検出ステータス（左上） -->
+      <!-- Step 1: 人物検出ステータス（ダブルアングル時のみ左上にL/Rペイン別表示） -->
       <div
-        v-if="viewMode === 'vr' && isPersonDetEnabled"
+        v-if="viewMode === 'vr' && isPersonDetEnabled && doubleAngle"
         class="fun-det-hud"
         @mousedown.stop
         @pointerdown.stop
@@ -84,14 +84,29 @@
         @wheel.stop
       >
         <div class="fun-person-lock-bar">
-          <template v-if="liveTrackThumbs.length >= 1">
+          <!-- 統合ステータス表示 -->
+          <button
+            v-if="isPersonDetEnabled"
+            type="button"
+            class="fun-ribbon-status"
+            :class="[
+              `is-${(paneTrackState[activePane] || 'UNSELECTED').toLowerCase()}`,
+              { 'is-clickable': paneTrackState[activePane] === 'MANUAL_VIEW' }
+            ]"
+            :title="paneTrackState[activePane] === 'MANUAL_VIEW' ? 'クリックで追従へ戻る' : `追従モード: ${getFunModeLabel(paneTrackMode[activePane])}${paneTargetLabel[activePane] ? ' / ' + paneTargetLabel[activePane] : ''}`"
+            @click.stop="paneTrackState[activePane] === 'MANUAL_VIEW' && resumeFunTracking(activePane)"
+          >
+            <span class="fun-ribbon-dot"></span>
+            <span class="fun-ribbon-status-text">{{ getFunStateLabel(paneTrackState[activePane]) }}</span>
+            <span v-if="paneBoundaryClamped[activePane]" class="fun-ribbon-warn" title="投影境界クランプ中">⚠</span>
+          </button>
+
+          <div v-if="liveTrackThumbs.length >= 1" class="fun-ribbon-group">
             <span class="fun-lock-label">検出</span>
-            <div
-              v-for="opt in liveTrackThumbs"
-              :key="`fun-trk-${opt.trackId}`"
-              class="fun-lock-item"
-            >
+            <div class="fun-ribbon-thumbs">
               <button
+                v-for="opt in liveTrackThumbs"
+                :key="`fun-trk-${opt.trackId}`"
                 type="button"
                 class="fun-lock-btn"
                 :class="{ 'is-active': opt.isLocked, 'is-cast-match': opt.isCastMatched }"
@@ -100,55 +115,48 @@
                 @click.stop="selectFunTrackById(opt.trackId)"
               >
                 <img :src="opt.dataUrl" :alt="`ID#${opt.trackId}`" />
+                <span
+                  v-if="activePaneHasRefs"
+                  class="fun-lock-sim-overlay"
+                  :class="{ 'is-match': opt.isCastMatched || opt.isLocked }"
+                >
+                  {{ opt.similarity != null ? `${Math.round(opt.similarity * 100)}%` : '--%' }}
+                </span>
               </button>
-              <span
-                v-if="activePaneHasRefs"
-                class="fun-lock-sim"
-                :class="{ 'is-match': opt.isCastMatched || opt.isLocked }"
-              >
-                {{ opt.similarity != null ? `${Math.round(opt.similarity * 100)}%` : '--%' }}
-              </span>
             </div>
-          </template>
+          </div>
 
-          <template v-if="castActors.length >= 1">
-            <span v-if="liveTrackThumbs.length >= 1" class="fun-lock-sep"></span>
+          <div v-if="castActors.length >= 1" class="fun-ribbon-group">
             <span class="fun-lock-label">出演</span>
-            <button
-              v-for="ca in castActors"
-              :key="`fun-cast-${ca.id}`"
-              type="button"
-              class="fun-lock-btn is-cast"
-              :class="{
-                'is-active': activePaneLockedCastId === ca.id,
-                'is-loading': castLockLoading && activePaneLockedCastId === ca.id
-              }"
-              @mouseenter="showFunPersonPreview($event, formatCastImageURL(ca.face_image_url || ca.image_url), ca.name)"
-              @mouseleave="funPersonPreview = null"
-              @click.stop="selectFunCastActor(ca)"
-            >
-              <img
-                :src="formatCastImageURL(ca.face_image_url || ca.image_url)"
-                :alt="ca.name"
-                @error="$event.target.src = '/ui/images/blank_female_profile.png'"
-              />
-            </button>
-          </template>
+            <div class="fun-ribbon-thumbs">
+              <button
+                v-for="ca in castActors"
+                :key="`fun-cast-${ca.id}`"
+                type="button"
+                class="fun-lock-btn is-cast"
+                :class="{
+                  'is-active': activePaneLockedCastId === ca.id,
+                  'is-loading': castLockLoading && activePaneLockedCastId === ca.id
+                }"
+                @mouseenter="showFunPersonPreview($event, formatCastImageURL(ca.face_image_url || ca.image_url), ca.name)"
+                @mouseleave="funPersonPreview = null"
+                @click.stop="selectFunCastActor(ca)"
+              >
+                <img
+                  :src="formatCastImageURL(ca.face_image_url || ca.image_url)"
+                  :alt="ca.name"
+                  @error="$event.target.src = '/ui/images/blank_female_profile.png'"
+                />
+              </button>
+            </div>
+          </div>
 
-          <button
-            v-if="paneTrackState[activePane] !== 'UNSELECTED'"
-            type="button"
-            class="fun-lock-clear"
-            title="追従対象を解除"
-            @click.stop="clearFunTarget(activePane)"
-          >×</button>
-
-          <template v-if="isPersonDetEnabled">
-            <span
-              v-if="liveTrackThumbs.length >= 1 || castActors.length >= 1 || paneTrackState[activePane] !== 'UNSELECTED'"
-              class="fun-lock-sep"
-            ></span>
+          <div
+            v-if="isPersonDetEnabled || paneTrackState[activePane] !== 'UNSELECTED'"
+            class="fun-ribbon-actions"
+          >
             <button
+              v-if="isPersonDetEnabled"
               type="button"
               class="fun-lock-icon-btn"
               :class="{ 'is-active': showTrackTuning }"
@@ -156,9 +164,10 @@
               aria-label="追従設定"
               @click.stop="showTrackTuning = !showTrackTuning"
             >
-              <span class="material-icons">tune</span>
+              <span class="material-icons">settings</span>
             </button>
             <button
+              v-if="isPersonDetEnabled"
               type="button"
               class="fun-lock-icon-btn"
               :class="{ 'is-active': showDetMinimap }"
@@ -168,7 +177,17 @@
             >
               <span class="material-icons">map</span>
             </button>
-          </template>
+            <button
+              v-if="paneTrackState[activePane] !== 'UNSELECTED'"
+              type="button"
+              class="fun-lock-icon-btn is-clear"
+              title="追従対象を解除"
+              aria-label="追従対象を解除"
+              @click.stop="clearFunTarget(activePane)"
+            >
+              <span class="material-icons">close</span>
+            </button>
+          </div>
         </div>
 
         <!-- 追従パラメータ調整パネル（スピード・遊び/不感帯・操作） -->
@@ -4915,75 +4934,168 @@ export default {
 .fun-person-lock-bar {
   display: flex;
   align-items: center;
-  gap: 5px;
-  padding: 4px 8px;
-  border-radius: 999px;
-  background: rgba(15, 23, 42, 0.85);
-  border: 1px solid rgba(148, 163, 184, 0.45);
-  backdrop-filter: blur(6px);
+  gap: 10px;
+  padding: 5px 12px;
+  border-radius: 10px;
+  background: rgba(30, 33, 38, 0.80);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.38);
+  backdrop-filter: blur(10px);
   pointer-events: auto;
+}
+
+.fun-ribbon-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 2px 2px 0;
+  border: none;
+  background: transparent;
+  color: #f1f5f9;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: default;
+}
+.fun-ribbon-status.is-clickable {
+  cursor: pointer;
+}
+.fun-ribbon-status.is-clickable:hover .fun-ribbon-status-text {
+  color: #7dd3fc;
+  text-decoration: underline;
+}
+.fun-ribbon-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #64748b;
+  flex-shrink: 0;
+}
+.fun-ribbon-status.is-tracking .fun-ribbon-dot {
+  background: #22d3ee;
+  box-shadow: 0 0 6px rgba(34, 211, 238, 0.75);
+}
+.fun-ribbon-status.is-reconfirming .fun-ribbon-dot {
+  background: #f59e0b;
+  box-shadow: 0 0 6px rgba(245, 158, 11, 0.7);
+}
+.fun-ribbon-status.is-lost .fun-ribbon-dot {
+  background: #ef4444;
+  box-shadow: 0 0 6px rgba(239, 68, 68, 0.7);
+}
+.fun-ribbon-status.is-manual_view .fun-ribbon-dot {
+  background: #38bdf8;
+}
+.fun-ribbon-warn {
+  color: #fbbf24;
+  font-size: 11px;
+}
+
+.fun-ribbon-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.fun-ribbon-thumbs {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.fun-ribbon-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 2px;
 }
 
 .fun-lock-icon-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
   padding: 0;
-  border-radius: 999px;
-  border: 1px solid rgba(148, 163, 184, 0.45);
-  background: rgba(30, 41, 59, 0.9);
-  color: #cbd5e1;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: rgba(226, 232, 240, 0.8);
   cursor: pointer;
-  transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+  transition: color 0.14s ease, background-color 0.14s ease;
 }
 .fun-lock-icon-btn:hover {
-  border-color: #38bdf8;
-  color: #e0f2fe;
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
 }
 .fun-lock-icon-btn.is-active {
-  border-color: #38bdf8;
-  background: rgba(56, 189, 248, 0.22);
-  color: #7dd3fc;
+  background: rgba(34, 211, 238, 0.18);
+  color: #22d3ee;
 }
 .fun-lock-icon-btn .material-icons {
-  font-size: 17px;
+  font-size: 18px;
   line-height: 1;
 }
+.fun-lock-icon-btn.is-clear .material-icons {
+  font-size: 19px;
+}
 
-.fun-lock-label { font-size: 10px; font-weight: 700; color: #cbd5e1; }
-.fun-lock-sep { width: 1px; height: 20px; background: rgba(148, 163, 184, 0.35); margin: 0 2px; }
-.fun-lock-item { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.fun-lock-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(226, 232, 240, 0.85);
+  white-space: nowrap;
+}
 .fun-lock-btn {
-  width: 36px;
-  height: 36px;
+  position: relative;
+  width: 34px;
+  height: 34px;
   padding: 0;
-  border-radius: 999px;
-  border: 2px solid rgba(148, 163, 184, 0.55);
+  border-radius: 6px;
+  border: 1.5px solid rgba(255, 255, 255, 0.18);
   overflow: hidden;
   background: #0f172a;
   cursor: pointer;
-  transition: transform 0.14s ease, border-color 0.14s ease;
+  transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
 }
-.fun-lock-btn:hover { transform: scale(1.1); border-color: #38bdf8; }
-.fun-lock-btn.is-active { border-color: #f43f5e; box-shadow: 0 0 0 2px rgba(244, 63, 94, 0.4); }
+.fun-lock-btn:hover {
+  transform: scale(1.08);
+  border-color: rgba(34, 211, 238, 0.85);
+}
+.fun-lock-btn.is-active,
 .fun-lock-btn.is-cast.is-active,
-.fun-lock-btn.is-cast-match { border-color: #22c55e; box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.45); }
-.fun-lock-btn.is-loading { opacity: 0.55; cursor: wait; }
-.fun-lock-btn img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: center top; }
-.fun-lock-sim { font-size: 10px; font-weight: 700; line-height: 1; color: #cbd5e1; font-variant-numeric: tabular-nums; }
-.fun-lock-sim.is-match { color: #4ade80; }
-.fun-lock-clear {
-  width: 22px;
-  height: 22px;
-  border-radius: 999px;
-  border: 1px solid rgba(148, 163, 184, 0.4);
-  background: rgba(30, 41, 59, 0.9);
-  color: #e2e8f0;
-  font-size: 13px;
-  line-height: 1;
-  cursor: pointer;
+.fun-lock-btn.is-cast-match {
+  border: 2px solid #22d3ee;
+  box-shadow: 0 0 8px rgba(34, 211, 238, 0.65);
+}
+.fun-lock-btn.is-loading {
+  opacity: 0.55;
+  cursor: wait;
+}
+.fun-lock-btn img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center top;
+}
+.fun-lock-sim-overlay {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 6px 0 1px;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.82));
+  color: #f8fafc;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.1;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+}
+.fun-lock-sim-overlay.is-match {
+  color: #67e8f9;
 }
 
 .fun-person-preview {
