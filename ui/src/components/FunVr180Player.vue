@@ -51,7 +51,7 @@
 
       <!-- Step 1: 左眼元映像全体ミニマップ & 追跡統計（左下） -->
       <div
-        v-if="viewMode === 'vr' && isPersonDetEnabled"
+        v-if="viewMode === 'vr'"
         v-show="showDetMinimap"
         class="fun-det-bottom-left"
         :class="{ 'is-controls-hidden': !uiVisible }"
@@ -62,18 +62,24 @@
         <div class="fun-det-minimap-wrap">
           <canvas ref="detMinimapCanvas" width="200" height="200" class="fun-det-minimap-canvas"></canvas>
           <div class="fun-det-minimap-status">
-            <span class="fun-det-dot"></span>
-            <span>追跡: {{ detTracks.length }}人</span>
-            <span v-if="crowdedTrackCount > 0" class="fun-det-crowd-badge">⚠密集 {{ crowdedTrackCount }}</span>
-            <template v-if="detStatusMsg">
-              <span class="fun-det-status-sep">|</span>
-              <span class="fun-det-status-msg">{{ detStatusMsg }}</span>
+            <template v-if="isPersonDetEnabled">
+              <span class="fun-det-dot"></span>
+              <span>追跡: {{ detTracks.length }}人</span>
+              <span v-if="crowdedTrackCount > 0" class="fun-det-crowd-badge">⚠密集 {{ crowdedTrackCount }}</span>
+              <template v-if="detStatusMsg">
+                <span class="fun-det-status-sep">|</span>
+                <span class="fun-det-status-msg">{{ detStatusMsg }}</span>
+              </template>
+              <template v-else>
+                <span class="fun-det-status-sep">|</span>
+                <span>{{ detInferMs }}ms</span>
+                <span class="fun-det-status-sep">|</span>
+                <span>{{ detFps }}fps</span>
+              </template>
             </template>
             <template v-else>
-              <span class="fun-det-status-sep">|</span>
-              <span>{{ detInferMs }}ms</span>
-              <span class="fun-det-status-sep">|</span>
-              <span>{{ detFps }}fps</span>
+              <span class="fun-det-dot is-off"></span>
+              <span class="fun-det-status-msg">追従 OFF</span>
             </template>
           </div>
         </div>
@@ -826,8 +832,7 @@
             <button
               type="button"
               class="ctrl-btn"
-              :class="{ 'is-active': isPersonDetEnabled && showDetMinimap }"
-              :disabled="!isPersonDetEnabled"
+              :class="{ 'is-active': showDetMinimap }"
               @click.stop="showDetMinimap = !showDetMinimap"
               title="ミニマップ表示 / 非表示"
             >
@@ -3296,11 +3301,25 @@ export default {
         const ctx = ov.getContext('2d');
         if (ctx) ctx.clearRect(0, 0, ov.width, ov.height);
       }
-      const mm = this.$refs.detMinimapCanvas;
-      if (mm) {
-        const ctx = mm.getContext('2d');
-        if (ctx) ctx.clearRect(0, 0, mm.width, mm.height);
+      if (!this.showDetMinimap) {
+        const mm = this.$refs.detMinimapCanvas;
+        if (mm) {
+          const ctx = mm.getContext('2d');
+          if (ctx) ctx.clearRect(0, 0, mm.width, mm.height);
+        }
       }
+    },
+    updateMinimapPreview(video) {
+      if (!this.showDetMinimap || !video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
+      const now = performance.now();
+      if (this._lastMinimapPreviewAt && now - this._lastMinimapPreviewAt < 100) return;
+      this._lastMinimapPreviewAt = now;
+      const mm = this.$refs.detMinimapCanvas;
+      if (!mm) return;
+      const ctx = mm.getContext('2d');
+      if (!ctx) return;
+      const eyeW = video.videoWidth * 0.5;
+      ctx.drawImage(video, 0, 0, eyeW, video.videoHeight, 0, 0, mm.width, mm.height);
     },
     async runPersonDetectionStep(video) {
       if (!this.isPersonDetEnabled || this.detBusy || this.detProviderSwitching || !video || video.readyState < 2) return;
@@ -3949,6 +3968,8 @@ export default {
             if (this.isPersonDetEnabled) {
               this.drawDetOverlay(w, h, leftW, rightX, rightW);
               this.runPersonDetectionStep(video);
+            } else if (this.showDetMinimap) {
+              this.updateMinimapPreview(video);
             }
           } else {
             this.vr.renderer.setScissorTest(false);
@@ -3962,6 +3983,8 @@ export default {
             if (this.isPersonDetEnabled) {
               this.drawDetOverlay(w, h, w, 0, 0);
               this.runPersonDetectionStep(video);
+            } else if (this.showDetMinimap) {
+              this.updateMinimapPreview(video);
             }
           }
         }
@@ -5003,6 +5026,10 @@ export default {
   background: #22d3ee;
   box-shadow: 0 0 6px rgba(34, 211, 238, 0.7);
   flex-shrink: 0;
+}
+.fun-det-minimap-status .fun-det-dot.is-off {
+  background: #64748b;
+  box-shadow: none;
 }
 
 .fun-det-status-sep {
