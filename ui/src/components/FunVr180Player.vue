@@ -119,7 +119,14 @@
                 :key="`fun-trk-${opt.trackId}`"
                 type="button"
                 class="fun-lock-btn"
-                :class="{ 'is-active': opt.isLocked, 'is-cast-match': opt.isCastMatched, 'is-stale': opt.isStale }"
+                :class="{
+                  'is-active': opt.isLocked,
+                  'is-cast-match': opt.isCastMatched,
+                  'is-reconfirming': !opt.isStale && opt.isReconfirming,
+                  'is-detected': !opt.isStale && !opt.isLocked && !opt.isCastMatched && !opt.isReconfirming,
+                  'is-stale': opt.isStale
+                }"
+                :title="opt.isStale ? '未検出（一時保持中）' : (opt.isLocked || opt.isCastMatched ? '追従中' : (opt.isReconfirming ? '再確認中' : '検出中'))"
                 @mouseenter="showFunPersonPreview($event, opt.dataUrl, formatFunTrackPreviewLabel(opt))"
                 @mouseleave="funPersonPreview = null"
                 @click.stop="selectFunTrackById(opt.trackId)"
@@ -3280,6 +3287,7 @@ export default {
           dataUrl,
           isLocked: isTarget && tm.lockedCastActorId === null && tm.state === TRACK_STATE.TRACKING,
           isCastMatched: isTarget && tm.lockedCastActorId !== null && tm.state === TRACK_STATE.TRACKING,
+          isReconfirming: !isTarget ? (tm.state === TRACK_STATE.RECONFIRMING && tm.refEmbeddings.length > 0) : (tm.state === TRACK_STATE.RECONFIRMING),
           isStale: false,
           lastSeenAt: now,
           similarity: stat && stat.emaSim != null ? stat.emaSim : null,
@@ -5364,6 +5372,13 @@ export default {
   transform: scale(1.08);
   border-color: rgba(34, 211, 238, 0.85);
 }
+.fun-lock-btn.is-detected {
+  border: 1.5px solid rgba(74, 222, 128, 0.8);
+}
+.fun-lock-btn.is-reconfirming {
+  border: 2px solid #f59e0b;
+  box-shadow: 0 0 7px rgba(245, 158, 11, 0.55);
+}
 .fun-lock-btn.is-active,
 .fun-lock-btn.is-cast.is-active,
 .fun-lock-btn.is-cast-match {
@@ -5375,8 +5390,9 @@ export default {
   cursor: wait;
 }
 .fun-lock-btn.is-stale {
-  opacity: 0.55;
-  filter: grayscale(0.25);
+  border: 1.5px dashed rgba(239, 68, 68, 0.85);
+  opacity: 0.6;
+  filter: grayscale(0.35);
 }
 .fun-lock-btn img {
   display: block;
