@@ -3495,7 +3495,7 @@ export default {
             const pk = panesToRun[pi];
             const tm = this.paneTargets[pk];
             if (tm.refEmbeddings.length > 0 && this.detTracks.length > 0) {
-              await tm.verifyFaces(video, this.detExtractor, this.detTracks, tStep);
+              await tm.verifyFaces(video, this.detExtractor, this.detTracks, tStep, this.vrProjectionMode);
             }
             const confirmed = tm.step(this.detTracks, tStep);
             if (confirmed) {

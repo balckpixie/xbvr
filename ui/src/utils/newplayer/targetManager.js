@@ -180,13 +180,15 @@ export class TargetManager {
 
   /**
    * 各トラックの頭部ROIから YuNet + ArcFace を実行し、類似度 EMA を更新・再識別を行う。
+   * 上下端・外周の高歪み領域では接平面（Rectilinear）ゆがみ補正を自動適用する。
    *
    * @param {HTMLVideoElement} video
    * @param {import('./frameExtractor').FrameExtractor} extractor
    * @param {Array<object>} activeTracks
    * @param {number} now
+   * @param {'180_sbs'|'fisheye190'} projectionMode
    */
-  async verifyFaces (video, extractor, activeTracks, now) {
+  async verifyFaces (video, extractor, activeTracks, now, projectionMode = '180_sbs') {
     if (!video || !extractor || activeTracks.length === 0) return
     const hasRefs = this.refEmbeddings.length > 0
     const interval = this.state === TRACK_STATE.RECONFIRMING ? 900 : 1800
@@ -214,7 +216,8 @@ export class TargetManager {
         x2: tr.box.x2,
         y2: tr.box.y1 + (tr.box.y2 - tr.box.y1) * 0.52
       }
-      const roi = extractor.extractLeftEyeRoi(video, headRegion, 0.15, 360)
+      const roi = extractor.extractRectilinearRoi(video, headRegion, projectionMode, 0.15, 224) ||
+        extractor.extractLeftEyeRoi(video, headRegion, 0.15, 360)
       if (!roi) continue
 
       const dets = await detectFacesWithYuNet(roi.canvas, 0.38, 0.35)
@@ -242,14 +245,34 @@ export class TargetManager {
         landmarks: faceDet.keypoints || null
       }
 
-      // ROI 座標 → 左眼元映像座標へ復元
-      const roiW = roi.rect.x2 - roi.rect.x1
-      const roiH = roi.rect.y2 - roi.rect.y1
-      const globalFaceBox = {
-        x1: roi.rect.x1 + (b.originX / rw) * roiW,
-        y1: roi.rect.y1 + (b.originY / rh) * roiH,
-        x2: roi.rect.x1 + ((b.originX + b.width) / rw) * roiW,
-        y2: roi.rect.y1 + ((b.originY + b.height) / rh) * roiH
+      // ROI 座標 → 左眼元映像座標へ復元（接平面補正時は球面逆変換で正確に戻す）
+      let globalFaceBox
+      if (typeof roi.mapPointToLeftEye === 'function') {
+        const u1 = b.originX / rw
+        const v1 = b.originY / rh
+        const u2 = (b.originX + b.width) / rw
+        const v2 = (b.originY + b.height) / rh
+        const pts = [
+          roi.mapPointToLeftEye(u1, v1),
+          roi.mapPointToLeftEye(u2, v1),
+          roi.mapPointToLeftEye(u1, v2),
+          roi.mapPointToLeftEye(u2, v2)
+        ]
+        globalFaceBox = {
+          x1: Math.min(...pts.map(p => p.x)),
+          y1: Math.min(...pts.map(p => p.y)),
+          x2: Math.max(...pts.map(p => p.x)),
+          y2: Math.max(...pts.map(p => p.y))
+        }
+      } else {
+        const roiW = roi.rect.x2 - roi.rect.x1
+        const roiH = roi.rect.y2 - roi.rect.y1
+        globalFaceBox = {
+          x1: roi.rect.x1 + (b.originX / rw) * roiW,
+          y1: roi.rect.y1 + (b.originY / rh) * roiH,
+          x2: roi.rect.x1 + ((b.originX + b.width) / rw) * roiW,
+          y2: roi.rect.y1 + ((b.originY + b.height) / rh) * roiH
+        }
       }
       const frontality = computeFaceFrontality(localCand.landmarks)
 
