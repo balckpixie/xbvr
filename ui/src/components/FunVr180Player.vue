@@ -680,153 +680,188 @@
         </div>
 
         <div class="control-row button-row" @mousedown.stop>
-          <div class="left-controls">
-            <button class="ctrl-btn" @click="togglePlay">
+          <!-- ＜再生コントロール＞ -->
+          <div class="ctrl-group">
+            <button type="button" class="ctrl-btn" @click="togglePlay" :title="isPaused ? '再生' : '一時停止'">
               <span class="material-icons">{{ isPaused ? 'play_arrow' : 'pause' }}</span>
             </button>
-            <button class="ctrl-btn" @click="onStop">
+            <button type="button" class="ctrl-btn" @click="onStop" title="停止">
               <span class="material-icons">stop</span>
             </button>
-            <button class="ctrl-btn" @click="onRewind">
+            <button type="button" class="ctrl-btn" @click="onRewind" title="10秒戻し">
               <span class="material-icons">replay_10</span>
             </button>
-            <button class="ctrl-btn" @click="onFastForward">
+            <button type="button" class="ctrl-btn" @click="onFastForward" title="10秒送り">
               <span class="material-icons">forward_10</span>
             </button>
           </div>
 
-          <div class="right-controls">
-            <!-- VR / Flat モード切替ボタン -->
+          <!-- ＜映像・補正＞ -->
+          <div class="ctrl-group">
             <button
-              class="ctrl-btn mode-toggle-btn"
+              type="button"
+              class="ctrl-btn mode-toggle-btn vr-pill-btn"
               :class="{ 'is-active': viewMode === 'flat' }"
               @click.stop="toggleViewMode"
               :title="viewMode === 'vr' ? 'Flat (2D) モードに切替' : 'VR モードに切替'"
             >
-              <span class="mode-badge">{{ viewMode === 'vr' ? 'VR' : 'Flat' }}</span>
+              <span class="vr-badge-pill">{{ viewMode === 'vr' ? 'VR' : 'Flat' }}</span>
             </button>
 
-            <!-- VR 投影方式切替ボタン (180 SBS / Fisheye 190) -->
             <button
               v-if="viewMode === 'vr'"
-              class="ctrl-btn mode-toggle-btn"
+              type="button"
+              class="ctrl-btn is-proj-btn"
               :class="{ 'is-active': vrProjectionMode === 'fisheye190' }"
               @click.stop="toggleVrProjectionMode"
               :title="vrProjectionMode === 'fisheye190' ? 'SBS 180° 表示に切替' : 'Fisheye 190° 表示に切替'"
             >
-              <span class="mode-badge">{{ vrProjectionMode === 'fisheye190' ? 'F190' : '180' }}</span>
+              <span class="proj-label">{{ vrProjectionMode === 'fisheye190' ? 'F190°' : '180°' }}</span>
             </button>
 
-            <!-- 背面映像の表示切替ボタン -->
             <button
               v-if="viewMode === 'vr'"
-              class="ctrl-btn" 
+              type="button"
+              class="ctrl-btn"
               :class="{ 'is-active': isRearVisible }"
-              @click.stop="toggleRearMesh" 
+              @click.stop="toggleRearMesh"
               title="背面映像の表示/非表示"
             >
-              <span class="material-icons">
-                {{ isRearVisible ? 'visibility' : 'visibility_off' }}
-              </span>
+              <span class="material-icons">photo_camera</span>
             </button>
 
-            <!-- 1. ゆがみ補正ボタン (ズーム)：焦点を絞る表現 -->
             <button
               v-if="viewMode === 'vr'"
-              class="ctrl-btn" 
+              type="button"
+              class="ctrl-btn"
               :class="{ 'is-active': isDistortionCorrected }"
-              @click.stop="setDistortion(true)" 
-              title="ゆがみ補正 (ズーム)"
+              @click.stop="setDistortion(!isDistortionCorrected)"
+              :title="isDistortionCorrected ? 'ゆがみ補正 ON (クリックで標準表示)' : 'ゆがみ補正 OFF / 標準表示 (クリックで補正ON)'"
             >
-              <span class="material-icons">center_focus_strong</span>
+              <span class="material-icons">grid_on</span>
             </button>
 
-            <!-- 2. 標準表示ボタン（広角）：広い範囲を表現 -->
             <button
-              v-if="viewMode === 'vr'"
-              class="ctrl-btn" 
-              :class="{ 'is-active': !isDistortionCorrected }"
-              @click.stop="setDistortion(false)" 
-              title="標準表示 (広角)"
+              type="button"
+              class="ctrl-btn"
+              :class="{ 'is-active': isAutoEnhance }"
+              @click.stop="toggleAutoEnhance"
+              :title="isAutoEnhance ? 'カラー補正 (自動): ON (クリックでOFF)' : 'カラー補正 (自動): OFF (クリックでON)'"
             >
-              <span class="material-icons">view_in_ar</span>
+              <span class="material-icons">palette</span>
+            </button>
+          </div>
+
+          <span v-if="viewMode === 'vr'" class="ctrl-sep"></span>
+
+          <!-- ＜ズーム＞ -->
+          <div v-if="viewMode === 'vr'" class="ctrl-group">
+            <button
+              type="button"
+              class="ctrl-btn is-text-btn"
+              @click.stop="resetFovToBase"
+              title="等倍リセット (FOVのみ基準値に戻す)"
+            >
+              <span>1.0x</span>
             </button>
 
-            <!-- FOVズームモード切替ボタン (ON時はCtrlなしでホイール拡大/縮小) -->
             <button
-              v-if="viewMode === 'vr'"
+              type="button"
+              class="ctrl-btn is-stacked"
+              :class="{ 'is-active': currentFov <= minFov }"
+              @click.stop="setFov(minFov)"
+              :title="`最大ズーム (FOV ${minFov}°)`"
+            >
+              <span class="material-icons">zoom_in</span>
+              <span class="ctrl-sub-label">MAX</span>
+            </button>
+
+            <button
+              type="button"
+              class="ctrl-btn is-stacked"
+              :class="{ 'is-active': currentFov >= maxFov }"
+              @click.stop="setFov(maxFov)"
+              :title="`最小ズーム (FOV ${maxFov}°)`"
+            >
+              <span class="material-icons">zoom_out</span>
+              <span class="ctrl-sub-label">MIN</span>
+            </button>
+
+            <button
+              type="button"
               class="ctrl-btn"
               :class="{ 'is-active': isFovZoomMode }"
               @click.stop="toggleFovZoomMode"
-              :title="isFovZoomMode ? 'ズームモード ON (ホイールで拡大/縮小)' : 'ズームモード OFF (Ctrl+ホイールで拡大/縮小)'"
+              :title="isFovZoomMode ? '視野角ズーム ON (ホイールで拡大/縮小)' : '視野角ズーム OFF (Ctrl+ホイールで拡大/縮小)'"
             >
-              <span class="material-icons">zoom_in</span>
+              <span class="material-icons">open_in_full</span>
             </button>
 
-            <!-- 最大ズームボタン (最小FOV 15°) -->
             <button
-              v-if="viewMode === 'vr'"
-              class="ctrl-btn mode-toggle-btn"
-              :class="{ 'is-active': currentFov <= minFov }"
-              @click.stop="setFov(minFov)"
-              title="最大ズーム (FOV 15°)"
-            >
-              <span class="mode-badge">MAX</span>
-            </button>
-
-            <!-- 最小ズームボタン (最大FOV 100°) -->
-            <button
-              v-if="viewMode === 'vr'"
-              class="ctrl-btn mode-toggle-btn"
-              :class="{ 'is-active': currentFov >= maxFov }"
-              @click.stop="setFov(maxFov)"
-              title="最小ズーム (FOV 100°)"
-            >
-              <span class="mode-badge">MIN</span>
-            </button>
-
-            <!-- 拡大縮小率チューニングモード切替 + 現在倍率表示 -->
-            <button
-              v-if="viewMode === 'vr'"
-              class="ctrl-btn mode-toggle-btn zoom-tuning-btn"
+              type="button"
+              class="ctrl-btn"
               :class="{ 'is-active': isZoomTuningMode }"
               @click.stop="toggleZoomTuningMode"
-              title="拡大縮小率チューニングモード (現在倍率表示 & 調整)"
+              title="ズーム設定 (拡大縮小率チューニング)"
             >
-              <span class="material-icons">tune</span>
-              <span class="mode-badge zoom-ratio-badge">{{ totalZoomLabel }}</span>
+              <span class="material-icons">settings</span>
             </button>
+          </div>
 
-            <!-- Step 1: 人物検出デバッグ ON/OFF トグル (デフォルト OFF) -->
+          <span v-if="viewMode === 'vr'" class="ctrl-sep"></span>
+
+          <!-- ＜AI追従・表示＞ -->
+          <div v-if="viewMode === 'vr'" class="ctrl-group">
             <button
-              v-if="viewMode === 'vr'"
-              class="ctrl-btn mode-toggle-btn"
+              type="button"
+              class="ctrl-btn is-stacked"
               :class="{ 'is-active': isPersonDetEnabled }"
               @click.stop="togglePersonDetection"
-              :title="isPersonDetEnabled ? '人物検出 (左眼元映像解析): ON (クリックでOFF)' : '人物検出 (左眼元映像解析): OFF (クリックでON)'"
+              :title="isPersonDetEnabled ? '自動追従 (AI解析): ON (クリックでOFF)' : '自動追従 (AI解析): OFF (クリックでON)'"
             >
-              <span class="material-icons">person_search</span>
-              <span class="mode-badge">DET</span>
+              <span class="material-icons">person</span>
+              <span class="ctrl-sub-label">AUTO</span>
             </button>
 
             <button
-              class="ctrl-btn mode-toggle-btn"
-              :class="{ 'is-active': isAutoEnhance }"
-              @click.stop="toggleAutoEnhance"
-              :title="isAutoEnhance ? '自動明るさ・コントラスト調整: ON (クリックでOFF)' : '自動明るさ・コントラスト調整: OFF (クリックでON)'"
+              type="button"
+              class="ctrl-btn"
+              :class="{ 'is-active': isPersonDetEnabled && showDetMinimap }"
+              :disabled="!isPersonDetEnabled"
+              @click.stop="showDetMinimap = !showDetMinimap"
+              title="ミニマップ表示 / 非表示"
             >
-              <span class="material-icons">auto_fix_high</span>
-              <span class="mode-badge">AUTO</span>
+              <span class="material-icons">picture_in_picture_alt</span>
+            </button>
+          </div>
+
+          <span v-if="viewMode === 'vr'" class="ctrl-sep"></span>
+
+          <!-- ＜再生設定・システム＞ -->
+          <div class="ctrl-group">
+            <button
+              v-if="viewMode === 'vr'"
+              type="button"
+              class="ctrl-btn is-ratio-btn"
+              :class="{ 'is-active': isZoomTuningMode }"
+              @click.stop="toggleZoomTuningMode"
+              title="拡大縮小率チューニング (現在倍率表示 & 調整)"
+            >
+              <span class="material-icons">tune</span>
+              <span class="ctrl-ratio-text">{{ totalZoomLabel }}</span>
             </button>
 
-            <button v-if="viewMode === 'vr'" class="ctrl-btn" @click.stop="onRecenter" title="正面に戻す">
-              <span class="material-icons">home</span>
-            </button>
-            <button class="ctrl-btn" :class="{ 'is-active': isMuted }" @click="onToggleMute">
+            <span v-if="viewMode === 'vr'" class="ctrl-sep"></span>
+
+            <button type="button" class="ctrl-btn" :class="{ 'is-active': isMuted }" @click="onToggleMute" :title="isMuted ? 'ミュート解除' : 'ミュート'">
               <span class="material-icons">{{ isMuted ? 'volume_off' : 'volume_up' }}</span>
             </button>
-            <input type="range" class="volume-bar" min="0" max="1" step="0.1" @input="onVolumeChange">
-            <button class="ctrl-btn" @click="onToggleFullScreen">
+            <input type="range" class="volume-bar" min="0" max="1" step="0.1" @input="onVolumeChange" title="音量">
+
+            <button v-if="viewMode === 'vr'" type="button" class="ctrl-btn" @click.stop="onRecenter" title="ホーム / 視点リセット">
+              <span class="material-icons">home</span>
+            </button>
+            <button type="button" class="ctrl-btn" @click="onToggleFullScreen" title="全画面表示">
               <span class="material-icons">fullscreen</span>
             </button>
           </div>
@@ -1429,7 +1464,7 @@ export default {
     onTuningFovInput(val) {
       const cam = this.getActiveCamera();
       if (!cam) return;
-      const clamped = Math.max(this.minFov, Math.min(this.maxFov, Number(val) || this.defaultFov));
+      const clamped = Math.max(this.minFov, Math.min(this.maxFov, Number(val) || this.baseFov));
       cam.fov = clamped;
       cam.updateProjectionMatrix();
       this.currentFov = clamped;
@@ -2220,7 +2255,7 @@ export default {
     toggleFovZoomMode() {
       this.isFovZoomMode = !this.isFovZoomMode;
       if (!this.isFovZoomMode && this.vr.camera) {
-        const targetFov = this.isDistortionCorrected ? this.correctedFov : this.defaultFov;
+        const targetFov = this.isDistortionCorrected ? this.correctedFov : this.baseFov;
         ;[this.vr.camera, this.vr.cameraRight].forEach(cam => {
           if (!cam) return;
           cam.fov = targetFov;
@@ -2238,10 +2273,23 @@ export default {
       this.handleMouseMove();
     },
 
+    resetFovToBase() {
+      if (!this.vr.camera) return;
+      const targetFov = this.isDistortionCorrected ? this.correctedFov : this.baseFov;
+      ;[this.vr.camera, this.vr.cameraRight].forEach(cam => {
+        if (!cam) return;
+        cam.fov = targetFov;
+        cam.updateProjectionMatrix();
+      });
+      this.currentFov = targetFov;
+      this.needsUpdate = true;
+      this.handleMouseMove();
+    },
+
     setFov(fov) {
       const cam = this.getActiveCamera();
       if (!cam) return;
-      const clamped = Math.max(this.minFov, Math.min(this.maxFov, Number(fov) || this.defaultFov));
+      const clamped = Math.max(this.minFov, Math.min(this.maxFov, Number(fov) || this.baseFov));
       cam.fov = clamped;
       cam.updateProjectionMatrix();
       this.currentFov = clamped;
@@ -2260,7 +2308,7 @@ export default {
       this.isDistortionCorrected = corrected;
       
       // ターゲットとなるFOVを決定
-      const targetFov = this.isDistortionCorrected ? this.correctedFov : this.defaultFov;
+      const targetFov = this.isDistortionCorrected ? this.correctedFov : this.baseFov;
 
       // カメラのFOVを更新（左右両方に適用）
       ;[this.vr.camera, this.vr.cameraRight].forEach(cam => {
@@ -4178,41 +4226,113 @@ export default {
 
 /* ボタンの行 */
 .button-row {
+  display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
 }
-.left-controls, .right-controls {
+.ctrl-group {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
+}
+.ctrl-sep {
+  width: 1px;
+  height: 22px;
+  background: rgba(255, 255, 255, 0.22);
+  margin: 0 2px;
+  flex-shrink: 0;
 }
 
 .ctrl-btn {
-  background: transparent; /* 背景をスッキリさせる */
-  color: white;
-  border: none; /* 枠線を消してモダンに */
-  padding: 4px;
+  background: transparent;
+  color: rgba(248, 250, 252, 0.92);
+  border: 1px solid transparent;
+  border-radius: 8px;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 6px;
   cursor: pointer;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: transform 0.1s ease, color 0.2s;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
+}
+.ctrl-btn .material-icons {
+  font-size: 21px;
+  line-height: 1;
 }
 .ctrl-btn.is-active {
-  color: #00e5ff; /* アクティブ時はシアンブルー */
-  transform: scale(1.1); /* 少しだけ大きくする */
-  transition: all 0.2s ease;
+  color: #22d3ee;
+}
+.ctrl-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.25);
+}
+.ctrl-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
 }
 
-.ctrl-btn.is-active .mode-badge {
-  border-color: #00e5ff;
+.ctrl-btn.is-stacked {
+  flex-direction: column;
+  gap: 1px;
+  height: 36px;
+  padding: 2px 5px;
+}
+.ctrl-btn.is-stacked .material-icons {
+  font-size: 19px;
+}
+.ctrl-sub-label {
+  font-size: 8px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.03em;
 }
 
-.ctrl-btn:hover {
-  background: rgba(255, 255, 255, 0.15);
-  border-radius: 4px;
+.vr-badge-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(248, 250, 252, 0.9);
+  color: #0f172a;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.1;
+}
+.ctrl-btn.is-active .vr-badge-pill {
+  background: #22d3ee;
+  color: #082f49;
+}
+
+.ctrl-btn.is-proj-btn {
+  padding: 0 5px;
+}
+.proj-label {
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.ctrl-btn.is-text-btn {
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 0 6px;
+}
+
+.ctrl-btn.is-ratio-btn {
+  gap: 5px;
+  padding: 0 6px;
+}
+.ctrl-ratio-text {
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 
@@ -4223,12 +4343,12 @@ export default {
   flex-shrink: 0;
 }
 
-/* ボリュームバーを少しスリムに */
+/* ボリュームバーをスリムに */
 .volume-bar {
-  width: 68px;
+  width: 72px;
   height: 4px;
   cursor: pointer;
-  accent-color: #00e5ff; /* スライダーの色も合わせる */
+  accent-color: #22d3ee;
 }
 
 /* スプライト画像を表示するメインコンテナ */
