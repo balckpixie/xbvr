@@ -140,6 +140,7 @@ export class TargetManager {
   constructor (options = {}) {
     this.confirmThresh = options.confirmThresh || 0.24
     this.marginThresh = options.marginThresh || 0.04
+    this.lostHoldMs = typeof options.lostHoldMs === 'number' ? Math.max(1000, options.lostHoldMs) : 3500
     this.adaptiveLearningEnabled = options.adaptiveLearningEnabled !== false
     this.maxAdapted = options.maxAdapted || 6
     this.adaptAnchorThresh = options.adaptAnchorThresh || 0.36
@@ -165,6 +166,11 @@ export class TargetManager {
 
   setAdaptiveLearningEnabled (enabled) {
     this.adaptiveLearningEnabled = Boolean(enabled)
+  }
+
+  setLostHoldMs (ms) {
+    const v = Number(ms)
+    this.lostHoldMs = Number.isFinite(v) ? Math.max(1000, Math.min(30000, v)) : 3500
   }
 
   _getGalleryKey (actorId = this.lockedCastActorId) {
@@ -301,10 +307,11 @@ export class TargetManager {
   step (activeTracks, now) {
     if (this.state === TRACK_STATE.UNSELECTED) return null
 
-    // 古い trackFaceStats を掃除
+    // 古い trackFaceStats を掃除（IDロスト保持時間中は類似度を確実に維持）
+    const keepMs = Math.max(6000, this.lostHoldMs + 2000)
     const activeIds = new Set(activeTracks.map(t => t.id))
     for (const [tid, st] of this.trackFaceStats.entries()) {
-      if (!activeIds.has(tid) && (now - st.lastSeenAt > 6000)) {
+      if (!activeIds.has(tid) && (now - st.lastSeenAt > keepMs)) {
         this.trackFaceStats.delete(tid)
       }
     }
@@ -521,8 +528,28 @@ export class TargetManager {
     const curEma = curStat && curStat.emaSim != null ? curStat.emaSim : -1
     const margin = secondEma > -1 ? (bestEma - secondEma) : bestEma
 
+    // 一時的にロストしているIDのうち、保持時間内で最も類似度が高い値を維持して誤切替を防止
+    const activeIdSet = new Set(activeTracks.map(t => t.id))
+    let heldBestEma = -1
     for (const [tid, st] of this.trackFaceStats.entries()) {
-      if (tid === bestTrackId && tid !== this.targetTrackId && (curEma <= -1 || bestEma - curEma >= this.marginThresh)) {
+      if (activeIdSet.has(tid)) continue
+      if (!st || st.emaSim == null) continue
+      if (now - (st.lastSeenAt || 0) <= this.lostHoldMs) {
+        if (st.emaSim > heldBestEma) heldBestEma = st.emaSim
+      }
+    }
+    const blockedByHeldHighSim =
+      heldBestEma >= this.confirmThresh &&
+      bestEma < heldBestEma - 0.04 &&
+      !(bestRaw >= 0.48 && bestFront >= 0.55)
+
+    for (const [tid, st] of this.trackFaceStats.entries()) {
+      if (
+        !blockedByHeldHighSim &&
+        tid === bestTrackId &&
+        tid !== this.targetTrackId &&
+        (curEma <= -1 || bestEma - curEma >= this.marginThresh)
+      ) {
         st.winStreak = (st.winStreak || 0) + 1
       } else {
         st.winStreak = 0
@@ -533,6 +560,7 @@ export class TargetManager {
     const streak = bestStat ? bestStat.winStreak : 0
 
     if (this.state === TRACK_STATE.RECONFIRMING) {
+      if (blockedByHeldHighSim) return
       const confirmed =
         (bestEma >= this.confirmThresh && (secondEma <= -1 || margin >= this.marginThresh)) ||
         (bestRaw >= 0.36 && bestFront >= 0.45 && (secondEma <= -1 || margin >= 0.06)) ||
@@ -542,6 +570,7 @@ export class TargetManager {
         this.state = this.isManualView ? TRACK_STATE.MANUAL_VIEW : TRACK_STATE.TRACKING
       }
     } else if (this.state === TRACK_STATE.TRACKING && bestTrackId !== this.targetTrackId) {
+      if (blockedByHeldHighSim) return
       // 追従中に別トラックが明確に本人である場合のみ切替（本人が35%以上安定中は動かさない）
       const fastSwitch = bestRaw >= 0.40 && (curEma < 0.22) && bestFront >= 0.45 && margin >= 0.12
       const normalSwitch = curEma < 0.32 && bestEma >= 0.18 && margin >= this.marginThresh && streak >= 2

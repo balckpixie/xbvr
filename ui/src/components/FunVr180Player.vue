@@ -316,6 +316,21 @@
                 @input="saveTrackTuningSettings"
               />
             </label>
+            <label class="fun-track-tuning-row">
+              <div class="fun-track-tuning-row-head">
+                <span class="fun-track-tuning-label">IDロスト保持時間</span>
+                <span class="fun-track-tuning-val">{{ trackLostHoldSec.toFixed(1) }}秒</span>
+              </div>
+              <input
+                type="range"
+                class="fun-track-slider"
+                min="1"
+                max="15"
+                step="0.5"
+                v-model.number="trackLostHoldSec"
+                @input="onTrackLostHoldSecInput"
+              />
+            </label>
           </div>
           <div class="fun-track-tuning-sep"></div>
           <div class="fun-track-tuning-subheader">
@@ -980,6 +995,7 @@ function loadTrackTuningSettings () {
     trackZoomSpeed: 0.006,
     trackZoomDeadband: 8,
     trackPosDeadband: 2.5,
+    trackLostHoldSec: 3.5,
     adaptiveFaceLearning: true
   };
   try {
@@ -992,6 +1008,7 @@ function loadTrackTuningSettings () {
       trackZoomSpeed: typeof parsed.trackZoomSpeed === 'number' ? Math.max(TRACK_SPEED_MIN, Math.min(TRACK_SPEED_MAX, parsed.trackZoomSpeed)) : defaults.trackZoomSpeed,
       trackZoomDeadband: typeof parsed.trackZoomDeadband === 'number' ? Math.max(0, Math.min(30, parsed.trackZoomDeadband)) : defaults.trackZoomDeadband,
       trackPosDeadband: typeof parsed.trackPosDeadband === 'number' ? Math.max(0, Math.min(15, parsed.trackPosDeadband)) : defaults.trackPosDeadband,
+      trackLostHoldSec: typeof parsed.trackLostHoldSec === 'number' ? Math.max(1, Math.min(15, parsed.trackLostHoldSec)) : defaults.trackLostHoldSec,
       adaptiveFaceLearning: typeof parsed.adaptiveFaceLearning === 'boolean' ? parsed.adaptiveFaceLearning : defaults.adaptiveFaceLearning
     };
   } catch (e) {
@@ -1134,6 +1151,7 @@ export default {
       trackZoomSpeed: savedTrackTuning.trackZoomSpeed,
       trackZoomDeadband: savedTrackTuning.trackZoomDeadband,
       trackPosDeadband: savedTrackTuning.trackPosDeadband,
+      trackLostHoldSec: savedTrackTuning.trackLostHoldSec,
       adaptiveFaceLearning: savedTrackTuning.adaptiveFaceLearning,
       activeAdaptedCount: 0,
       activeSceneAdaptedTotal: 0,
@@ -1253,11 +1271,13 @@ export default {
     this.paneTargets = {
       left: new TargetManager({
         adaptiveLearningEnabled: this.adaptiveFaceLearning,
+        lostHoldMs: this.trackLostHoldSec * 1000,
         sceneKey: initialSceneKey,
         adaptedGallery: this.sceneAdaptedGallery
       }),
       right: new TargetManager({
         adaptiveLearningEnabled: this.adaptiveFaceLearning,
+        lostHoldMs: this.trackLostHoldSec * 1000,
         sceneKey: initialSceneKey,
         adaptedGallery: this.sceneAdaptedGallery
       })
@@ -1580,11 +1600,20 @@ export default {
           trackZoomSpeed: this.trackZoomSpeed,
           trackZoomDeadband: this.trackZoomDeadband,
           trackPosDeadband: this.trackPosDeadband,
+          trackLostHoldSec: this.trackLostHoldSec,
           adaptiveFaceLearning: this.adaptiveFaceLearning
         }));
       } catch (e) {
         // ignore storage errors
       }
+    },
+    onTrackLostHoldSecInput() {
+      const ms = Math.max(1000, Math.min(15000, (Number(this.trackLostHoldSec) || 3.5) * 1000));
+      if (this.paneTargets) {
+        this.paneTargets.left.setLostHoldMs(ms);
+        this.paneTargets.right.setLostHoldMs(ms);
+      }
+      this.saveTrackTuningSettings();
     },
     toggleAdaptiveFaceLearning() {
       this.adaptiveFaceLearning = !this.adaptiveFaceLearning;
@@ -1645,6 +1674,11 @@ export default {
       this.trackZoomSpeed = 0.006;
       this.trackZoomDeadband = 8;
       this.trackPosDeadband = 2.5;
+      this.trackLostHoldSec = 3.5;
+      if (this.paneTargets) {
+        this.paneTargets.left.setLostHoldMs(3500);
+        this.paneTargets.right.setLostHoldMs(3500);
+      }
       this.modeFillRatios = { ...DEFAULT_MODE_FILL_RATIOS };
       this.saveTrackTuningSettings();
       this.saveModeFillRatios();
@@ -3315,7 +3349,7 @@ export default {
       }
     },
     async updateLiveTrackThumbs(video, now) {
-      const THUMB_HOLD_MS = 3500;
+      const THUMB_HOLD_MS = Math.max(1000, (Number(this.trackLostHoldSec) || 3.5) * 1000);
       const prev = this.liveTrackThumbs || [];
       if (!video || !this.detExtractor) {
         this.revokeLiveTrackThumbUrls(prev);
