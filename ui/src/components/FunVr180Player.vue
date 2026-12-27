@@ -111,11 +111,11 @@
             <span v-if="paneBoundaryClamped[activePane]" class="fun-ribbon-warn" title="投影境界クランプ中">⚠</span>
           </button>
 
-          <div v-if="liveTrackThumbs.length >= 1" class="fun-ribbon-group">
+          <div v-if="visibleLiveTrackThumbs.length >= 1" class="fun-ribbon-group">
             <span class="fun-lock-label">検出</span>
             <div class="fun-ribbon-thumbs">
               <button
-                v-for="opt in liveTrackThumbs"
+                v-for="opt in visibleLiveTrackThumbs"
                 :key="`fun-trk-${opt.trackId}`"
                 type="button"
                 class="fun-lock-btn"
@@ -1244,6 +1244,38 @@ export default {
     }
   },
   computed: {
+    visibleLiveTrackThumbs() {
+      const list = Array.isArray(this.liveTrackThumbs) ? this.liveTrackThumbs : [];
+      if (list.length <= 1) return list;
+      const actives = list.filter(item => item && !item.isStale && item.faceBox);
+      if (actives.length === 0) return list;
+      const isSameFace = (a, b) => {
+        const ix1 = Math.max(a.x1, b.x1);
+        const iy1 = Math.max(a.y1, b.y1);
+        const ix2 = Math.min(a.x2, b.x2);
+        const iy2 = Math.min(a.y2, b.y2);
+        const inter = Math.max(0, ix2 - ix1) * Math.max(0, iy2 - iy1);
+        const areaA = Math.max(0, a.x2 - a.x1) * Math.max(0, a.y2 - a.y1);
+        const areaB = Math.max(0, b.x2 - b.x1) * Math.max(0, b.y2 - b.y1);
+        if (inter / Math.max(1e-6, areaA + areaB - inter) > 0.28) return true;
+        const ax = (a.x1 + a.x2) * 0.5;
+        const ay = (a.y1 + a.y2) * 0.5;
+        const bx = (b.x1 + b.x2) * 0.5;
+        const by = (b.y1 + b.y2) * 0.5;
+        const refSize = Math.min(
+          Math.max(0.02, a.x2 - a.x1),
+          Math.max(0.02, a.y2 - a.y1),
+          Math.max(0.02, b.x2 - b.x1),
+          Math.max(0.02, b.y2 - b.y1)
+        );
+        return Math.hypot(ax - bx, ay - by) < refSize * 0.72;
+      };
+      // 古いロスト中IDがアクティブな新IDと同じ顔を保持している場合は表示バーのみ隠す（内部保持は継続）
+      return list.filter(item => {
+        if (!item || !item.isStale || !item.faceBox) return true;
+        return !actives.some(act => isSameFace(item.faceBox, act.faceBox));
+      });
+    },
     fovZoomRatio() {
       const fov = Math.max(5, Math.min(175, Number(this.currentFov) || this.baseFov));
       const baseTan = Math.tan((this.baseFov * Math.PI) / 360);
@@ -3474,6 +3506,7 @@ export default {
         thumbs.push({
           trackId: tr.id,
           dataUrl,
+          faceBox: { ...cropBox },
           isLocked: isTarget && tm.lockedCastActorId === null && tm.state === TRACK_STATE.TRACKING,
           isCastMatched: isTarget && tm.lockedCastActorId !== null && tm.state === TRACK_STATE.TRACKING,
           isReconfirming: !isTarget ? (tm.state === TRACK_STATE.RECONFIRMING && tm.refEmbeddings.length > 0) : (tm.state === TRACK_STATE.RECONFIRMING),
