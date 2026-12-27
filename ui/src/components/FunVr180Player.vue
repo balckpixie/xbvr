@@ -1999,11 +1999,28 @@ export default {
       this.updateSpriteParams(file);
       this.resetMotTracks();
       if (this.paneTargets) {
+        const prevSceneKey = this.paneTargets.left.sceneKey;
         const nextSceneKey = String(file.scene_id != null ? file.scene_id : file.id);
+        const isSameScene = prevSceneKey === nextSceneKey;
         this.paneTargets.left.setSceneKey(nextSceneKey);
         this.paneTargets.right.setSceneKey(nextSceneKey);
-        this.paneTargets.left.reset();
-        this.paneTargets.right.reset();
+        if (isSameScene) {
+          // 同一シーン内の動画切替: 追従対象（出演者ID・参照顔・学習済み顔）を維持して即座に再照合へ移行
+          ;['left', 'right'].forEach(pk => {
+            const tm = this.paneTargets[pk];
+            if (!tm) return;
+            tm.targetTrackId = null;
+            tm.trackFaceStats.clear();
+            tm.lastVerifyAt = 0;
+            tm.lostSinceAt = 0;
+            if (tm.refEmbeddings.length > 0) {
+              tm.state = tm.isManualView ? TRACK_STATE.MANUAL_VIEW : TRACK_STATE.RECONFIRMING;
+            }
+          });
+        } else {
+          this.paneTargets.left.reset();
+          this.paneTargets.right.reset();
+        }
         this.syncAdaptedCounts();
         this.paneCamCtrl.left.reset();
         this.paneCamCtrl.right.reset();
@@ -2011,7 +2028,7 @@ export default {
         this.paneFaceAnchor = { left: null, right: null };
         this.panePartCache = { left: null, right: null };
         this.syncFunTrackingUi();
-        if (this.isPersonDetEnabled && Array.isArray(this.castActors) && this.castActors.length === 1) {
+        if (!isSameScene && this.isPersonDetEnabled && Array.isArray(this.castActors) && this.castActors.length === 1) {
           this.selectFunCastActor(this.castActors[0]);
         }
       }
