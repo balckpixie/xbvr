@@ -1090,7 +1090,6 @@ export default {
       dragStartX: 0,
       dragStartY: 0,
       isRearVisible: true,
-      rearVisibleBeforeDet: null,
       viewMode: 'vr',
       vrProjectionMode: '180_sbs',
       isAutoEnhance: localStorage.getItem('xbvr_vrplayer_auto_enhance') === 'true',
@@ -3614,10 +3613,6 @@ export default {
     togglePersonDetection() {
       this.isPersonDetEnabled = !this.isPersonDetEnabled;
       if (this.isPersonDetEnabled) {
-        if (this.rearVisibleBeforeDet === null) {
-          this.rearVisibleBeforeDet = this.isRearVisible;
-        }
-        this.setRearMeshVisible(false);
         if (!this.detExtractor) this.detExtractor = new FrameExtractor();
         if (!this.personDetector) this.personDetector = new PersonDetector({ preferWebGpu: this.detPreferWebGpu });
         this.personDetector.setPreferWebGpu(this.detPreferWebGpu);
@@ -3676,10 +3671,6 @@ export default {
         this.syncFunTrackingUi();
       }
       this.clearDetOverlay();
-      if (this.rearVisibleBeforeDet !== null) {
-        this.setRearMeshVisible(this.rearVisibleBeforeDet);
-        this.rearVisibleBeforeDet = null;
-      }
       if (disposeWorker && this.personDetector) {
         this.personDetector.dispose();
         this.personDetector = null;
