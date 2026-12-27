@@ -189,9 +189,47 @@ export class PartEstimator {
         this.cachedBustAt = now
       }
 
+      const toRoiPoint = (pt, rect) => {
+        if (!pt || !rect) return null
+        const rw = Math.max(1e-6, rect.x2 - rect.x1)
+        const rh = Math.max(1e-6, rect.y2 - rect.y1)
+        const x = (pt.x - rect.x1) / rw
+        const y = (pt.y - rect.y1) / rh
+        if (x < -0.2 || x > 1.2 || y < -0.2 || y > 1.2) return null
+        return { x: Math.max(0, Math.min(1, x)), y: Math.max(0, Math.min(1, y)) }
+      }
+      const tb0 = track.box
+      const tw0 = Math.max(0.04, tb0.x2 - tb0.x1)
+      const th0 = Math.max(0.05, tb0.y2 - tb0.y1)
+      const cachedBustCenter = (this.cachedBust && (now - this.cachedBustAt) < 1800)
+        ? { x: (this.cachedBust.x1 + this.cachedBust.x2) * 0.5, y: (this.cachedBust.y1 + this.cachedBust.y2) * 0.5 }
+        : null
+      // 対象人物自身の骨格（両肩）またはトラック中心をバスト探索のアンカーにして隣人の胸への飛び移りを防止
+      let preferredBustCenter = { x: (tb0.x1 + tb0.x2) * 0.5, y: tb0.y1 + th0 * 0.36 }
+      if (Array.isArray(out.poseLandmarks)) {
+        const lSh = out.poseLandmarks[11]
+        const rSh = out.poseLandmarks[12]
+        if (lSh && rSh && (lSh.visibility || 0) >= 0.25 && (rSh.visibility || 0) >= 0.25) {
+          const shW = Math.hypot(rSh.x - lSh.x, rSh.y - lSh.y)
+          preferredBustCenter = {
+            x: (lSh.x + rSh.x) * 0.5,
+            y: (lSh.y + rSh.y) * 0.5 + Math.max(0.02, shW * 0.55)
+          }
+        }
+      }
+      const xTrim = track.isCrowded ? tw0 * 0.10 : 0
+      const chestSubBox = {
+        x1: Math.min(tb0.x2 - 0.04, tb0.x1 + xTrim),
+        y1: Math.max(0.0, tb0.y1 + th0 * 0.14),
+        x2: Math.max(tb0.x1 + 0.04, tb0.x2 - xTrim),
+        y2: Math.min(1.0, tb0.y1 + th0 * 0.62)
+      }
+
       if (needBustOnnx && needVzoneOnnx) {
         try {
-          const both = await detectBestBustAndVzone(bodyRoi.canvas, null, null, null, null, vzoneOpts)
+          const lastInBody = toRoiPoint(cachedBustCenter, bodyRoi.rect)
+          const prefInBody = toRoiPoint(preferredBustCenter, bodyRoi.rect)
+          const both = await detectBestBustAndVzone(bodyRoi.canvas, lastInBody, null, prefInBody, null, vzoneOpts)
           if (both && both.bust) {
             updateBustCache(both.bust, bodyRoi.rect)
           }
@@ -204,19 +242,13 @@ export class PartEstimator {
         }
       } else if (needBustOnnx) {
         // バスト単独時は胸専用サブ ROI（約 2〜3 倍解像度）を優先して高精度検出
-        const tb = track.box
-        const th = Math.max(0.05, tb.y2 - tb.y1)
-        const chestSubBox = {
-          x1: tb.x1,
-          y1: Math.max(0.0, tb.y1 + th * 0.14),
-          x2: tb.x2,
-          y2: Math.min(1.0, tb.y1 + th * 0.62)
-        }
-        const chestRoi = extractor.extractLeftEyeRoi(video, chestSubBox, 0.10, 384)
+        const chestRoi = extractor.extractLeftEyeRoi(video, chestSubBox, 0.03, 384)
         let detected = false
         if (chestRoi) {
           try {
-            const bSub = await detectBestBust(chestRoi.canvas, null)
+            const lastInChest = toRoiPoint(cachedBustCenter, chestRoi.rect)
+            const prefInChest = toRoiPoint(preferredBustCenter, chestRoi.rect)
+            const bSub = await detectBestBust(chestRoi.canvas, lastInChest, null, prefInChest)
             if (bSub) {
               updateBustCache(bSub, chestRoi.rect)
               detected = true
@@ -227,7 +259,9 @@ export class PartEstimator {
         }
         if (!detected) {
           try {
-            const bRes = await detectBestBust(bodyRoi.canvas, null)
+            const lastInBody = toRoiPoint(cachedBustCenter, bodyRoi.rect)
+            const prefInBody = toRoiPoint(preferredBustCenter, bodyRoi.rect)
+            const bRes = await detectBestBust(bodyRoi.canvas, lastInBody, null, prefInBody)
             if (bRes) {
               updateBustCache(bRes, bodyRoi.rect)
             }
@@ -249,18 +283,12 @@ export class PartEstimator {
 
       // 全身 ROI でバスト未検出だった場合の胸サブ ROI 補完（torso/upper 等の同時検出時）
       if (needBustOnnx && needVzoneOnnx && (now - this.cachedBustAt > 500 || !this.cachedBust)) {
-        const tb = track.box
-        const th = Math.max(0.05, tb.y2 - tb.y1)
-        const chestSubBox = {
-          x1: tb.x1,
-          y1: Math.max(0.0, tb.y1 + th * 0.14),
-          x2: tb.x2,
-          y2: Math.min(1.0, tb.y1 + th * 0.62)
-        }
-        const chestRoi = extractor.extractLeftEyeRoi(video, chestSubBox, 0.10, 384)
+        const chestRoi = extractor.extractLeftEyeRoi(video, chestSubBox, 0.03, 384)
         if (chestRoi) {
           try {
-            const bSub = await detectBestBust(chestRoi.canvas, null)
+            const lastInChest = toRoiPoint(cachedBustCenter, chestRoi.rect)
+            const prefInChest = toRoiPoint(preferredBustCenter, chestRoi.rect)
+            const bSub = await detectBestBust(chestRoi.canvas, lastInChest, null, prefInChest)
             if (bSub) {
               updateBustCache(bSub, chestRoi.rect)
             }
