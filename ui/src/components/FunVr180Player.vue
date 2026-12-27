@@ -1917,18 +1917,25 @@ export default {
                 float aLinear = 1.0 - smoothstep(validDist + rimMargin, validDist + rimMargin + feather, edgeDist);
                 float fillAlpha = aLinear * aLinear * (3.0 - 2.0 * aLinear);
                 float depthRatio = clamp((validDist - edgeDist) / max(validDist, 0.01), 0.0, 1.0);
-                // 境界直後は元色を忠実に維持しつつ、平坦部と高コントラスト部（横縞が出やすい箇所）を適応的にブレンド
+                // 境界直後は元色を忠実に維持しつつ、同色領域（白い壁等）への異色滲み・ひし形ゴーストをバイラテラル重みで防ぐ
                 float blurT = smoothstep(0.0, 0.90, depthRatio);
                 float edgeGap = mix(0.0018, 0.0055, blurT);
                 float radiusU = mix(0.0020, 0.032, blurT);
-                float radiusV = mix(0.0080, 0.085, blurT);
+                float radiusV = mix(0.0040, 0.042, blurT);
+                float anchorU = clamp(borderEyeU + dirSign * (validDist + edgeGap), 0.005, 0.995);
+                vec3 anchorCol = texture2D(map, vec2(anchorU * 0.5, vMapUv.y)).rgb;
+                float anchorMax = max(anchorCol.r, max(anchorCol.g, anchorCol.b));
+                if (anchorMax < 0.04) {
+                  float altU = clamp(borderEyeU + dirSign * (validDist + edgeGap + 0.006), 0.005, 0.995);
+                  anchorCol = texture2D(map, vec2(altU * 0.5, vMapUv.y)).rgb;
+                }
                 vec3 sharpAccum = vec3(0.0);
                 float sharpW = 0.0;
                 vec3 softAccum = vec3(0.0);
                 float softW = 0.0;
                 float minRowLuma = 10.0;
                 float maxRowLuma = -1.0;
-                // 5x5 決定的2Dガウスぼかし（追加パス・追加サンプルなしで狭い補完・広い補完・縦エッジ量を同時計算）
+                // 5x5 バイラテラル2Dガウスぼかし（基準色 anchorCol と大きく異なる上下の別物体を除外して水平境界を維持）
                 for (int iy = -2; iy <= 2; iy++) {
                   float fiy = float(iy);
                   float dyNorm = fiy * 0.5;
@@ -1936,7 +1943,7 @@ export default {
                   float sNv = (sV - uLensMaskCy) * invH;
                   float sValidDist = (abs(sNv) < 1.0) ? (uLensMaskW * sqrt(max(0.0, 1.0 - sNv * sNv))) : 0.0;
                   float wySharp = exp(-8.5 * dyNorm * dyNorm);
-                  float wySoft = exp(-0.65 * dyNorm * dyNorm);
+                  float wySoft = exp(-0.85 * dyNorm * dyNorm);
                   float rowLumaSum = 0.0;
                   float rowWSum = 0.0;
                   for (int ix = 0; ix < 5; ix++) {
@@ -1946,11 +1953,13 @@ export default {
                     vec3 sCol = texture2D(map, vec2(sEyeU * 0.5, sV)).rgb;
                     float sMax = max(sCol.r, max(sCol.g, sCol.b));
                     float sLuma = dot(sCol, vec3(0.299, 0.587, 0.114));
-                    // 境界付近は暗い実映像も尊重して段差を抑え、奥側のみ黒マスク由来の画素を抑制
+                    // 同一行の基準色との色差が大きい画素（白壁に対する茶木目など）は重みを急減させ、模様の飛び込みを防止
+                    vec3 cDiff = sCol - anchorCol;
+                    float rangeW = exp(-dot(cDiff, cDiff) * 22.0);
                     float validW = mix(smoothstep(0.008, 0.032, sMax), smoothstep(0.025, 0.065, sMax), blurT);
-                    float safeValidW = max(0.004, validW);
+                    float safeValidW = max(0.002, validW * rangeW);
                     float wxSharp = exp(-4.5 * dxNorm * dxNorm);
-                    float wxSoft = exp(-0.70 * dxNorm * dxNorm);
+                    float wxSoft = exp(-0.85 * dxNorm * dxNorm);
                     float ws = wxSharp * wySharp * safeValidW;
                     float wb = wxSoft * wySoft * safeValidW;
                     // リニア近似（二乗平均）でハイライトの白浮き・ぎらつきを防止
@@ -1962,18 +1971,18 @@ export default {
                     rowLumaSum += sLuma * safeValidW;
                     rowWSum += safeValidW;
                   }
-                  if (rowWSum > 0.001) {
+                  if (rowWSum > 0.01) {
                     float rLuma = rowLumaSum / rowWSum;
                     minRowLuma = min(minRowLuma, rLuma);
                     maxRowLuma = max(maxRowLuma, rLuma);
                   }
                 }
-                if (sharpW > 0.001 && softW > 0.001) {
+                if (sharpW > 0.0005 && softW > 0.0005) {
                   vec3 sharpCol = sqrt(max(vec3(0.0), sharpAccum / sharpW));
                   vec3 softCol = sqrt(max(vec3(0.0), softAccum / softW));
-                  // 縦方向の輝度変化量が大きい行（棚・照明等）だけ強めのぼかしへ滑らかに移行
+                  // 同色領域内での輝度変化が大きい場合のみ強めのぼかしへ滑らかに移行（白壁はほぼべた塗りのまま維持）
                   float edgeEnergy = (maxRowLuma >= minRowLuma) ? (maxRowLuma - minRowLuma) : 0.0;
-                  float blurMix = smoothstep(0.08, 0.32, edgeEnergy) * smoothstep(0.0, 0.22, depthRatio);
+                  float blurMix = smoothstep(0.08, 0.28, edgeEnergy) * smoothstep(0.0, 0.22, depthRatio);
                   vec3 fillCol = mix(sharpCol, softCol, blurMix);
                   gl_FragColor.rgb = mix(gl_FragColor.rgb, fillCol, fillAlpha);
                 }
