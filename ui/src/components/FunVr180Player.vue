@@ -3804,12 +3804,34 @@ export default {
           this.detTracks = this.motTracker.update(boxes, mediaTime, this.vrProjectionMode);
 
           // Step 3: ペイン別の顔照合(Re-ID) + 状態遷移 + 中央追従ターゲット更新
+          // ダブルアングル時は両ペイン同時Re-IDによる負荷倍増・カクつきを防ぐため交互に実行
           const panesToRun = this.doubleAngle ? ['left', 'right'] : ['left'];
           const tStep = performance.now();
+          let verifyPane = null;
+          if (this.doubleAngle && this.detTracks.length > 0) {
+            const hasL = this.paneTargets.left.refEmbeddings.length > 0;
+            const hasR = this.paneTargets.right.refEmbeddings.length > 0;
+            if (hasL && hasR) {
+              verifyPane = this._nextVerifyPane === 'right' ? 'right' : 'left';
+              this._nextVerifyPane = verifyPane === 'left' ? 'right' : 'left';
+            } else if (hasL) {
+              verifyPane = 'left';
+            } else if (hasR) {
+              verifyPane = 'right';
+            }
+          }
+          // 部位推定もダブルアングル時は1ティックに1ペインへ交互割当し、Pose/ONNXの同時実行スパイクを回避
+          const partPaneThisTick = this.doubleAngle
+            ? (this._nextPartPane === 'right' ? 'right' : 'left')
+            : 'left';
+          if (this.doubleAngle) {
+            this._nextPartPane = partPaneThisTick === 'left' ? 'right' : 'left';
+          }
           for (let pi = 0; pi < panesToRun.length; pi++) {
             const pk = panesToRun[pi];
             const tm = this.paneTargets[pk];
-            if (tm.refEmbeddings.length > 0 && this.detTracks.length > 0) {
+            const shouldVerify = this.doubleAngle ? (pk === verifyPane) : (tm.refEmbeddings.length > 0 && this.detTracks.length > 0);
+            if (shouldVerify) {
               await tm.verifyFaces(video, this.detExtractor, this.detTracks, tStep, this.vrProjectionMode);
               this.syncAdaptedCounts();
             }
@@ -3820,7 +3842,7 @@ export default {
               const mode = (this.paneTrackMode && this.paneTrackMode[pk]) || 'body';
               if (mode === 'body') {
                 this.updatePaneFaceAnchor(video, pk, confirmed, tStep);
-              } else {
+              } else if (!this.doubleAngle || pk === partPaneThisTick) {
                 this.updatePanePartEstimate(video, pk, confirmed, tStep);
               }
             } else {
@@ -3921,11 +3943,15 @@ export default {
       if (mode === 'body') return;
       if (!this.panePartBusy) this.panePartBusy = { left: false, right: false };
       if (this.panePartBusy[pk]) return;
+      // ダブルアングル時は両ペインの Pose / ONNX 同時実行を防ぎ、描画フレームのカクつきを抑制
+      if (!force && this._partEstimateGlobalBusy) return;
       const prev = this.panePartCache && this.panePartCache[pk];
-      const minIntervalMs = (mode === 'face' || mode === 'mouth') ? 220 : 280;
+      const baseIntervalMs = (mode === 'face' || mode === 'mouth') ? 220 : 280;
+      const minIntervalMs = this.doubleAngle ? (baseIntervalMs + 60) : baseIntervalMs;
       if (!force && prev && prev.trackId === confirmed.id && prev.lastMode === mode && (nowMs - (prev.lastTriedAt || 0)) < minIntervalMs) return;
 
       this.panePartBusy[pk] = true;
+      this._partEstimateGlobalBusy = true;
       try {
         if (!this.panePartEstimators) {
           this.panePartEstimators = { left: new PartEstimator(), right: new PartEstimator() };
@@ -3999,6 +4025,7 @@ export default {
         // ignore transient part estimation errors
       } finally {
         this.panePartBusy[pk] = false;
+        this._partEstimateGlobalBusy = false;
       }
     },
     buildFaceAnchoredRegion(pk, confirmed, nowMs) {
@@ -4166,10 +4193,11 @@ export default {
     captureBustViewSnapshots(totalW, totalH, leftW, rightX, rightW) {
       if (!this.vr || !this.vr.renderer || !this.vr.renderer.domElement) return;
       const now = performance.now();
-      if (this._lastBustViewSnapAt && now - this._lastBustViewSnapAt < 300) return;
       const needL = this.paneTrackMode && (this.paneTrackMode.left === 'bust' || this.paneTrackMode.left === 'vzone');
       const needR = this.doubleAngle && this.paneTrackMode && (this.paneTrackMode.right === 'bust' || this.paneTrackMode.right === 'vzone');
       if (!needL && !needR) return;
+      const minGap = (needL && needR) ? 200 : 300;
+      if (this._lastBustViewSnapAt && now - this._lastBustViewSnapAt < minGap) return;
       this._lastBustViewSnapAt = now;
       if (!this._bustViewCanvases) this._bustViewCanvases = {};
       if (!this._bustViewSnaps) this._bustViewSnaps = { left: null, right: null };
@@ -4198,8 +4226,16 @@ export default {
         };
       };
 
-      if (needL) snapPane('left', 0, leftW, this.vr.camera);
-      if (needR) snapPane('right', rightX, rightW, this.vr.cameraRight);
+      if (needL && needR) {
+        const target = this._nextSnapPane === 'right' ? 'right' : 'left';
+        this._nextSnapPane = target === 'left' ? 'right' : 'left';
+        if (target === 'left') snapPane('left', 0, leftW, this.vr.camera);
+        else snapPane('right', rightX, rightW, this.vr.cameraRight);
+      } else if (needL) {
+        snapPane('left', 0, leftW, this.vr.camera);
+      } else if (needR) {
+        snapPane('right', rightX, rightW, this.vr.cameraRight);
+      }
     },
     drawDetOverlay(w, h, leftW, rightX, rightW) {
       const ov = this.$refs.detOverlayCanvas;
