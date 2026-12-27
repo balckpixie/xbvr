@@ -209,36 +209,77 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
     return { ...clampBox(tb.x1 + tw * 0.15, tb.y1 + th * 0.26, tb.x2 - tw * 0.15, tb.y1 + th * 0.52), source: 'box-bust-fallback', isFallback: true }
   }
 
-  // 4. Vゾーン (vzone)
+  // 4. Vゾーン (vzone: 骨格の腰アンカーとONNXを信頼度・距離で重み付き融合し、飛び・バタつきを解消)
   if (mode === 'vzone') {
+    const lKnee = getValidPoint(lm, 25, 0.20)
+    const rKnee = getValidPoint(lm, 26, 0.20)
     const vb = parts.vzoneBox || null
-    let isVbValid = Boolean(vb && (vb.score == null || vb.score >= 0.28))
-    if (isVbValid && lHip && rHip) {
+    let poseBox = null
+    let hx = 0
+    let hy = 0
+    let hw = 0
+
+    if (lHip && rHip) {
+      hx = (lHip.x + rHip.x) * 0.5
+      hy = (lHip.y + rHip.y) * 0.5
+      const rawHw = Math.hypot(rHip.x - lHip.x, rHip.y - lHip.y)
+      const shW = (lSh && rSh) ? Math.hypot(rSh.x - lSh.x, rSh.y - lSh.y) : 0
+      // 横向き・ひねり姿勢で腰幅が極端に縮んだ場合でも肩幅から安定下限を確保
+      hw = Math.max(0.06, rawHw, shW * 0.65)
+      let bottomY = Math.min(0.99, hy + hw * 0.90)
+      if (lKnee && rKnee) {
+        const kneeMidY = (lKnee.y + rKnee.y) * 0.5
+        if (kneeMidY > hy + 0.04) {
+          bottomY = Math.min(bottomY, Math.min(0.99, hy + (kneeMidY - hy) * 0.58))
+        }
+      }
+      poseBox = applyDownwardPitchShift(
+        clampBox(hx - hw * 0.62, hy - hw * 0.12, hx + hw * 0.62, bottomY),
+        0.0
+      )
+    }
+
+    let onnxBox = null
+    let onnxScore = 0
+    let onnxDistNorm = 0
+    if (vb && (vb.score == null || vb.score >= 0.28)) {
       const vcx = (vb.x1 + vb.x2) * 0.5
       const vcy = (vb.y1 + vb.y2) * 0.5
-      const hx = (lHip.x + rHip.x) * 0.5
-      const hy = (lHip.y + rHip.y) * 0.5
-      const hw = Math.max(0.06, Math.hypot(rHip.x - lHip.x, rHip.y - lHip.y))
-      if (Math.abs(vcx - hx) > hw * 1.15 || vcy < hy - hw * 0.45 || vcy > hy + hw * 1.45) {
-        isVbValid = false
+      const isAlignedToPose = !poseBox || (
+        Math.abs(vcx - hx) <= hw * 0.90 &&
+        vcy >= hy - hw * 0.42 &&
+        vcy <= hy + hw * 1.40
+      )
+      if (isAlignedToPose) {
+        const vh = Math.max(0.04, vb.y2 - vb.y1)
+        const y1 = vb.y1 + vh * 0.08
+        const y2 = Math.min(0.99, Math.max(vb.y2, vb.y2 + vh * 0.28))
+        onnxBox = applyDownwardPitchShift(clampBox(vb.x1, y1, vb.x2, y2), 0.0)
+        onnxScore = vb.score != null ? vb.score : 0.45
+        if (poseBox) {
+          const pcx = (poseBox.x1 + poseBox.x2) * 0.5
+          const pcy = (poseBox.y1 + poseBox.y2) * 0.5
+          onnxDistNorm = Math.hypot(vcx - pcx, vcy - pcy) / Math.max(0.06, hw)
+        }
       }
     }
-    if (isVbValid) {
-      const vh = Math.max(0.04, vb.y2 - vb.y1)
-      // 上端引き締め・下端拡張を中間値に調整し、Vゾーン中心に合わせる
-      const y1 = vb.y1 + vh * 0.08
-      const y2 = Math.min(0.99, Math.max(vb.y2, vb.y2 + vh * 0.28))
-      const expanded = clampBox(vb.x1, y1, vb.x2, y2)
-      return { ...applyDownwardPitchShift(expanded, 0.0), source: 'onnx-vzone', isFallback: false }
+
+    // 骨格＋ONNXの両方が有効な場合はハード切替せず信頼度・距離で滑らかに融合
+    if (poseBox && onnxBox) {
+      const wScore = Math.max(0, Math.min(1, (onnxScore - 0.28) / 0.35))
+      const wDist = Math.max(0, Math.min(1, 1.0 - onnxDistNorm / 1.15))
+      const wOnnx = Math.max(0, Math.min(0.65, wScore * wDist * 0.65))
+      return {
+        x1: poseBox.x1 + (onnxBox.x1 - poseBox.x1) * wOnnx,
+        y1: poseBox.y1 + (onnxBox.y1 - poseBox.y1) * wOnnx,
+        x2: poseBox.x2 + (onnxBox.x2 - poseBox.x2) * wOnnx,
+        y2: poseBox.y2 + (onnxBox.y2 - poseBox.y2) * wOnnx,
+        source: 'pose-onnx-vzone',
+        isFallback: false
+      }
     }
-    if (lHip && rHip) {
-      const hx = (lHip.x + rHip.x) * 0.5
-      const hy = (lHip.y + rHip.y) * 0.5
-      const hw = Math.max(0.06, Math.hypot(rHip.x - lHip.x, rHip.y - lHip.y))
-      // MediaPipeのlHip/rHipから下腹部と股下の中間〜Vゾーン中心を狙う
-      const expanded = clampBox(hx - hw * 0.65, hy - hw * 0.12, hx + hw * 0.65, Math.min(0.99, hy + hw * 0.90))
-      return { ...applyDownwardPitchShift(expanded, 0.0), source: 'pose-vzone', isFallback: false }
-    }
+    if (poseBox) return { ...poseBox, source: 'pose-vzone', isFallback: false }
+    if (onnxBox) return { ...onnxBox, source: 'onnx-vzone', isFallback: false }
     return { ...clampBox(tb.x1 + tw * 0.2, tb.y1 + th * 0.51, tb.x2 - tw * 0.2, tb.y1 + th * 0.77), source: 'box-vzone-fallback', isFallback: true }
   }
 

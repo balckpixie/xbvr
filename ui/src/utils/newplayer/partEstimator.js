@@ -362,8 +362,8 @@ export class PartEstimator {
             const hx = (lHip.x + rHip.x) * 0.5
             const hy = (lHip.y + rHip.y) * 0.5
             const hw = Math.max(0.06, Math.hypot(rHip.x - lHip.x, rHip.y - lHip.y))
-            if (Math.abs(vcx - hx) > hw * 1.15) return false
-            if (vcy < hy - hw * 0.45 || vcy > hy + hw * 1.45) return false
+            if (Math.abs(vcx - hx) > hw * 0.90) return false
+            if (vcy < hy - hw * 0.42 || vcy > hy + hw * 1.40) return false
           }
         }
         return true
