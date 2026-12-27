@@ -3868,7 +3868,8 @@ export default {
       if (!this.panePartBusy) this.panePartBusy = { left: false, right: false };
       if (this.panePartBusy[pk]) return;
       const prev = this.panePartCache && this.panePartCache[pk];
-      if (!force && prev && prev.trackId === confirmed.id && prev.lastMode === mode && (nowMs - (prev.lastTriedAt || 0)) < 220) return;
+      const minIntervalMs = (mode === 'face' || mode === 'mouth') ? 220 : 280;
+      if (!force && prev && prev.trackId === confirmed.id && prev.lastMode === mode && (nowMs - (prev.lastTriedAt || 0)) < minIntervalMs) return;
 
       this.panePartBusy[pk] = true;
       try {

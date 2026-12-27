@@ -143,6 +143,32 @@ export class PartEstimator {
   }
 
   /**
+   * 非同期 ImageBitmap 経由で対象 ROI を再利用 canvas へ抽出し、8K動画の同期 drawImage によるカクつきを防ぐ。
+   */
+  async _extractRoiCanvasAsync (extractor, video, normBox, padRatio, maxSize, canvasProp, ctxProp) {
+    if (typeof extractor.extractLeftEyeRoiBitmap === 'function') {
+      const bmpRes = await extractor.extractLeftEyeRoiBitmap(video, normBox, padRatio, maxSize)
+      if (bmpRes && bmpRes.bitmap) {
+        if (!this[canvasProp]) {
+          this[canvasProp] = document.createElement('canvas')
+          this[ctxProp] = this[canvasProp].getContext('2d')
+        }
+        if (this[canvasProp].width !== bmpRes.outW || this[canvasProp].height !== bmpRes.outH) {
+          this[canvasProp].width = bmpRes.outW
+          this[canvasProp].height = bmpRes.outH
+        }
+        if (this[ctxProp]) {
+          this[ctxProp].drawImage(bmpRes.bitmap, 0, 0, bmpRes.outW, bmpRes.outH)
+          try { bmpRes.bitmap.close() } catch (e) {}
+          return { canvas: this[canvasProp], rect: bmpRes.roiBox }
+        }
+        try { bmpRes.bitmap.close() } catch (e) {}
+      }
+    }
+    return extractor.extractLeftEyeRoi(video, normBox, padRatio, maxSize)
+  }
+
+  /**
    * @param {HTMLVideoElement} video
    * @param {import('./frameExtractor').FrameExtractor} extractor
    * @param {object} track - 確定済み Track (box: {x1,y1,x2,y2})
@@ -219,8 +245,8 @@ export class PartEstimator {
       return out
     }
 
-    // 2. 身体・部位モード: 対象1人の ROI を切り出して Pose / ONNX を実行
-    const bodyRoi = extractor.extractLeftEyeRoi(video, track.box, 0.12, 384)
+    // 2. 身体・部位モード: 対象1人の ROI を非同期 ImageBitmap で切り出して Pose / ONNX を実行（8K同期リードバック回避）
+    const bodyRoi = await this._extractRoiCanvasAsync(extractor, video, track.box, 0.12, 384, '_bodyCanvas', '_bodyCtx')
     if (!bodyRoi) return out
 
     if (needPose) {
@@ -446,7 +472,7 @@ export class PartEstimator {
           x2: tb.x2,
           y2: Math.min(1.0, tb.y1 + th * 0.92)
         }
-        const pelvisRoi = extractor.extractLeftEyeRoi(video, pelvisSubBox, 0.12, 384)
+        const pelvisRoi = await this._extractRoiCanvasAsync(extractor, video, pelvisSubBox, 0.12, 384, '_pelvisCanvas', '_pelvisCtx')
         if (pelvisRoi) {
           try {
             const vSub = await detectBestVzone(pelvisRoi.canvas, null, null, null, null, vzoneOpts)
