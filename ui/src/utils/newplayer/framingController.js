@@ -273,16 +273,45 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
 
   // 6. バストトップ / バストアップ (busttop)
   if (mode === 'busttop') {
-    const pts = [nose, lEye, rEye, lSh, rSh]
-    if (lSh && rSh) {
+    const bb = parts.bustBox || null
+    const bcx = bb ? (bb.x1 + bb.x2) * 0.5 : null
+    const bw = bb ? Math.max(0.05, bb.x2 - bb.x1) : 0
+    const bh = bb ? Math.max(0.04, bb.y2 - bb.y1) : 0
+    // バストONNX結果がある場合、骨格（隣人に飛び移った可能性あり）の水平ズレをチェックして本人側を優先
+    const hasAlignedShoulders = Boolean(
+      lSh && rSh && (!bb || Math.abs(((lSh.x + rSh.x) * 0.5) - bcx) <= Math.max(bw, Math.hypot(rSh.x - lSh.x, rSh.y - lSh.y)) * 0.65)
+    )
+    const hasAlignedNose = Boolean(
+      nose && (!bb || Math.abs(nose.x - bcx) <= Math.max(bw, tw * 0.45) * 0.75)
+    )
+
+    if (bb && !hasAlignedShoulders) {
+      const topY = hasAlignedNose
+        ? Math.max(0.01, nose.y - bh * 0.65)
+        : Math.max(tb.y1, bb.y1 - bh * 1.45)
+      const pts = [
+        { x: bb.x1, y: topY },
+        { x: bb.x2, y: bb.y2 }
+      ]
+      const b = boundingBoxOfPoints(pts, 0.14, 0.08)
+      if (b) return { ...b, source: 'onnx-busttop', isFallback: false }
+    }
+
+    const pts = []
+    if (hasAlignedNose) pts.push(nose)
+    if (hasAlignedShoulders) {
+      pts.push(lSh, rSh)
+      if (lEye && (!bb || Math.abs(lEye.x - bcx) <= Math.max(bw, tw * 0.45) * 0.75)) pts.push(lEye)
+      if (rEye && (!bb || Math.abs(rEye.x - bcx) <= Math.max(bw, tw * 0.45) * 0.75)) pts.push(rEye)
       const shW = Math.max(0.06, Math.hypot(rSh.x - lSh.x, rSh.y - lSh.y))
       const shMidY = (lSh.y + rSh.y) * 0.5
-      const bottomY = parts.bustBox ? Math.max(parts.bustBox.y2, shMidY + shW * 0.75 * cupMul) : (shMidY + shW * 0.78 * cupMul)
+      const bottomY = bb ? Math.max(bb.y2, shMidY + shW * 0.75 * cupMul) : (shMidY + shW * 0.78 * cupMul)
       pts.push({ x: lSh.x, y: bottomY }, { x: rSh.x, y: bottomY })
-      if (nose) pts.push({ x: nose.x, y: Math.max(0.01, nose.y - shW * 0.48) })
+      if (bb) pts.push({ x: bb.x1, y: bb.y2 }, { x: bb.x2, y: bb.y2 })
+      if (hasAlignedNose) pts.push({ x: nose.x, y: Math.max(0.01, nose.y - shW * 0.48) })
     }
     const b = boundingBoxOfPoints(pts, 0.14, 0.10)
-    if (b) return { ...b, source: 'pose-busttop', isFallback: false }
+    if (b) return { ...b, source: bb ? 'onnx-pose-busttop' : 'pose-busttop', isFallback: false }
     return { ...clampBox(tb.x1 + tw * 0.08, tb.y1, tb.x2 - tw * 0.08, tb.y1 + th * 0.50), source: 'box-busttop-fallback', isFallback: true }
   }
 

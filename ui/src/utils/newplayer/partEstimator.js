@@ -325,7 +325,7 @@ export class PartEstimator {
         // ハイブリッドバスト追従: 対象が現在の歪みなしVR描画ビュー内にいる場合は、旧Player同様に描画済み平面画像へ ONNX を適用
         let usedHybridView = false
         if (
-          mode === 'bust' &&
+          (mode === 'bust' || mode === 'busttop') &&
           viewContext &&
           viewContext.canvas &&
           viewContext.camera &&
