@@ -341,29 +341,38 @@ export class PartEstimator {
               if (bView) {
                 const unproj = unprojectViewBustToLeftEye(bView, viewContext.camera, pm)
                 if (unproj) {
-                  let restored = unproj
-                  if (Array.isArray(out.poseLandmarks)) {
-                    const lSh = out.poseLandmarks[11]
-                    const rSh = out.poseLandmarks[12]
-                    if (lSh && rSh && (lSh.visibility || 0) >= 0.25 && (rSh.visibility || 0) >= 0.25) {
-                      const shSpanX = Math.abs(rSh.x - lSh.x)
-                      const shMidX = (lSh.x + rSh.x) * 0.5
-                      const bw = restored.x2 - restored.x1
-                      const bcx = (restored.x1 + restored.x2) * 0.5
-                      if (shSpanX >= 0.06 && bw < shSpanX * 0.95 && Math.abs(bcx - shMidX) > shSpanX * 0.16) {
-                        const halfSpan = Math.min(shSpanX * 0.75, Math.max(Math.abs(restored.x1 - shMidX), Math.abs(restored.x2 - shMidX)))
-                        if (halfSpan > bw * 0.55) {
-                          restored = {
-                            ...restored,
-                            x1: Math.max(0, shMidX - halfSpan),
-                            x2: Math.min(1, shMidX + halfSpan)
+                  // 広角ビュー（特にbusttop）で下端や別人物の誤検出を拾わないよう、対象人物の上半身・胸領域との整合を検証
+                  const ucx = (unproj.x1 + unproj.x2) * 0.5
+                  const ucy = (unproj.y1 + unproj.y2) * 0.5
+                  const prefDist = Math.hypot(ucx - preferredBustCenter.x, ucy - preferredBustCenter.y)
+                  const inTargetChestY = ucy >= tb0.y1 + th0 * 0.08 && ucy <= Math.min(1.0, tb0.y1 + th0 * 0.72)
+                  const inTargetX = ucx >= tb0.x1 - tw0 * 0.12 && ucx <= tb0.x2 + tw0 * 0.12
+                  const maxPrefDist = mode === 'busttop' ? Math.max(tw0, th0) * 0.50 : Math.max(tw0, th0) * 0.65
+                  if (inTargetChestY && inTargetX && prefDist <= maxPrefDist) {
+                    let restored = unproj
+                    if (Array.isArray(out.poseLandmarks)) {
+                      const lSh = out.poseLandmarks[11]
+                      const rSh = out.poseLandmarks[12]
+                      if (lSh && rSh && (lSh.visibility || 0) >= 0.25 && (rSh.visibility || 0) >= 0.25) {
+                        const shSpanX = Math.abs(rSh.x - lSh.x)
+                        const shMidX = (lSh.x + rSh.x) * 0.5
+                        const bw = restored.x2 - restored.x1
+                        const bcx = (restored.x1 + restored.x2) * 0.5
+                        if (shSpanX >= 0.06 && bw < shSpanX * 0.95 && Math.abs(bcx - shMidX) > shSpanX * 0.16) {
+                          const halfSpan = Math.min(shSpanX * 0.75, Math.max(Math.abs(restored.x1 - shMidX), Math.abs(restored.x2 - shMidX)))
+                          if (halfSpan > bw * 0.55) {
+                            restored = {
+                              ...restored,
+                              x1: Math.max(0, shMidX - halfSpan),
+                              x2: Math.min(1, shMidX + halfSpan)
+                            }
                           }
                         }
                       }
                     }
+                    this.cachedBust = smoothPartBox(this.cachedBust, restored, now - this.cachedBustAt)
+                    this.cachedBustAt = now
                   }
-                  this.cachedBust = smoothPartBox(this.cachedBust, restored, now - this.cachedBustAt)
-                  this.cachedBustAt = now
                 }
               }
             } catch (e) {

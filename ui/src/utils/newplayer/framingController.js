@@ -273,16 +273,33 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
 
   // 6. バストトップ / バストアップ (busttop)
   if (mode === 'busttop') {
-    const bb = parts.bustBox || null
+    const rawBb = parts.bustBox || null
+    const shMidX = (lSh && rSh) ? (lSh.x + rSh.x) * 0.5 : null
+    const shMidY = (lSh && rSh) ? (lSh.y + rSh.y) * 0.5 : null
+    const shW = (lSh && rSh) ? Math.max(0.06, Math.hypot(rSh.x - lSh.x, rSh.y - lSh.y)) : 0
+
+    // バストONNX結果が認識領域の下端に落ちた誤検出でないか（上下位置）を検証
+    const isBustVerticallyValid = Boolean(rawBb && (
+      (lSh && rSh)
+        ? (((rawBb.y1 + rawBb.y2) * 0.5) >= shMidY - shW * 0.15 && ((rawBb.y1 + rawBb.y2) * 0.5) <= shMidY + shW * 1.15 * cupMul)
+        : (((rawBb.y1 + rawBb.y2) * 0.5) >= tb.y1 + th * 0.08 && ((rawBb.y1 + rawBb.y2) * 0.5) <= tb.y1 + th * 0.72)
+    ))
+    const bb = isBustVerticallyValid ? rawBb : null
     const bcx = bb ? (bb.x1 + bb.x2) * 0.5 : null
     const bw = bb ? Math.max(0.05, bb.x2 - bb.x1) : 0
     const bh = bb ? Math.max(0.04, bb.y2 - bb.y1) : 0
+
     // バストONNX結果がある場合、骨格（隣人に飛び移った可能性あり）の水平ズレをチェックして本人側を優先
     const hasAlignedShoulders = Boolean(
-      lSh && rSh && (!bb || Math.abs(((lSh.x + rSh.x) * 0.5) - bcx) <= Math.max(bw, Math.hypot(rSh.x - lSh.x, rSh.y - lSh.y)) * 0.65)
+      lSh && rSh && (!bb || Math.abs(shMidX - bcx) <= Math.max(bw, shW) * 0.65)
     )
+    // 肩が有効なときは鼻を肩基準で判定し、bbの横ズレで頭部が丸ごと欠落（中心が下へ落下）するのを防ぐ
     const hasAlignedNose = Boolean(
-      nose && (!bb || Math.abs(nose.x - bcx) <= Math.max(bw, tw * 0.45) * 0.75)
+      nose && (
+        hasAlignedShoulders
+          ? (Math.abs(nose.x - shMidX) <= shW * 0.90 && nose.y <= shMidY + shW * 0.35)
+          : (!bb || Math.abs(nose.x - bcx) <= Math.max(bw, tw * 0.45) * 0.75)
+      )
     )
 
     if (bb && !hasAlignedShoulders) {
@@ -291,7 +308,7 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
         : Math.max(tb.y1, bb.y1 - bh * 1.45)
       const pts = [
         { x: bb.x1, y: topY },
-        { x: bb.x2, y: bb.y2 }
+        { x: bb.x2, y: Math.min(tb.y2, bb.y2) }
       ]
       const b = boundingBoxOfPoints(pts, 0.14, 0.08)
       if (b) return { ...b, source: 'onnx-busttop', isFallback: false }
@@ -301,13 +318,14 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
     if (hasAlignedNose) pts.push(nose)
     if (hasAlignedShoulders) {
       pts.push(lSh, rSh)
-      if (lEye && (!bb || Math.abs(lEye.x - bcx) <= Math.max(bw, tw * 0.45) * 0.75)) pts.push(lEye)
-      if (rEye && (!bb || Math.abs(rEye.x - bcx) <= Math.max(bw, tw * 0.45) * 0.75)) pts.push(rEye)
-      const shW = Math.max(0.06, Math.hypot(rSh.x - lSh.x, rSh.y - lSh.y))
-      const shMidY = (lSh.y + rSh.y) * 0.5
-      const bottomY = bb ? Math.max(bb.y2, shMidY + shW * 0.75 * cupMul) : (shMidY + shW * 0.78 * cupMul)
+      if (lEye && Math.abs(lEye.x - shMidX) <= shW * 0.90) pts.push(lEye)
+      if (rEye && Math.abs(rEye.x - shMidX) <= shW * 0.90) pts.push(rEye)
+      const maxBottomY = Math.min(0.99, Math.min(tb.y2, shMidY + shW * 1.15 * cupMul))
+      const baseBottomY = shMidY + shW * 0.78 * cupMul
+      const clampedBbY2 = bb ? Math.min(maxBottomY, bb.y2) : baseBottomY
+      const bottomY = bb ? Math.min(maxBottomY, Math.max(clampedBbY2, shMidY + shW * 0.75 * cupMul)) : Math.min(maxBottomY, baseBottomY)
       pts.push({ x: lSh.x, y: bottomY }, { x: rSh.x, y: bottomY })
-      if (bb) pts.push({ x: bb.x1, y: bb.y2 }, { x: bb.x2, y: bb.y2 })
+      if (bb) pts.push({ x: bb.x1, y: clampedBbY2 }, { x: bb.x2, y: clampedBbY2 })
       if (hasAlignedNose) pts.push({ x: nose.x, y: Math.max(0.01, nose.y - shW * 0.48) })
     }
     const b = boundingBoxOfPoints(pts, 0.14, 0.10)
