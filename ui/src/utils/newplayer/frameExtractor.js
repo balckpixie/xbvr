@@ -65,8 +65,8 @@ export class FrameExtractor {
     const eyeH = video.videoHeight
     if (eyeW < 32 || eyeH < 32) return ''
 
-    // 高歪み領域は接平面補正後の ROI をそのままサムネイル表示に利用する
-    const rectRoi = this.extractRectilinearRoi(video, normBox, projectionMode, 0.22, size)
+    // 高歪み領域は非同期接平面補正（8K動画同期リードバック回避）後の ROI をそのままサムネイル表示に利用する
+    const rectRoi = await this.extractRectilinearRoiAsync(video, normBox, projectionMode, 0.22, size, 224)
     if (rectRoi && rectRoi.canvas) {
       const { canvas, ctx } = this._ensureCanvas('thumbCanvas', 'thumbCtx', size, size)
       if (ctx) {
@@ -178,6 +178,233 @@ export class FrameExtractor {
       }
     } catch (e) {
       return null
+    }
+  }
+
+  /**
+   * 歪みが大きい上下端・外周の頭部ROIのみ、非同期 ImageBitmap 経由で
+   * 球面→接平面（Rectilinear 透視投影）にゼロアロケーション・リサンプリングする。
+   * 8K動画のメインスレッド同期リードバックおよび GC カクつきを防止する。
+   */
+  async extractRectilinearRoiAsync (video, normBox, projectionMode = '180_sbs', paddingRatio = 0.12, outSize = 192, srcMax = 288) {
+    if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight || !normBox) return null
+    const eyeW = Math.floor(video.videoWidth * 0.5)
+    const eyeH = video.videoHeight
+    if (eyeW < 32 || eyeH < 32) return null
+
+    const cx = (normBox.x1 + normBox.x2) * 0.5
+    const cy = (normBox.y1 + normBox.y2) * 0.5
+    const isFisheye = projectionMode === 'fisheye190'
+    const isHighDistortion = isFisheye
+      ? Math.hypot((cx - 0.5) * 2, (cy - 0.5) * 2) > 0.40
+      : (cy < 0.34 || cy > 0.66 || normBox.y1 < 0.24 || normBox.y2 > 0.76)
+    if (!isHighDistortion) return null
+
+    const bw = Math.max(0.02, normBox.x2 - normBox.x1)
+    const bh = Math.max(0.02, normBox.y2 - normBox.y1)
+    const paddedBox = {
+      x1: Math.max(0.001, normBox.x1 - bw * paddingRatio),
+      y1: Math.max(0.001, normBox.y1 - bh * paddingRatio),
+      x2: Math.min(0.999, normBox.x2 + bw * paddingRatio),
+      y2: Math.min(0.999, normBox.y2 + bh * paddingRatio)
+    }
+    if (paddedBox.x2 - paddedBox.x1 < 0.02 || paddedBox.y2 - paddedBox.y1 < 0.02) return null
+
+    const spec = leftEyeBoxToViewSpec(paddedBox, projectionMode)
+    const centerDir = spec.centerDir.clone().normalize()
+    const worldUp = new THREE.Vector3(0, 1, 0)
+    let right = new THREE.Vector3().crossVectors(centerDir, worldUp)
+    if (right.lengthSq() < 1e-6) {
+      right = new THREE.Vector3(0, 0, -1)
+    } else {
+      right.normalize()
+    }
+    const up = new THREE.Vector3().crossVectors(right, centerDir).normalize()
+
+    const maxHalfAngleRad = (Math.max(spec.spanH, spec.spanV) * 0.5 * Math.PI) / 180
+    const halfTan = Math.tan(Math.max(0.18, Math.min(0.85, maxHalfAngleRad)))
+
+    const cDx = centerDir.x
+    const cDy = centerDir.y
+    const cDz = centerDir.z
+    const rX = right.x
+    const rY = right.y
+    const rZ = right.z
+    const uX = up.x
+    const uY = up.y
+    const uZ = up.z
+    const invPi = 1 / Math.PI
+    const fisheyeHalfFov = ((190 * Math.PI) / 180) * 0.5
+
+    // 変換元左眼映像の最小外接矩形を算出（8K動画全体の getImageData を回避）
+    const sampleDir = new THREE.Vector3()
+    let minU = 1
+    let minV = 1
+    let maxU = 0
+    let maxV = 0
+    for (let gy = 0; gy <= 4; gy++) {
+      const py = (1 - (gy / 4) * 2) * halfTan
+      for (let gx = 0; gx <= 4; gx++) {
+        const px = ((gx / 4) * 2 - 1) * halfTan
+        sampleDir.set(cDx + rX * px + uX * py, cDy + rY * px + uY * py, cDz + rZ * px + uZ * py).normalize()
+        const pt = directionToLeftEyeImage(sampleDir, projectionMode)
+        if (pt.x < minU) minU = pt.x
+        if (pt.x > maxU) maxU = pt.x
+        if (pt.y < minV) minV = pt.y
+        if (pt.y > maxV) maxV = pt.y
+      }
+    }
+    const srcMargin = 0.03
+    const rx1 = Math.max(0, minU - srcMargin)
+    const ry1 = Math.max(0, minV - srcMargin)
+    const rx2 = Math.min(1, maxU + srcMargin)
+    const ry2 = Math.min(1, maxV + srcMargin)
+    const sx = Math.floor(rx1 * eyeW)
+    const sy = Math.floor(ry1 * eyeH)
+    const sw = Math.max(16, Math.min(eyeW - sx, Math.round((rx2 - rx1) * eyeW)))
+    const sh = Math.max(16, Math.min(eyeH - sy, Math.round((ry2 - ry1) * eyeH)))
+
+    const srcScale = Math.min(1, srcMax / Math.max(sw, sh))
+    const srcW = Math.max(32, Math.round(sw * srcScale))
+    const srcH = Math.max(32, Math.round(sh * srcScale))
+
+    // 非同期 ImageBitmap で GPU→CPU のメインスレッド同期リードバックを回避
+    let srcBitmap = null
+    if (typeof createImageBitmap === 'function') {
+      try {
+        srcBitmap = await createImageBitmap(video, sx, sy, sw, sh, {
+          resizeWidth: srcW,
+          resizeHeight: srcH,
+          resizeQuality: 'low'
+        })
+      } catch (e) {
+        srcBitmap = null
+      }
+    }
+
+    const { canvas: srcCanvas, ctx: srcCtx } = this._ensureCanvas('warpSrcCanvas', 'warpSrcCtx', srcW, srcH)
+    if (!srcCtx) {
+      if (srcBitmap) { try { srcBitmap.close() } catch (e) {} }
+      return null
+    }
+
+    let srcData
+    try {
+      if (srcBitmap) {
+        srcCtx.drawImage(srcBitmap, 0, 0, srcW, srcH)
+        try { srcBitmap.close() } catch (e) {}
+      } else {
+        srcCtx.drawImage(video, sx, sy, sw, sh, 0, 0, srcW, srcH)
+      }
+      srcData = srcCtx.getImageData(0, 0, srcW, srcH).data
+    } catch (e) {
+      if (srcBitmap) { try { srcBitmap.close() } catch (e2) {} }
+      return null
+    }
+
+    const { canvas: dstCanvas, ctx: dstCtx } = this._ensureCanvas('roiCanvas', 'roiCtx', outSize, outSize)
+    if (!dstCtx) return null
+    const dstImg = dstCtx.createImageData(outSize, outSize)
+    const dstData = dstImg.data
+
+    const uBase = sx / eyeW
+    const vBase = sy / eyeH
+    const invUSpan = 1 / (sw / eyeW)
+    const invVSpan = 1 / (sh / eyeH)
+    const maxSrcX = srcW - 1
+    const maxSrcY = srcH - 1
+    const step = 2 / outSize
+
+    // インライン計算でループ内の Vector3 / Object アロケーションを完全にゼロ化
+    for (let oy = 0; oy < outSize; oy++) {
+      const py = (1 - (oy + 0.5) * step) * halfTan
+      const by = cDy + uY * py
+      const bx = cDx + uX * py
+      const bz = cDz + uZ * py
+      const rowOff = oy * outSize * 4
+      for (let ox = 0; ox < outSize; ox++) {
+        const px = ((ox + 0.5) * step - 1) * halfTan
+        let vx = bx + rX * px
+        let vy = by + rY * px
+        let vz = bz + rZ * px
+        const invLen = 1 / (Math.sqrt(vx * vx + vy * vy + vz * vz) || 1)
+        vx *= invLen
+        vy *= invLen
+        vz *= invLen
+
+        const dOff = rowOff + ox * 4
+        let u = 0
+        let v = 0
+        let inBounds = false
+
+        if (isFisheye) {
+          const c = Math.max(-1, Math.min(1, -vx))
+          const theta = Math.acos(c)
+          const rho = theta / fisheyeHalfFov
+          if (rho <= 1.0) {
+            const len2d = Math.hypot(-vz, vy)
+            const nx = len2d > 1e-6 ? (-vz / len2d) : 0
+            const ny = len2d > 1e-6 ? (vy / len2d) : 0
+            u = 0.5 + 0.5 * rho * nx
+            v = 0.5 - 0.5 * rho * ny
+            inBounds = true
+          }
+        } else if (vx <= 0.02) {
+          const negX = vx < 0 ? -vx : 0
+          u = Math.atan2(negX, vz) * invPi
+          v = Math.acos(Math.max(-1, Math.min(1, vy))) * invPi
+          inBounds = true
+        }
+
+        if (!inBounds) {
+          dstData[dOff] = 0
+          dstData[dOff + 1] = 0
+          dstData[dOff + 2] = 0
+          dstData[dOff + 3] = 255
+          continue
+        }
+        const fx = (u - uBase) * invUSpan * maxSrcX
+        const fy = (v - vBase) * invVSpan * maxSrcY
+        if (fx < 0 || fx > maxSrcX || fy < 0 || fy > maxSrcY) {
+          dstData[dOff] = 0
+          dstData[dOff + 1] = 0
+          dstData[dOff + 2] = 0
+          dstData[dOff + 3] = 255
+          continue
+        }
+        const x0 = fx | 0
+        const y0 = fy | 0
+        const x1 = x0 < maxSrcX ? x0 + 1 : maxSrcX
+        const y1 = y0 < maxSrcY ? y0 + 1 : maxSrcY
+        const tx = fx - x0
+        const ty = fy - y0
+        const i00 = (y0 * srcW + x0) * 4
+        const i10 = (y0 * srcW + x1) * 4
+        const i01 = (y1 * srcW + x0) * 4
+        const i11 = (y1 * srcW + x1) * 4
+        const w00 = (1 - tx) * (1 - ty)
+        const w10 = tx * (1 - ty)
+        const w01 = (1 - tx) * ty
+        const w11 = tx * ty
+        dstData[dOff] = srcData[i00] * w00 + srcData[i10] * w10 + srcData[i01] * w01 + srcData[i11] * w11
+        dstData[dOff + 1] = srcData[i00 + 1] * w00 + srcData[i10 + 1] * w10 + srcData[i01 + 1] * w01 + srcData[i11 + 1] * w11
+        dstData[dOff + 2] = srcData[i00 + 2] * w00 + srcData[i10 + 2] * w10 + srcData[i01 + 2] * w01 + srcData[i11 + 2] * w11
+        dstData[dOff + 3] = 255
+      }
+    }
+    dstCtx.putImageData(dstImg, 0, 0)
+
+    return {
+      canvas: dstCanvas,
+      rect: { x1: uBase, y1: vBase, x2: uBase + (sw / eyeW), y2: vBase + (sh / eyeH) },
+      isRectilinear: true,
+      mapPointToLeftEye (nx, ny) {
+        const px = (nx * 2 - 1) * halfTan
+        const py = (1 - ny * 2) * halfTan
+        const d = centerDir.clone().addScaledVector(right, px).addScaledVector(up, py).normalize()
+        const pt = directionToLeftEyeImage(d, projectionMode)
+        return { x: pt.x, y: pt.y }
+      }
     }
   }
 

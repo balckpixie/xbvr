@@ -343,8 +343,8 @@ export class TargetManager {
         x2: tr.box.x2,
         y2: tr.box.y1 + (tr.box.y2 - tr.box.y1) * 0.44
       }
-      const roi = extractor.extractRectilinearRoi(video, headRegion, projectionMode, 0.12, 224) ||
-        extractor.extractLeftEyeRoi(video, headRegion, 0.12, 360)
+      const roi = await extractor.extractRectilinearRoiAsync(video, headRegion, projectionMode, 0.12, 192, 288) ||
+        extractor.extractLeftEyeRoi(video, headRegion, 0.12, 320)
       if (!roi) continue
 
       const dets = await detectFacesWithYuNet(roi.canvas, 0.45, 0.35)

@@ -3329,7 +3329,7 @@ export default {
         return;
       }
 
-      if (now - (this.lastThumbAt || 0) < 1600) return;
+      if (now - (this.lastThumbAt || 0) < 2000) return;
       this.lastThumbAt = now;
       const activeKey = this.doubleAngle ? this.activePane : 'left';
       const tm = this.paneTargets[activeKey];
