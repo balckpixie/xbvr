@@ -1075,6 +1075,7 @@ export default {
       currentPlaybackTime: -1,
       playQueue: [],
       isPlayAllActive: false,
+      autoNextTimer: null,
       showActorImageTooltip: false,
       isActorHeaderCollapsed: false,
       isActorHeaderHovered: false,
@@ -1323,6 +1324,7 @@ export default {
       clearTimeout(this.prefetchTimer)
       this.prefetchTimer = null
     }
+    this.clearAutoNextTimer()
   },
   methods: {
     getActorPrimaryGalleryUrl (targetActor) {
@@ -1932,8 +1934,15 @@ export default {
         this.selectedScene = this.detailedScenes.length > 0 ? this.detailedScenes[0] : null
       }
       if (this.currentPlayingScene && this.currentPlayingScene.id === scene.id) {
+        this.clearAutoNextTimer()
         this.currentPlayingScene = null
         this.currentPlayingFile = null
+      }
+    },
+    clearAutoNextTimer () {
+      if (this.autoNextTimer) {
+        clearTimeout(this.autoNextTimer)
+        this.autoNextTimer = null
       }
     },
     playAllScene (scene) {
@@ -1944,23 +1953,39 @@ export default {
       this.playFileAt(scene, videos[0], null, true)
     },
     onPlayerEnded () {
-      if (!this.isPlayAllActive || !this.currentPlayingFile || this.playQueue.length === 0) {
+      this.clearAutoNextTimer()
+      if (!this.currentPlayingScene || !this.currentPlayingFile) return
+
+      // 連続再生キュー有効時はキュー優先、それ以外はシーン内の複数動画リストから次の動画を判定
+      const useQueue = this.isPlayAllActive && this.playQueue.length > 0
+      const list = useQueue ? this.playQueue : this.getVideoFiles(this.currentPlayingScene)
+      if (!Array.isArray(list) || list.length <= 1) {
+        if (useQueue) this.isPlayAllActive = false
         return
       }
-      const currentIdx = this.playQueue.findIndex(f => f.id === this.currentPlayingFile.id)
-      if (currentIdx >= 0 && currentIdx + 1 < this.playQueue.length) {
-        const nextFile = this.playQueue[currentIdx + 1]
-        this.playFileAt(this.currentPlayingScene, nextFile, null, true)
-      } else {
+      const currentIdx = list.findIndex(f => f.id === this.currentPlayingFile.id)
+      if (currentIdx >= 0 && currentIdx + 1 < list.length) {
+        const targetScene = this.currentPlayingScene
+        const nextFile = list[currentIdx + 1]
+        const currentFileId = this.currentPlayingFile.id
+        this.autoNextTimer = setTimeout(() => {
+          this.autoNextTimer = null
+          if (!this.currentPlayingScene || this.currentPlayingScene.id !== targetScene.id) return
+          if (!this.currentPlayingFile || this.currentPlayingFile.id !== currentFileId) return
+          this.playFileAt(targetScene, nextFile, null, useQueue)
+        }, 3000)
+      } else if (useQueue) {
         this.isPlayAllActive = false
       }
     },
     playFile (scene, file) {
+      this.clearAutoNextTimer()
       this.playQueue = []
       this.isPlayAllActive = false
       this.playFileAt(scene, file, null, false)
     },
     playFileAt (scene, file, startSeconds, keepQueue = false) {
+      this.clearAutoNextTimer()
       if (!keepQueue) {
         this.playQueue = []
         this.isPlayAllActive = false
