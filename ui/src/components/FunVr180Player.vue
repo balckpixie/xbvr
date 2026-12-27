@@ -3942,7 +3942,7 @@ export default {
           this.panePartEstimators = { left: new PartEstimator(), right: new PartEstimator() };
         }
         const est = this.panePartEstimators[pk];
-        const viewCtx = (mode === 'bust' && this._bustViewSnaps && this._bustViewSnaps[pk]) ? this._bustViewSnaps[pk] : null;
+        const viewCtx = ((mode === 'bust' || mode === 'vzone') && this._bustViewSnaps && this._bustViewSnaps[pk]) ? this._bustViewSnaps[pk] : null;
         const parts = await est.estimate(video, this.detExtractor, confirmed, mode, nowMs, viewCtx);
         if (this.isComponentDestroyed) return;
         const tDone = performance.now();
@@ -4178,8 +4178,8 @@ export default {
       if (!this.vr || !this.vr.renderer || !this.vr.renderer.domElement) return;
       const now = performance.now();
       if (this._lastBustViewSnapAt && now - this._lastBustViewSnapAt < 300) return;
-      const needL = this.paneTrackMode && this.paneTrackMode.left === 'bust';
-      const needR = this.doubleAngle && this.paneTrackMode && this.paneTrackMode.right === 'bust';
+      const needL = this.paneTrackMode && (this.paneTrackMode.left === 'bust' || this.paneTrackMode.left === 'vzone');
+      const needR = this.doubleAngle && this.paneTrackMode && (this.paneTrackMode.right === 'bust' || this.paneTrackMode.right === 'vzone');
       if (!needL && !needR) return;
       this._lastBustViewSnapAt = now;
       if (!this._bustViewCanvases) this._bustViewCanvases = {};

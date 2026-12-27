@@ -332,6 +332,29 @@ export class PartEstimator {
         y2: Math.min(1.0, tb0.y1 + th0 * 0.62)
       }
 
+      const cachedVzoneCenter = (this.cachedVzone && (now - this.cachedVzoneAt) < 1800)
+        ? { x: (this.cachedVzone.x1 + this.cachedVzone.x2) * 0.5, y: (this.cachedVzone.y1 + this.cachedVzone.y2) * 0.5 }
+        : null
+      // 対象人物自身の骨格（両腰）またはトラック下部をVゾーン探索アンカーにして隣人への飛び移りを防止
+      let preferredVzoneCenter = { x: (tb0.x1 + tb0.x2) * 0.5, y: Math.min(0.98, tb0.y1 + th0 * 0.62) }
+      if (Array.isArray(out.poseLandmarks)) {
+        const lHip = out.poseLandmarks[23]
+        const rHip = out.poseLandmarks[24]
+        if (lHip && rHip && (lHip.visibility || 0) >= 0.22 && (rHip.visibility || 0) >= 0.22) {
+          const hw = Math.hypot(rHip.x - lHip.x, rHip.y - lHip.y)
+          preferredVzoneCenter = {
+            x: (lHip.x + rHip.x) * 0.5,
+            y: Math.min(0.98, (lHip.y + rHip.y) * 0.5 + Math.max(0.02, hw * 0.35))
+          }
+        }
+      }
+      const updateVzoneCache = (localVzone, rect) => {
+        const restored = restoreBoxFromRoi(localVzone, rect)
+        if (!restored) return
+        this.cachedVzone = smoothPartBox(this.cachedVzone, restored, now - this.cachedVzoneAt)
+        this.cachedVzoneAt = now
+      }
+
       if (needBustOnnx && needVzoneOnnx) {
         try {
           const lastInBody = toRoiPoint(cachedBustCenter, bodyRoi.rect)
@@ -341,8 +364,7 @@ export class PartEstimator {
             updateBustCache(both.bust, bodyRoi.rect)
           }
           if (both && both.vzone) {
-            this.cachedVzone = restoreBoxFromRoi(both.vzone, bodyRoi.rect)
-            this.cachedVzoneAt = now
+            updateVzoneCache(both.vzone, bodyRoi.rect)
           }
         } catch (e) {
           // ignore transient ONNX errors
@@ -451,37 +473,64 @@ export class PartEstimator {
           }
         }
       } else if (needVzoneOnnx) {
-        try {
-          const vRes = await detectBestVzone(bodyRoi.canvas, null, null, null, null, vzoneOpts)
-          if (vRes) {
-            this.cachedVzone = restoreBoxFromRoi(vRes, bodyRoi.rect)
-            this.cachedVzoneAt = now
-          }
-        } catch (e) {
-          // ignore
-        }
-      }
-
-      // Vゾーンが全身ROIで未検出だった場合、腰〜下腹部サブROI（約2倍解像度）で再検出して認識率を大幅に向上
-      if (needVzoneOnnx && (now - this.cachedVzoneAt > 500 || !this.cachedVzone)) {
-        const tb = track.box
-        const th = Math.max(0.05, tb.y2 - tb.y1)
-        const pelvisSubBox = {
-          x1: tb.x1,
-          y1: Math.min(0.95, tb.y1 + th * 0.28),
-          x2: tb.x2,
-          y2: Math.min(1.0, tb.y1 + th * 0.92)
-        }
-        const pelvisRoi = await this._extractRoiCanvasAsync(extractor, video, pelvisSubBox, 0.12, 384, '_pelvisCanvas', '_pelvisCtx')
-        if (pelvisRoi) {
-          try {
-            const vSub = await detectBestVzone(pelvisRoi.canvas, null, null, null, null, vzoneOpts)
-            if (vSub) {
-              this.cachedVzone = restoreBoxFromRoi(vSub, pelvisRoi.rect)
-              this.cachedVzoneAt = now
+        // ハイブリッドVゾーン追従: 対象が現在の歪みなしVR描画ビュー内にいる場合は、旧Player同様に描画済み平面画像へ ONNX を適用
+        let usedHybridVzone = false
+        if (
+          mode === 'vzone' &&
+          viewContext &&
+          viewContext.canvas &&
+          viewContext.camera &&
+          (now - (viewContext.capturedAt || 0)) < 600
+        ) {
+          const pm = viewContext.projectionMode || '180_sbs'
+          const prefInView = projectLeftEyeToView(preferredVzoneCenter, viewContext.camera, pm)
+          if (prefInView && prefInView.rawX >= 0.05 && prefInView.rawX <= 0.95 && prefInView.rawY >= 0.05 && prefInView.rawY <= 0.95) {
+            usedHybridVzone = true
+            try {
+              const lastInView = cachedVzoneCenter ? projectLeftEyeToView(cachedVzoneCenter, viewContext.camera, pm) : null
+              const vView = await detectBestVzone(viewContext.canvas, lastInView, null, prefInView, null, vzoneOpts)
+              if (vView) {
+                const unproj = unprojectViewBustToLeftEye(vView, viewContext.camera, pm)
+                if (unproj) {
+                  const ucx = (unproj.x1 + unproj.x2) * 0.5
+                  const ucy = (unproj.y1 + unproj.y2) * 0.5
+                  const prefDist = Math.hypot(ucx - preferredVzoneCenter.x, ucy - preferredVzoneCenter.y)
+                  const inTargetX = ucx >= tb0.x1 - tw0 * 0.15 && ucx <= tb0.x2 + tw0 * 0.15
+                  const inTargetY = ucy >= tb0.y1 + th0 * 0.25 && ucy <= Math.min(1.0, tb0.y2 + th0 * 0.08)
+                  if (inTargetX && inTargetY && prefDist <= Math.max(tw0, th0) * 0.65) {
+                    this.cachedVzone = smoothPartBox(this.cachedVzone, unproj, now - this.cachedVzoneAt)
+                    this.cachedVzoneAt = now
+                  }
+                }
+              }
+            } catch (e) {
+              // ignore transient ONNX errors
             }
-          } catch (e) {
-            // ignore
+          }
+        }
+
+        if (!usedHybridVzone) {
+          // 1ティック最大1回: 高解像度な腰〜下腹部サブROI（非同期 ImageBitmap）を優先して検出し、アンカーとEMA平滑化を適用
+          const xTrim = track.isCrowded ? tw0 * 0.10 : 0
+          const pelvisSubBox = {
+            x1: Math.min(tb0.x2 - 0.04, tb0.x1 + xTrim),
+            y1: Math.min(0.95, tb0.y1 + th0 * 0.28),
+            x2: Math.max(tb0.x1 + 0.04, tb0.x2 - xTrim),
+            y2: Math.min(1.0, tb0.y1 + th0 * 0.96)
+          }
+          const pelvisRoi = await this._extractRoiCanvasAsync(extractor, video, pelvisSubBox, 0.12, 384, '_pelvisCanvas', '_pelvisCtx')
+          const targetRoi = pelvisRoi || bodyRoi
+          if (targetRoi) {
+            try {
+              const lastInRoi = toRoiPoint(cachedVzoneCenter, targetRoi.rect)
+              const prefInRoi = toRoiPoint(preferredVzoneCenter, targetRoi.rect)
+              const vSub = await detectBestVzone(targetRoi.canvas, lastInRoi, null, prefInRoi, null, vzoneOpts)
+              if (vSub) {
+                updateVzoneCache(vSub, targetRoi.rect)
+              }
+            } catch (e) {
+              // ignore
+            }
           }
         }
       }
