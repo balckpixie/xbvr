@@ -115,6 +115,80 @@ function computePoseBustBox (lSh, rSh, lHip, rHip, nose, cupMul) {
   }
 }
 
+function computeVzoneRegion (tb, tw, th, lSh, rSh, lHip, rHip, lKnee, rKnee, vzoneBox) {
+  // 人物枠の下端を超えて南極側（視聴者自身の胴体方向）へ落ちないように上限を制限
+  const maxVzoneY = Math.min(0.95, tb.y2 + th * 0.02)
+  let poseBox = null
+  let hx = 0
+  let hy = 0
+  let hw = 0
+
+  if (lHip && rHip) {
+    hx = (lHip.x + rHip.x) * 0.5
+    hy = (lHip.y + rHip.y) * 0.5
+    const rawHw = Math.hypot(rHip.x - lHip.x, rHip.y - lHip.y)
+    const shW = (lSh && rSh) ? Math.hypot(rSh.x - lSh.x, rSh.y - lSh.y) : 0
+    // 横向き・ひねり姿勢で腰幅が極端に縮んだ場合でも肩幅から安定下限を確保
+    hw = Math.max(0.06, rawHw, shW * 0.65)
+    // 開脚・またがり等の広幅姿勢で下端が下方向へ突き抜けないよう、人物枠高さでも上限を設ける
+    const downSpan = Math.min(hw * 0.68, th * 0.30)
+    let bottomY = Math.min(maxVzoneY, hy + downSpan)
+    if (lKnee && rKnee) {
+      const kneeMidY = (lKnee.y + rKnee.y) * 0.5
+      if (kneeMidY > hy + 0.04) {
+        bottomY = Math.min(bottomY, Math.min(maxVzoneY, hy + (kneeMidY - hy) * 0.55))
+      }
+    }
+    // MediaPipeのlHip/rHipは下腹部寄りにあるため、上端を腰関節より下へ寄せて股間領域を中心に捉える
+    const topY = Math.min(bottomY - 0.04, hy + Math.min(hw * 0.14, th * 0.06))
+    const halfW = Math.min(hw * 0.56, tw * 0.42)
+    poseBox = clampBox(hx - halfW, topY, hx + halfW, bottomY)
+  }
+
+  let onnxBox = null
+  let onnxScore = 0
+  let onnxDistNorm = 0
+  if (vzoneBox && (vzoneBox.score == null || vzoneBox.score >= 0.28)) {
+    const vcx = (vzoneBox.x1 + vzoneBox.x2) * 0.5
+    const vcy = (vzoneBox.y1 + vzoneBox.y2) * 0.5
+    const isAlignedToPose = !poseBox || (
+      Math.abs(vcx - hx) <= hw * 0.90 &&
+      vcy >= hy - hw * 0.42 &&
+      vcy <= hy + hw * 1.40
+    )
+    if (isAlignedToPose) {
+      const vh = Math.max(0.04, vzoneBox.y2 - vzoneBox.y1)
+      const y1 = Math.min(maxVzoneY - 0.03, vzoneBox.y1 + vh * 0.14)
+      const y2 = Math.min(maxVzoneY, Math.max(y1 + 0.03, vzoneBox.y2 + vh * 0.10))
+      onnxBox = clampBox(vzoneBox.x1, y1, vzoneBox.x2, y2)
+      onnxScore = vzoneBox.score != null ? vzoneBox.score : 0.45
+      if (poseBox) {
+        const pcx = (poseBox.x1 + poseBox.x2) * 0.5
+        const pcy = (poseBox.y1 + poseBox.y2) * 0.5
+        onnxDistNorm = Math.hypot(vcx - pcx, vcy - pcy) / Math.max(0.06, hw)
+      }
+    }
+  }
+
+  // 骨格＋ONNXの両方が有効な場合はハード切替せず信頼度・距離で滑らかに融合
+  if (poseBox && onnxBox) {
+    const wScore = Math.max(0, Math.min(1, (onnxScore - 0.28) / 0.32))
+    const wDist = Math.max(0, Math.min(1, 1.0 - onnxDistNorm / 1.15))
+    const wOnnx = Math.max(0, Math.min(0.82, wScore * wDist * 0.82))
+    return {
+      x1: poseBox.x1 + (onnxBox.x1 - poseBox.x1) * wOnnx,
+      y1: poseBox.y1 + (onnxBox.y1 - poseBox.y1) * wOnnx,
+      x2: poseBox.x2 + (onnxBox.x2 - poseBox.x2) * wOnnx,
+      y2: poseBox.y2 + (onnxBox.y2 - poseBox.y2) * wOnnx,
+      source: 'pose-onnx-vzone',
+      isFallback: false
+    }
+  }
+  if (poseBox) return { ...poseBox, source: 'pose-vzone', isFallback: false }
+  if (onnxBox) return { ...onnxBox, source: 'onnx-vzone', isFallback: false }
+  return null
+}
+
 /**
  * FramingController:
  * 確定した Track Box と PartEstimator の結果から、8 モード別の左眼元映像領域 (FrameRegion) を算出する。
@@ -213,88 +287,24 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
   if (mode === 'vzone') {
     const lKnee = getValidPoint(lm, 25, 0.20)
     const rKnee = getValidPoint(lm, 26, 0.20)
-    const vb = parts.vzoneBox || null
-    // 人物枠の下端を超えて南極側（視聴者自身の胴体方向）へ落ちないように上限を制限
+    const vzone = computeVzoneRegion(tb, tw, th, lSh, rSh, lHip, rHip, lKnee, rKnee, parts.vzoneBox || null)
+    if (vzone) return vzone
     const maxVzoneY = Math.min(0.95, tb.y2 + th * 0.02)
-    let poseBox = null
-    let hx = 0
-    let hy = 0
-    let hw = 0
-
-    if (lHip && rHip) {
-      hx = (lHip.x + rHip.x) * 0.5
-      hy = (lHip.y + rHip.y) * 0.5
-      const rawHw = Math.hypot(rHip.x - lHip.x, rHip.y - lHip.y)
-      const shW = (lSh && rSh) ? Math.hypot(rSh.x - lSh.x, rSh.y - lSh.y) : 0
-      // 横向き・ひねり姿勢で腰幅が極端に縮んだ場合でも肩幅から安定下限を確保
-      hw = Math.max(0.06, rawHw, shW * 0.65)
-      // 開脚・またがり等の広幅姿勢で下端が下方向へ突き抜けないよう、人物枠高さでも上限を設ける
-      const downSpan = Math.min(hw * 0.68, th * 0.30)
-      let bottomY = Math.min(maxVzoneY, hy + downSpan)
-      if (lKnee && rKnee) {
-        const kneeMidY = (lKnee.y + rKnee.y) * 0.5
-        if (kneeMidY > hy + 0.04) {
-          bottomY = Math.min(bottomY, Math.min(maxVzoneY, hy + (kneeMidY - hy) * 0.55))
-        }
-      }
-      // MediaPipeのlHip/rHipは下腹部寄りにあるため、上端を腰関節より下へ寄せて股間領域を中心に捉える
-      const topY = Math.min(bottomY - 0.04, hy + Math.min(hw * 0.14, th * 0.06))
-      const halfW = Math.min(hw * 0.56, tw * 0.42)
-      poseBox = clampBox(hx - halfW, topY, hx + halfW, bottomY)
-    }
-
-    let onnxBox = null
-    let onnxScore = 0
-    let onnxDistNorm = 0
-    if (vb && (vb.score == null || vb.score >= 0.28)) {
-      const vcx = (vb.x1 + vb.x2) * 0.5
-      const vcy = (vb.y1 + vb.y2) * 0.5
-      const isAlignedToPose = !poseBox || (
-        Math.abs(vcx - hx) <= hw * 0.90 &&
-        vcy >= hy - hw * 0.42 &&
-        vcy <= hy + hw * 1.40
-      )
-      if (isAlignedToPose) {
-        const vh = Math.max(0.04, vb.y2 - vb.y1)
-        const y1 = Math.min(maxVzoneY - 0.03, vb.y1 + vh * 0.14)
-        const y2 = Math.min(maxVzoneY, Math.max(y1 + 0.03, vb.y2 + vh * 0.10))
-        onnxBox = clampBox(vb.x1, y1, vb.x2, y2)
-        onnxScore = vb.score != null ? vb.score : 0.45
-        if (poseBox) {
-          const pcx = (poseBox.x1 + poseBox.x2) * 0.5
-          const pcy = (poseBox.y1 + poseBox.y2) * 0.5
-          onnxDistNorm = Math.hypot(vcx - pcx, vcy - pcy) / Math.max(0.06, hw)
-        }
-      }
-    }
-
-    // 骨格＋ONNXの両方が有効な場合はハード切替せず信頼度・距離で滑らかに融合
-    if (poseBox && onnxBox) {
-      const wScore = Math.max(0, Math.min(1, (onnxScore - 0.28) / 0.32))
-      const wDist = Math.max(0, Math.min(1, 1.0 - onnxDistNorm / 1.15))
-      const wOnnx = Math.max(0, Math.min(0.82, wScore * wDist * 0.82))
-      return {
-        x1: poseBox.x1 + (onnxBox.x1 - poseBox.x1) * wOnnx,
-        y1: poseBox.y1 + (onnxBox.y1 - poseBox.y1) * wOnnx,
-        x2: poseBox.x2 + (onnxBox.x2 - poseBox.x2) * wOnnx,
-        y2: poseBox.y2 + (onnxBox.y2 - poseBox.y2) * wOnnx,
-        source: 'pose-onnx-vzone',
-        isFallback: false
-      }
-    }
-    if (poseBox) return { ...poseBox, source: 'pose-vzone', isFallback: false }
-    if (onnxBox) return { ...onnxBox, source: 'onnx-vzone', isFallback: false }
     return { ...clampBox(tb.x1 + tw * 0.2, tb.y1 + th * 0.51, tb.x2 - tw * 0.2, Math.min(maxVzoneY, tb.y1 + th * 0.77)), source: 'box-vzone-fallback', isFallback: true }
   }
 
-  // 5. トルソー (torso: 胸〜Vゾーン)
+  // 5. トルソー (torso: 胸〜Vゾーン、下端はVゾーンと共通の融合・クランプ判定を使用)
   if (mode === 'torso') {
+    const lKnee = getValidPoint(lm, 25, 0.20)
+    const rKnee = getValidPoint(lm, 26, 0.20)
+    const vzone = computeVzoneRegion(tb, tw, th, lSh, rSh, lHip, rHip, lKnee, rKnee, parts.vzoneBox || null)
+    const maxVzoneY = Math.min(0.95, tb.y2 + th * 0.02)
     const pts = []
     const topAnchorY = parts.bustBox
       ? parts.bustBox.y1
       : ((lSh && rSh) ? (lSh.y + rSh.y) * 0.5 : (lSh ? lSh.y : (rSh ? rSh.y : tb.y1 + th * 0.22)))
-    const bottomAnchorY = parts.vzoneBox
-      ? parts.vzoneBox.y2
+    const bottomAnchorY = vzone
+      ? vzone.y2
       : ((lHip && rHip) ? (lHip.y + rHip.y) * 0.5 : (lHip ? lHip.y : (rHip ? rHip.y : tb.y1 + th * 0.72)))
     const torsoSpanY = Math.max(0.08, bottomAnchorY - topAnchorY)
 
@@ -310,37 +320,36 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
       if (lSh) pts.push({ x: lSh.x, y: Math.min(tb.y2, lSh.y + torsoSpanY * 0.16) })
       if (rSh) pts.push({ x: rSh.x, y: Math.min(tb.y2, rSh.y + torsoSpanY * 0.16) })
     }
-    if (parts.vzoneBox) {
-      const vh = Math.max(0.04, parts.vzoneBox.y2 - parts.vzoneBox.y1)
-      // Vゾーン下端に余裕を持たせて下方向へ拡張（tb.y2での頭打ちも解消）
+    if (vzone) {
       pts.push(
-        { x: parts.vzoneBox.x1, y: parts.vzoneBox.y1 },
-        { x: parts.vzoneBox.x2, y: Math.min(0.99, parts.vzoneBox.y2 + vh * 0.42) }
+        { x: vzone.x1, y: vzone.y1 },
+        { x: vzone.x2, y: Math.min(maxVzoneY, vzone.y2) }
       )
     } else if (lHip || rHip) {
-      // 骨格の腰(hip)はVゾーンより上にあるため下端を下方へ補正
-      if (lHip) pts.push({ x: lHip.x, y: Math.min(0.99, lHip.y + torsoSpanY * 0.32) })
-      if (rHip) pts.push({ x: rHip.x, y: Math.min(0.99, rHip.y + torsoSpanY * 0.32) })
+      // 片腰のみ検出時のフォールバック
+      if (lHip) pts.push({ x: lHip.x, y: Math.min(maxVzoneY, lHip.y + torsoSpanY * 0.32) })
+      if (rHip) pts.push({ x: rHip.x, y: Math.min(maxVzoneY, rHip.y + torsoSpanY * 0.32) })
     }
     // バストまたはVゾーンの片方＋骨格が不足している場合は相方を推定補完して上下バランスを保つ
-    if (parts.vzoneBox && !parts.bustBox && !lSh && !rSh) {
-      const vw = Math.max(0.05, parts.vzoneBox.x2 - parts.vzoneBox.x1)
-      const vh = Math.max(0.05, parts.vzoneBox.y2 - parts.vzoneBox.y1)
-      const vcx = (parts.vzoneBox.x1 + parts.vzoneBox.x2) * 0.5
-      pts.push({ x: vcx - vw * 0.75, y: Math.max(tb.y1, parts.vzoneBox.y1 - vh * 1.75) })
-      pts.push({ x: vcx + vw * 0.75, y: Math.max(tb.y1, parts.vzoneBox.y1 - vh * 1.75) })
-    } else if (parts.bustBox && !parts.vzoneBox && !lHip && !rHip) {
+    if (vzone && !parts.bustBox && !lSh && !rSh) {
+      const vw = Math.max(0.05, vzone.x2 - vzone.x1)
+      const vh = Math.max(0.05, vzone.y2 - vzone.y1)
+      const vcx = (vzone.x1 + vzone.x2) * 0.5
+      pts.push({ x: vcx - vw * 0.75, y: Math.max(tb.y1, vzone.y1 - vh * 1.75) })
+      pts.push({ x: vcx + vw * 0.75, y: Math.max(tb.y1, vzone.y1 - vh * 1.75) })
+    } else if (parts.bustBox && !vzone && !lHip && !rHip) {
       const bw = Math.max(0.06, parts.bustBox.x2 - parts.bustBox.x1)
       const bh = Math.max(0.05, parts.bustBox.y2 - parts.bustBox.y1)
       const bcx = (parts.bustBox.x1 + parts.bustBox.x2) * 0.5
-      pts.push({ x: bcx - bw * 0.5, y: Math.min(tb.y2, parts.bustBox.y2 + bh * 2.30) })
-      pts.push({ x: bcx + bw * 0.5, y: Math.min(tb.y2, parts.bustBox.y2 + bh * 2.30) })
+      pts.push({ x: bcx - bw * 0.5, y: Math.min(maxVzoneY, parts.bustBox.y2 + bh * 2.30) })
+      pts.push({ x: bcx + bw * 0.5, y: Math.min(maxVzoneY, parts.bustBox.y2 + bh * 2.30) })
     }
     const b = boundingBoxOfPoints(pts, 0.12, 0.03)
     if (b) {
+      const usedOnnxVzone = Boolean(vzone && (vzone.source === 'pose-onnx-vzone' || vzone.source === 'onnx-vzone'))
       return {
         ...applyDownwardPitchShift(b, 0.04),
-        source: parts.vzoneBox ? 'onnx-pose-torso' : 'pose-torso',
+        source: usedOnnxVzone ? 'onnx-pose-torso' : 'pose-torso',
         isFallback: false
       }
     }
@@ -399,34 +408,38 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
     return { ...clampBox(tb.x1 + tw * 0.08, tb.y1, tb.x2 - tw * 0.08, tb.y1 + th * 0.50), source: 'box-busttop-fallback', isFallback: true }
   }
 
-  // 7. 上半身 (upper: 頭〜Vゾーン、肘の広がりによる左右ブレを除外しVゾーンを最優先アンカー)
+  // 7. 上半身 (upper: 頭〜Vゾーン、肘の広がりによる左右ブレを除外しVゾーン共通判定を最優先アンカー)
   if (mode === 'upper') {
+    const lKnee = getValidPoint(lm, 25, 0.20)
+    const rKnee = getValidPoint(lm, 26, 0.20)
+    const vzone = computeVzoneRegion(tb, tw, th, lSh, rSh, lHip, rHip, lKnee, rKnee, parts.vzoneBox || null)
+    const maxVzoneY = Math.min(0.95, tb.y2 + th * 0.02)
     const pts = [nose, lEye, rEye, lSh, rSh]
-    if (parts.vzoneBox) {
-      const vh = Math.max(0.04, parts.vzoneBox.y2 - parts.vzoneBox.y1)
+    if (vzone) {
       pts.push(
-        { x: parts.vzoneBox.x1, y: parts.vzoneBox.y1 },
-        { x: parts.vzoneBox.x2, y: Math.min(0.99, parts.vzoneBox.y2 + vh * 0.42) }
+        { x: vzone.x1, y: vzone.y1 },
+        { x: vzone.x2, y: Math.min(maxVzoneY, vzone.y2) }
       )
     } else if (lHip || rHip) {
       const hipY = (lHip && rHip) ? ((lHip.y + rHip.y) * 0.5) : (lHip ? lHip.y : rHip.y)
       const topRefY = (lSh && rSh) ? (lSh.y + rSh.y) * 0.5 : tb.y1 + th * 0.2
       const spanY = Math.max(0.10, hipY - topRefY)
-      if (lHip) pts.push({ x: lHip.x, y: Math.min(0.99, lHip.y + spanY * 0.32) })
-      if (rHip) pts.push({ x: rHip.x, y: Math.min(0.99, rHip.y + spanY * 0.32) })
+      if (lHip) pts.push({ x: lHip.x, y: Math.min(maxVzoneY, lHip.y + spanY * 0.32) })
+      if (rHip) pts.push({ x: rHip.x, y: Math.min(maxVzoneY, rHip.y + spanY * 0.32) })
     }
     if (nose && lSh && rSh) {
       const shW = Math.max(0.06, Math.hypot(rSh.x - lSh.x, rSh.y - lSh.y))
       pts.push({ x: nose.x, y: Math.max(0.01, nose.y - shW * 0.52) })
-    } else if (parts.vzoneBox && !nose && !lSh && !rSh) {
+    } else if (vzone && !nose && !lSh && !rSh) {
       // 骨格未検出でもVゾーンが取れていれば頭頂(tb.y1)〜Vゾーン下端で上半身を構成
-      pts.push({ x: (parts.vzoneBox.x1 + parts.vzoneBox.x2) * 0.5, y: tb.y1 })
+      pts.push({ x: (vzone.x1 + vzone.x2) * 0.5, y: tb.y1 })
     }
     const b = boundingBoxOfPoints(pts, 0.12, 0.08)
     if (b) {
+      const usedOnnxVzone = Boolean(vzone && (vzone.source === 'pose-onnx-vzone' || vzone.source === 'onnx-vzone'))
       return {
         ...applyDownwardPitchShift(b, 0.04),
-        source: parts.vzoneBox ? 'onnx-pose-upper' : 'pose-upper',
+        source: usedOnnxVzone ? 'onnx-pose-upper' : 'pose-upper',
         isFallback: false
       }
     }
