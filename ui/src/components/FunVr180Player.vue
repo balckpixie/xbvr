@@ -235,6 +235,26 @@
               {{ showDetOverlay ? '検出枠 ON' : '検出枠 OFF' }}
             </button>
           </div>
+          <div class="fun-track-tuning-actions">
+            <button
+              type="button"
+              class="fun-track-action-btn"
+              :class="{ 'is-active': adaptiveFaceLearning }"
+              title="作品内で宣材と高一致した顔を出演者ごとに記憶し、同一シーン内での再識別精度を高めます"
+              @click.stop="toggleAdaptiveFaceLearning"
+            >
+              {{ adaptiveFaceLearning ? `学習 ON (${activeAdaptedCount}/6)` : '学習 OFF' }}
+            </button>
+            <button
+              type="button"
+              class="fun-track-action-btn"
+              :disabled="activeSceneAdaptedTotal === 0"
+              title="このシーンで記憶した作品内顔をクリア"
+              @click.stop="resetSceneAdaptedFaces"
+            >
+              学習リセット
+            </button>
+          </div>
           <div class="fun-track-tuning-section">
             <label class="fun-track-tuning-row">
               <div class="fun-track-tuning-row-head">
@@ -959,7 +979,8 @@ function loadTrackTuningSettings () {
     trackDirSpeed: 0.008,
     trackZoomSpeed: 0.006,
     trackZoomDeadband: 8,
-    trackPosDeadband: 2.5
+    trackPosDeadband: 2.5,
+    adaptiveFaceLearning: true
   };
   try {
     const raw = localStorage.getItem(TRACK_TUNING_SETTINGS_STORAGE_KEY);
@@ -970,7 +991,8 @@ function loadTrackTuningSettings () {
       trackDirSpeed: typeof parsed.trackDirSpeed === 'number' ? Math.max(TRACK_SPEED_MIN, Math.min(TRACK_SPEED_MAX, parsed.trackDirSpeed)) : defaults.trackDirSpeed,
       trackZoomSpeed: typeof parsed.trackZoomSpeed === 'number' ? Math.max(TRACK_SPEED_MIN, Math.min(TRACK_SPEED_MAX, parsed.trackZoomSpeed)) : defaults.trackZoomSpeed,
       trackZoomDeadband: typeof parsed.trackZoomDeadband === 'number' ? Math.max(0, Math.min(30, parsed.trackZoomDeadband)) : defaults.trackZoomDeadband,
-      trackPosDeadband: typeof parsed.trackPosDeadband === 'number' ? Math.max(0, Math.min(15, parsed.trackPosDeadband)) : defaults.trackPosDeadband
+      trackPosDeadband: typeof parsed.trackPosDeadband === 'number' ? Math.max(0, Math.min(15, parsed.trackPosDeadband)) : defaults.trackPosDeadband,
+      adaptiveFaceLearning: typeof parsed.adaptiveFaceLearning === 'boolean' ? parsed.adaptiveFaceLearning : defaults.adaptiveFaceLearning
     };
   } catch (e) {
     return defaults;
@@ -1112,6 +1134,9 @@ export default {
       trackZoomSpeed: savedTrackTuning.trackZoomSpeed,
       trackZoomDeadband: savedTrackTuning.trackZoomDeadband,
       trackPosDeadband: savedTrackTuning.trackPosDeadband,
+      adaptiveFaceLearning: savedTrackTuning.adaptiveFaceLearning,
+      activeAdaptedCount: 0,
+      activeSceneAdaptedTotal: 0,
       detPersonBoxes: [],
       detTracks: [],
       detInferMs: 0,
@@ -1223,9 +1248,19 @@ export default {
     this.detExtractor = null;
     this.personDetector = null;
     this.motTracker = null;
+    const initialSceneKey = this.file ? String(this.file.scene_id != null ? this.file.scene_id : this.file.id) : 'default';
+    this.sceneAdaptedGallery = new Map();
     this.paneTargets = {
-      left: new TargetManager(),
-      right: new TargetManager()
+      left: new TargetManager({
+        adaptiveLearningEnabled: this.adaptiveFaceLearning,
+        sceneKey: initialSceneKey,
+        adaptedGallery: this.sceneAdaptedGallery
+      }),
+      right: new TargetManager({
+        adaptiveLearningEnabled: this.adaptiveFaceLearning,
+        sceneKey: initialSceneKey,
+        adaptedGallery: this.sceneAdaptedGallery
+      })
     };
     this.paneCamCtrl = {
       left: new CameraController({ minFov: this.minFov, maxFov: this.maxFov }),
@@ -1544,11 +1579,45 @@ export default {
           trackDirSpeed: this.trackDirSpeed,
           trackZoomSpeed: this.trackZoomSpeed,
           trackZoomDeadband: this.trackZoomDeadband,
-          trackPosDeadband: this.trackPosDeadband
+          trackPosDeadband: this.trackPosDeadband,
+          adaptiveFaceLearning: this.adaptiveFaceLearning
         }));
       } catch (e) {
         // ignore storage errors
       }
+    },
+    toggleAdaptiveFaceLearning() {
+      this.adaptiveFaceLearning = !this.adaptiveFaceLearning;
+      if (this.paneTargets) {
+        this.paneTargets.left.setAdaptiveLearningEnabled(this.adaptiveFaceLearning);
+        this.paneTargets.right.setAdaptiveLearningEnabled(this.adaptiveFaceLearning);
+      }
+      this.saveTrackTuningSettings();
+      this.syncAdaptedCounts();
+    },
+    resetSceneAdaptedFaces() {
+      if (this.paneTargets) {
+        this.paneTargets.left.clearAdaptedForScene();
+      }
+      this.syncAdaptedCounts();
+    },
+    syncAdaptedCounts() {
+      if (!this.paneTargets) {
+        this.activeAdaptedCount = 0;
+        this.activeSceneAdaptedTotal = 0;
+        return;
+      }
+      const pk = this.doubleAngle ? this.activePane : 'left';
+      const tm = this.paneTargets[pk];
+      this.activeAdaptedCount = tm ? tm.getAdaptedCount() : 0;
+      const prefix = `${tm ? tm.sceneKey : 'default'}::`;
+      let total = 0;
+      if (this.sceneAdaptedGallery) {
+        for (const [k, list] of this.sceneAdaptedGallery.entries()) {
+          if (k.startsWith(prefix) && Array.isArray(list)) total += list.length;
+        }
+      }
+      this.activeSceneAdaptedTotal = total;
     },
     speedToSlider(val) {
       const clamped = Math.max(TRACK_SPEED_MIN, Math.min(TRACK_SPEED_MAX, Number(val) || TRACK_SPEED_MIN));
@@ -1930,8 +1999,12 @@ export default {
       this.updateSpriteParams(file);
       this.resetMotTracks();
       if (this.paneTargets) {
+        const nextSceneKey = String(file.scene_id != null ? file.scene_id : file.id);
+        this.paneTargets.left.setSceneKey(nextSceneKey);
+        this.paneTargets.right.setSceneKey(nextSceneKey);
         this.paneTargets.left.reset();
         this.paneTargets.right.reset();
+        this.syncAdaptedCounts();
         this.paneCamCtrl.left.reset();
         this.paneCamCtrl.right.reset();
         this.paneTargetRegion = { left: null, right: null };
@@ -3400,6 +3473,7 @@ export default {
       if (this.paneTargets) {
         this.paneTargets.left.reset();
         this.paneTargets.right.reset();
+        this.syncAdaptedCounts();
         this.paneCamCtrl.left.reset();
         this.paneCamCtrl.right.reset();
         this.paneTargetRegion = { left: null, right: null };
@@ -3550,6 +3624,7 @@ export default {
             const tm = this.paneTargets[pk];
             if (tm.refEmbeddings.length > 0 && this.detTracks.length > 0) {
               await tm.verifyFaces(video, this.detExtractor, this.detTracks, tStep, this.vrProjectionMode);
+              this.syncAdaptedCounts();
             }
             const confirmed = tm.step(this.detTracks, tStep);
             if (confirmed) {

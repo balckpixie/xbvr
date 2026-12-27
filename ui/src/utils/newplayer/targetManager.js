@@ -42,6 +42,14 @@ export class TargetManager {
   constructor (options = {}) {
     this.confirmThresh = options.confirmThresh || 0.24
     this.marginThresh = options.marginThresh || 0.04
+    this.adaptiveLearningEnabled = options.adaptiveLearningEnabled !== false
+    this.maxAdapted = options.maxAdapted || 6
+    this.adaptAnchorThresh = options.adaptAnchorThresh || 0.36
+    this.adaptFrontalityThresh = options.adaptFrontalityThresh || 0.65
+    this.adaptDupThresh = options.adaptDupThresh || 0.85
+    this.sceneKey = options.sceneKey || 'default'
+    // 同一シーン内で共有する出演者別の作品内顔参照ギャラリー: `${sceneKey}::${actorId}` -> Array<{ emb, anchorSim }>
+    this.adaptedGallery = options.adaptedGallery || new Map()
     this.state = TRACK_STATE.UNSELECTED
     this.targetTrackId = null
     this.lockedCastActorId = null
@@ -49,8 +57,71 @@ export class TargetManager {
     this.isManualView = false
     this.lastVerifyAt = 0
     this.lostSinceAt = 0
-    // trackId -> { emaSim, rawSim, frontality, winStreak, faceBox, landmarks, lastSeenAt }
+    // trackId -> { emaSim, rawSim, anchorSim, frontality, winStreak, faceBox, landmarks, lastSeenAt }
     this.trackFaceStats = new Map()
+  }
+
+  setSceneKey (sceneKey) {
+    this.sceneKey = sceneKey != null ? String(sceneKey) : 'default'
+  }
+
+  setAdaptiveLearningEnabled (enabled) {
+    this.adaptiveLearningEnabled = Boolean(enabled)
+  }
+
+  _getGalleryKey (actorId = this.lockedCastActorId) {
+    if (actorId == null) return null
+    return `${this.sceneKey}::${actorId}`
+  }
+
+  getAdaptedEntries (actorId = this.lockedCastActorId) {
+    const key = this._getGalleryKey(actorId)
+    if (!key) return []
+    const list = this.adaptedGallery.get(key)
+    return Array.isArray(list) ? list : []
+  }
+
+  getAdaptedCount (actorId = this.lockedCastActorId) {
+    return this.getAdaptedEntries(actorId).length
+  }
+
+  clearAdaptedForActor (actorId = this.lockedCastActorId) {
+    const key = this._getGalleryKey(actorId)
+    if (key) this.adaptedGallery.delete(key)
+  }
+
+  clearAdaptedForScene () {
+    const prefix = `${this.sceneKey}::`
+    for (const k of Array.from(this.adaptedGallery.keys())) {
+      if (k.startsWith(prefix)) this.adaptedGallery.delete(k)
+    }
+  }
+
+  _maybeRecordAdaptedEmbedding (emb, anchorSim, adaptedSim, frontality) {
+    if (!this.adaptiveLearningEnabled || this.lockedCastActorId == null) return false
+    if (anchorSim == null || anchorSim < this.adaptAnchorThresh) return false
+    if (frontality < this.adaptFrontalityThresh) return false
+    if (adaptedSim != null && adaptedSim > this.adaptDupThresh) return false
+    const key = this._getGalleryKey(this.lockedCastActorId)
+    if (!key) return false
+    let list = this.adaptedGallery.get(key)
+    if (!Array.isArray(list)) {
+      list = []
+      this.adaptedGallery.set(key, list)
+    }
+    if (list.length < this.maxAdapted) {
+      list.push({ emb, anchorSim })
+      return true
+    }
+    let minIdx = 0
+    for (let i = 1; i < list.length; i++) {
+      if (list[i].anchorSim < list[minIdx].anchorSim) minIdx = i
+    }
+    if (anchorSim > list[minIdx].anchorSim) {
+      list[minIdx] = { emb, anchorSim }
+      return true
+    }
+    return false
   }
 
   reset () {
@@ -278,10 +349,32 @@ export class TargetManager {
 
       let rawSim = null
       let emaSim = null
+      let anchorSim = null
       if (hasRefs) {
         const emb = await extractFaceRecEmbedding(roi.canvas, localCand)
         if (emb) {
-          rawSim = compareFaceRecEmbeddings(emb, this.refEmbeddings)
+          anchorSim = compareFaceRecEmbeddings(emb, this.refEmbeddings)
+          let adaptedSim = null
+          if (this.adaptiveLearningEnabled && this.lockedCastActorId != null) {
+            const adaptedEntries = this.getAdaptedEntries(this.lockedCastActorId)
+            if (adaptedEntries.length > 0) {
+              adaptedSim = compareFaceRecEmbeddings(emb, adaptedEntries.map(e => e.emb))
+            }
+          }
+          if (anchorSim != null && adaptedSim != null) {
+            rawSim = Math.max(anchorSim, adaptedSim * 0.96)
+          } else {
+            rawSim = anchorSim != null ? anchorSim : adaptedSim
+          }
+          // 誤学習防止ゲート: 追従中・本人トラック・非密集・宣材との高一致・高正面度のみ学習
+          if (
+            this.state === TRACK_STATE.TRACKING &&
+            this.targetTrackId === tr.id &&
+            this.lockedCastActorId != null &&
+            !tr.isCrowded
+          ) {
+            this._maybeRecordAdaptedEmbedding(emb, anchorSim, adaptedSim, frontality)
+          }
         }
       }
 
