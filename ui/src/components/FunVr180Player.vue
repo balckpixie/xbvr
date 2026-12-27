@@ -3169,7 +3169,7 @@ export default {
         };
         const roi = this.detExtractor.extractLeftEyeRoi(video, headRegion, 0.15, 360);
         if (!roi) return null;
-        const dets = await detectFacesWithYuNet(roi.canvas, 0.35, 0.35);
+        const dets = await detectFacesWithYuNet(roi.canvas, 0.46, 0.35);
         if (!Array.isArray(dets) || dets.length === 0) return null;
         let best = dets[0];
         let maxArea = 0;
@@ -3851,7 +3851,7 @@ export default {
         };
         const roi = await this.detExtractor.extractLeftEyeRoiBitmap(video, headRegion, 0.12, 360);
         if (!roi || !roi.bitmap) return;
-        const dets = await detectFacesWithYuNetBitmap(roi.bitmap, 0.35, 0.35);
+        const dets = await detectFacesWithYuNetBitmap(roi.bitmap, 0.46, 0.35);
         if (!Array.isArray(dets) || dets.length === 0 || this.isComponentDestroyed) return;
 
         // 最も信頼度・面積の大きい顔を採用

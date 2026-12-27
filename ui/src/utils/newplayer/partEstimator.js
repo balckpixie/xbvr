@@ -1,4 +1,5 @@
 import { detectFacesWithYuNet, detectFacesWithYuNetBitmap } from '@/utils/yunetDetector'
+import { selectBestFaceDetection } from './targetManager'
 import { detectBodyByPose } from '@/utils/faceTracker'
 import { detectBestBust, detectBestVzone, detectBestBustAndVzone } from '@/utils/bustTracker'
 
@@ -96,41 +97,32 @@ export class PartEstimator {
         x1: track.box.x1,
         y1: track.box.y1,
         x2: track.box.x2,
-        y2: track.box.y1 + (track.box.y2 - track.box.y1) * 0.58
+        y2: track.box.y1 + (track.box.y2 - track.box.y1) * 0.46
       }
       let dets = null
       let roiRect = null
       let rw = 0
       let rh = 0
       if (typeof extractor.extractLeftEyeRoiBitmap === 'function') {
-        const roiBmp = await extractor.extractLeftEyeRoiBitmap(video, headSubBox, 0.14, 384)
+        const roiBmp = await extractor.extractLeftEyeRoiBitmap(video, headSubBox, 0.12, 384)
         if (roiBmp && roiBmp.bitmap) {
           roiRect = roiBmp.roiBox
           rw = roiBmp.outW
           rh = roiBmp.outH
-          dets = await detectFacesWithYuNetBitmap(roiBmp.bitmap, 0.32, 0.35)
+          dets = await detectFacesWithYuNetBitmap(roiBmp.bitmap, 0.46, 0.35)
         }
       } else {
-        const headRoi = extractor.extractLeftEyeRoi(video, headSubBox, 0.14, 384)
+        const headRoi = extractor.extractLeftEyeRoi(video, headSubBox, 0.12, 384)
         if (headRoi) {
           roiRect = headRoi.rect
           rw = headRoi.canvas.width
           rh = headRoi.canvas.height
-          dets = await detectFacesWithYuNet(headRoi.canvas, 0.32, 0.35)
+          dets = await detectFacesWithYuNet(headRoi.canvas, 0.46, 0.35)
         }
       }
       if (Array.isArray(dets) && dets.length > 0 && roiRect && rw > 0 && rh > 0) {
-        let best = dets[0]
-        let bestScore = -1
-        for (let i = 0; i < dets.length; i++) {
-          const b = dets[i].boundingBox
-          const area = b ? b.width * b.height : 0
-          const sc = (dets[i].score || 0.5) * Math.sqrt(Math.max(1, area))
-          if (sc > bestScore) {
-            bestScore = sc
-            best = dets[i]
-          }
-        }
+        const best = selectBestFaceDetection(dets, rw, rh)
+        if (!best) return out
         const b = best.boundingBox
         const roiW = roiRect.x2 - roiRect.x1
         const roiH = roiRect.y2 - roiRect.y1

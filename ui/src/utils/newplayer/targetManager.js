@@ -33,7 +33,7 @@ export function computeFaceFrontality (landmarks) {
   return Math.max(0.2, Math.min(1.0, 1.0 - yawPenalty - pitchPenalty))
 }
 
-function isPlausibleFaceDetection (det, rw, rh) {
+export function isPlausibleFaceDetection (det, rw, rh) {
   if (!det || !det.boundingBox) return false
   const b = det.boundingBox
   const w = b.width
@@ -66,7 +66,7 @@ function isPlausibleFaceDetection (det, rw, rh) {
   return true
 }
 
-function selectBestFaceDetection (dets, rw, rh) {
+export function selectBestFaceDetection (dets, rw, rh) {
   let bestDet = null
   let bestRank = -1
   const roiArea = Math.max(1, rw * rh)
