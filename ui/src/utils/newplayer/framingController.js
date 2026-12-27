@@ -135,18 +135,22 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
   // 3. バスト (bust)
   if (mode === 'bust') {
     if (parts.bustBox) {
-      return { ...clampBox(parts.bustBox.x1, parts.bustBox.y1, parts.bustBox.x2, parts.bustBox.y2), source: 'onnx-bust', isFallback: false }
+      const bb = parts.bustBox
+      const bh = Math.max(0.03, bb.y2 - bb.y1)
+      // ONNXバスト枠は上側（デコルテ寄り）を広めに含むため、高さを維持したまま少し下方へ寄せて乳首ラインを中央に合わせる
+      const shiftY = bh * 0.14
+      return { ...clampBox(bb.x1, bb.y1 + shiftY, bb.x2, bb.y2 + shiftY), source: 'onnx-bust', isFallback: false }
     }
     if (lSh && rSh) {
       const shMidX = (lSh.x + rSh.x) * 0.5
       const shMidY = (lSh.y + rSh.y) * 0.5
       const shW = Math.max(0.06, Math.hypot(rSh.x - lSh.x, rSh.y - lSh.y))
-      const cy = shMidY + shW * 0.45 * cupMul
+      const cy = shMidY + shW * 0.54 * cupMul
       const halfW = shW * 0.58
       const halfH = shW * 0.38 * cupMul
       return { ...clampBox(shMidX - halfW, cy - halfH, shMidX + halfW, cy + halfH), source: 'pose-bust', isFallback: false }
     }
-    return { ...clampBox(tb.x1 + tw * 0.15, tb.y1 + th * 0.22, tb.x2 - tw * 0.15, tb.y1 + th * 0.48), source: 'box-bust-fallback', isFallback: true }
+    return { ...clampBox(tb.x1 + tw * 0.15, tb.y1 + th * 0.26, tb.x2 - tw * 0.15, tb.y1 + th * 0.52), source: 'box-bust-fallback', isFallback: true }
   }
 
   // 4. Vゾーン (vzone)
