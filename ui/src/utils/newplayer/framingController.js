@@ -291,16 +291,34 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
     return { ...clampBox(tb.x1 + tw * 0.1, tb.y1 + th * 0.25, tb.x2 - tw * 0.1, tb.y1 + th * 0.76), source: 'box-torso-fallback', isFallback: true }
   }
 
-  // 6. バストトップ / バストアップ (busttop: 頭部＋肩＋pose-bust下端で安定化)
+  // 6. バストトップ / バストアップ (busttop: 頭部＋肩＋pose-bust下端、本人の顔・顎下アンカーで隣人骨格への飛び移りを防止)
   if (mode === 'busttop') {
+    const refFace = parts.faceBox || parts.reidFaceBox || null
+    const faceW = refFace ? Math.max(0.03, refFace.x2 - refFace.x1) : 0
+    const faceH = refFace ? Math.max(0.03, refFace.y2 - refFace.y1) : 0
+    const yawRatio = Number.isFinite(parts.faceYawRatio) ? parts.faceYawRatio : 0
+    // 顔の向き（両目中点→鼻先のズレ）を控えめに反映した顎下アンカー座標
+    const chinX = refFace ? ((refFace.x1 + refFace.x2) * 0.5 + yawRatio * faceW * 0.35) : null
+    const chinY = refFace ? refFace.y2 : null
+
     const poseBust = computePoseBustBox(lSh, rSh, lHip, rHip, nose, cupMul)
-    if (poseBust) {
+    const isPoseAlignedToFace = Boolean(poseBust && (
+      !refFace || (
+        Math.abs(poseBust.shMidX - chinX) <= Math.max(faceW * 1.4, poseBust.shW * 0.65) &&
+        poseBust.shMidY >= chinY - faceH * 0.35 &&
+        poseBust.shMidY <= chinY + Math.max(faceH * 1.8, poseBust.shW * 1.1)
+      )
+    ))
+
+    if (poseBust && isPoseAlignedToFace) {
       const { shW, shMidX, shMidY } = poseBust
       const pts = [lSh, rSh]
       const hasAlignedNose = Boolean(nose && Math.abs(nose.x - shMidX) <= shW * 0.90 && nose.y <= shMidY + shW * 0.35)
       if (hasAlignedNose) {
         pts.push(nose)
         pts.push({ x: nose.x, y: Math.max(0.01, nose.y - shW * 0.48) })
+      } else if (refFace) {
+        pts.push({ x: refFace.x1, y: refFace.y1 }, { x: refFace.x2, y: refFace.y2 })
       }
       if (lEye && Math.abs(lEye.x - shMidX) <= shW * 0.90) pts.push(lEye)
       if (rEye && Math.abs(rEye.x - shMidX) <= shW * 0.90) pts.push(rEye)
@@ -309,6 +327,19 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
       const b = boundingBoxOfPoints(pts, 0.14, 0.10)
       if (b) return { ...b, source: 'pose-busttop', isFallback: false }
     }
+
+    // 隣人の骨格が混入していた（または骨格未検出）場合は、本人認証済みの顔・顎下基準で安定化
+    if (refFace) {
+      const halfW = faceW * 1.35
+      const topY = Math.max(0.01, refFace.y1 - faceH * 0.25)
+      const bottomY = Math.min(0.99, Math.min(tb.y2, chinY + faceH * 1.65 * cupMul))
+      return {
+        ...clampBox(chinX - halfW, topY, chinX + halfW, bottomY),
+        source: 'face-busttop',
+        isFallback: false
+      }
+    }
+
     return { ...clampBox(tb.x1 + tw * 0.08, tb.y1, tb.x2 - tw * 0.08, tb.y1 + th * 0.50), source: 'box-busttop-fallback', isFallback: true }
   }
 

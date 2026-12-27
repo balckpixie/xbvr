@@ -3907,6 +3907,22 @@ export default {
         if (this.panePendingModeBoost) this.panePendingModeBoost[pk] = 0;
       }
       const parts = this.getFreshPartsFromCache(cache, confirmed.id, nowMs, 2500);
+      if (mode === 'busttop' && !parts.faceBox) {
+        const tm = this.paneTargets && this.paneTargets[pk];
+        const stat = tm && tm.trackFaceStats && tm.trackFaceStats.get(confirmed.id);
+        if (stat && stat.faceBox && (nowMs - (stat.lastSeenAt || 0)) < 2500) {
+          parts.reidFaceBox = stat.faceBox;
+          if (Array.isArray(stat.landmarks) && stat.landmarks.length >= 3) {
+            const e0 = stat.landmarks[0];
+            const e1 = stat.landmarks[1];
+            const ns = stat.landmarks[2];
+            if (e0 && e1 && ns && Number.isFinite(e0.x) && Number.isFinite(e1.x) && Number.isFinite(ns.x)) {
+              const eyeSpan = Math.max(0.05, Math.abs(e1.x - e0.x));
+              parts.faceYawRatio = Math.max(-0.6, Math.min(0.6, (ns.x - (e0.x + e1.x) * 0.5) / eyeSpan));
+            }
+          }
+        }
+      }
       const region = computeFrameRegion(mode, confirmed, parts, { cupSize: this.actorCupSize });
       return region || this.buildFaceAnchoredRegion(pk, confirmed, nowMs);
     },
