@@ -3786,7 +3786,8 @@ export default {
           this.panePartEstimators = { left: new PartEstimator(), right: new PartEstimator() };
         }
         const est = this.panePartEstimators[pk];
-        const parts = await est.estimate(video, this.detExtractor, confirmed, mode, nowMs);
+        const viewCtx = (mode === 'bust' && this._bustViewSnaps && this._bustViewSnaps[pk]) ? this._bustViewSnaps[pk] : null;
+        const parts = await est.estimate(video, this.detExtractor, confirmed, mode, nowMs, viewCtx);
         if (this.isComponentDestroyed) return;
         const tDone = performance.now();
         if (!this.panePartCache) this.panePartCache = { left: null, right: null };
@@ -4017,6 +4018,44 @@ export default {
         ctx.restore();
       }
     },
+    captureBustViewSnapshots(totalW, totalH, leftW, rightX, rightW) {
+      if (!this.vr || !this.vr.renderer || !this.vr.renderer.domElement) return;
+      const now = performance.now();
+      if (this._lastBustViewSnapAt && now - this._lastBustViewSnapAt < 300) return;
+      const needL = this.paneTrackMode && this.paneTrackMode.left === 'bust';
+      const needR = this.doubleAngle && this.paneTrackMode && this.paneTrackMode.right === 'bust';
+      if (!needL && !needR) return;
+      this._lastBustViewSnapAt = now;
+      if (!this._bustViewCanvases) this._bustViewCanvases = {};
+      if (!this._bustViewSnaps) this._bustViewSnaps = { left: null, right: null };
+
+      const src = this.vr.renderer.domElement;
+      const snapPane = (pk, sx, sw, cam) => {
+        if (!cam || sw < 16 || totalH < 16) return;
+        let c = this._bustViewCanvases[pk];
+        if (!c) {
+          c = document.createElement('canvas');
+          c.width = 320;
+          c.height = 320;
+          this._bustViewCanvases[pk] = c;
+        }
+        const ctx = c.getContext('2d');
+        if (!ctx) return;
+        ctx.drawImage(src, sx, 0, sw, totalH, 0, 0, 320, 320);
+        // カメラ状態のスナップショット（非同期推論中の移動ズレを防止）
+        const camSnap = cam.clone();
+        camSnap.updateMatrixWorld();
+        this._bustViewSnaps[pk] = {
+          canvas: c,
+          camera: camSnap,
+          projectionMode: this.vrProjectionMode,
+          capturedAt: now
+        };
+      };
+
+      if (needL) snapPane('left', 0, leftW, this.vr.camera);
+      if (needR) snapPane('right', rightX, rightW, this.vr.cameraRight);
+    },
     drawDetOverlay(w, h, leftW, rightX, rightW) {
       const ov = this.$refs.detOverlayCanvas;
       if (!ov) return;
@@ -4229,6 +4268,7 @@ export default {
             this.vr.renderer.render(this.vr.scene, this.vr.cameraRight);
             this.vr.renderer.setScissorTest(false);
             if (this.isPersonDetEnabled) {
+              this.captureBustViewSnapshots(w, h, leftW, rightX, rightW);
               this.drawDetOverlay(w, h, leftW, rightX, rightW);
               this.runPersonDetectionStep(video);
             } else if (this.showDetMinimap) {
@@ -4244,6 +4284,7 @@ export default {
             }
             this.vr.renderer.render(this.vr.scene, this.vr.camera);
             if (this.isPersonDetEnabled) {
+              this.captureBustViewSnapshots(w, h, w, 0, 0);
               this.drawDetOverlay(w, h, w, 0, 0);
               this.runPersonDetectionStep(video);
             } else if (this.showDetMinimap) {

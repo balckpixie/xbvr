@@ -1,7 +1,64 @@
+import * as THREE from 'three'
 import { detectFacesWithYuNet, detectFacesWithYuNetBitmap } from '@/utils/yunetDetector'
 import { selectBestFaceDetection } from './targetManager'
 import { detectBodyByPose } from '@/utils/faceTracker'
 import { detectBestBust, detectBestVzone, detectBestBustAndVzone } from '@/utils/bustTracker'
+import { leftEyeImageToDirection, directionToLeftEyeImage } from './projectionMapper'
+
+const SPHERE_RADIUS = 1000
+
+function projectLeftEyeToView (pt, camera, projectionMode) {
+  if (!pt || !camera) return null
+  const dir = leftEyeImageToDirection(pt.x, pt.y, projectionMode)
+  const worldPt = dir.multiplyScalar(SPHERE_RADIUS)
+  const ndc = worldPt.project(camera)
+  if (!Number.isFinite(ndc.x) || !Number.isFinite(ndc.y) || ndc.z < -1 || ndc.z > 1) return null
+  const cx = (ndc.x + 1) * 0.5
+  const cy = (1 - ndc.y) * 0.5
+  if (cx < -0.15 || cx > 1.15 || cy < -0.15 || cy > 1.15) return null
+  return { cx: Math.max(0, Math.min(1, cx)), cy: Math.max(0, Math.min(1, cy)), rawX: cx, rawY: cy }
+}
+
+function unprojectViewPointToLeftEye (u, v, camera, projectionMode) {
+  const ndcX = u * 2 - 1
+  const ndcY = 1 - v * 2
+  const orig = camera.position
+  const rayDir = new THREE.Vector3(ndcX, ndcY, 0.5).unproject(camera).sub(orig).normalize()
+  // |orig + t * rayDir|^2 = R^2 の正の解 t を求める（距離ズーム時も厳密に球面交点を算出）
+  const b = 2 * orig.dot(rayDir)
+  const c = orig.lengthSq() - SPHERE_RADIUS * SPHERE_RADIUS
+  const disc = b * b - 4 * c
+  let hitDir
+  if (disc >= 0) {
+    const t = (-b + Math.sqrt(disc)) * 0.5
+    hitDir = t > 0 ? orig.clone().addScaledVector(rayDir, t).normalize() : rayDir
+  } else {
+    hitDir = rayDir
+  }
+  return directionToLeftEyeImage(hitDir, projectionMode)
+}
+
+function unprojectViewBustToLeftEye (localBust, camera, projectionMode) {
+  if (!localBust || !camera) return null
+  const lx1 = Math.max(0, localBust.cx - localBust.width * 0.5)
+  const ly1 = Math.max(0, localBust.cy - localBust.height * 0.5)
+  const lx2 = Math.min(1, localBust.cx + localBust.width * 0.5)
+  const ly2 = Math.min(1, localBust.cy + localBust.height * 0.5)
+  const pts = [
+    unprojectViewPointToLeftEye(lx1, ly1, camera, projectionMode),
+    unprojectViewPointToLeftEye(lx2, ly1, camera, projectionMode),
+    unprojectViewPointToLeftEye(lx1, ly2, camera, projectionMode),
+    unprojectViewPointToLeftEye(lx2, ly2, camera, projectionMode)
+  ]
+  if (pts.some(p => !p || !p.inBounds)) return null
+  return {
+    x1: Math.min(...pts.map(p => p.x)),
+    y1: Math.min(...pts.map(p => p.y)),
+    x2: Math.max(...pts.map(p => p.x)),
+    y2: Math.max(...pts.map(p => p.y)),
+    score: localBust.score || 0.5
+  }
+}
 
 /**
  * ROI 内正規化矩形 (cx, cy, width, height) を左眼元映像座標 (x1, y1, x2, y2) へ復元する。
@@ -91,9 +148,10 @@ export class PartEstimator {
    * @param {object} track - 確定済み Track (box: {x1,y1,x2,y2})
    * @param {'face'|'mouth'|'bust'|'vzone'|'torso'|'busttop'|'upper'|'body'} mode
    * @param {number} now
+   * @param {object | null} viewContext - ハイブリッドバスト追従用の歪みなし描画済みスナップショット { canvas, camera, projectionMode, capturedAt }
    * @returns {Promise<{ faceBox?: object, faceKeypoints?: Array, poseLandmarks?: Array, bustBox?: object, vzoneBox?: object }>}
    */
-  async estimate (video, extractor, track, mode, now) {
+  async estimate (video, extractor, track, mode, now, viewContext = null) {
     if (!video || !extractor || !track || !track.box) return {}
 
     if (this.lastTargetTrackId !== track.id) {
@@ -264,45 +322,97 @@ export class PartEstimator {
           // ignore transient ONNX errors
         }
       } else if (needBustOnnx) {
-        // バスト単独時は胸専用サブ ROI（非同期 ImageBitmap で 8K 動画の同期リードバックを回避）で 1 回だけ高精度検出
-        let chestCanvas = null
-        let chestRect = null
-        if (typeof extractor.extractLeftEyeRoiBitmap === 'function') {
-          const bmpRes = await extractor.extractLeftEyeRoiBitmap(video, chestSubBox, 0.03, 384)
-          if (bmpRes && bmpRes.bitmap) {
-            if (!this._chestCanvas) {
-              this._chestCanvas = document.createElement('canvas')
-              this._chestCtx = this._chestCanvas.getContext('2d')
+        // ハイブリッドバスト追従: 対象が現在の歪みなしVR描画ビュー内にいる場合は、旧Player同様に描画済み平面画像へ ONNX を適用
+        let usedHybridView = false
+        if (
+          mode === 'bust' &&
+          viewContext &&
+          viewContext.canvas &&
+          viewContext.camera &&
+          (now - (viewContext.capturedAt || 0)) < 600
+        ) {
+          const pm = viewContext.projectionMode || '180_sbs'
+          const prefInView = projectLeftEyeToView(preferredBustCenter, viewContext.camera, pm)
+          if (prefInView && prefInView.rawX >= 0.06 && prefInView.rawX <= 0.94 && prefInView.rawY >= 0.06 && prefInView.rawY <= 0.94) {
+            usedHybridView = true
+            try {
+              const lastInView = cachedBustCenter ? projectLeftEyeToView(cachedBustCenter, viewContext.camera, pm) : null
+              const bView = await detectBestBust(viewContext.canvas, lastInView, null, prefInView)
+              if (bView) {
+                const unproj = unprojectViewBustToLeftEye(bView, viewContext.camera, pm)
+                if (unproj) {
+                  let restored = unproj
+                  if (Array.isArray(out.poseLandmarks)) {
+                    const lSh = out.poseLandmarks[11]
+                    const rSh = out.poseLandmarks[12]
+                    if (lSh && rSh && (lSh.visibility || 0) >= 0.25 && (rSh.visibility || 0) >= 0.25) {
+                      const shSpanX = Math.abs(rSh.x - lSh.x)
+                      const shMidX = (lSh.x + rSh.x) * 0.5
+                      const bw = restored.x2 - restored.x1
+                      const bcx = (restored.x1 + restored.x2) * 0.5
+                      if (shSpanX >= 0.06 && bw < shSpanX * 0.95 && Math.abs(bcx - shMidX) > shSpanX * 0.16) {
+                        const halfSpan = Math.min(shSpanX * 0.75, Math.max(Math.abs(restored.x1 - shMidX), Math.abs(restored.x2 - shMidX)))
+                        if (halfSpan > bw * 0.55) {
+                          restored = {
+                            ...restored,
+                            x1: Math.max(0, shMidX - halfSpan),
+                            x2: Math.min(1, shMidX + halfSpan)
+                          }
+                        }
+                      }
+                    }
+                  }
+                  this.cachedBust = smoothPartBox(this.cachedBust, restored, now - this.cachedBustAt)
+                  this.cachedBustAt = now
+                }
+              }
+            } catch (e) {
+              // ignore transient ONNX errors
             }
-            if (this._chestCanvas.width !== bmpRes.outW || this._chestCanvas.height !== bmpRes.outH) {
-              this._chestCanvas.width = bmpRes.outW
-              this._chestCanvas.height = bmpRes.outH
-            }
-            if (this._chestCtx) {
-              this._chestCtx.drawImage(bmpRes.bitmap, 0, 0, bmpRes.outW, bmpRes.outH)
-              chestCanvas = this._chestCanvas
-              chestRect = bmpRes.roiBox
-            }
-            try { bmpRes.bitmap.close() } catch (e) {}
           }
         }
-        if (!chestCanvas) {
-          const chestRoi = extractor.extractLeftEyeRoi(video, chestSubBox, 0.03, 384)
-          if (chestRoi) {
-            chestCanvas = chestRoi.canvas
-            chestRect = chestRoi.rect
-          }
-        }
-        if (chestCanvas && chestRect) {
-          try {
-            const lastInChest = toRoiPoint(cachedBustCenter, chestRect)
-            const prefInChest = toRoiPoint(preferredBustCenter, chestRect)
-            const bSub = await detectBestBust(chestCanvas, lastInChest, null, prefInChest)
-            if (bSub) {
-              updateBustCache(bSub, chestRect)
+
+        if (!usedHybridView) {
+          // 対象がまだ視野外にある場合のみ、非同期 ImageBitmap の胸サブ ROI で 1 回だけ検出してカメラを誘導
+          let chestCanvas = null
+          let chestRect = null
+          if (typeof extractor.extractLeftEyeRoiBitmap === 'function') {
+            const bmpRes = await extractor.extractLeftEyeRoiBitmap(video, chestSubBox, 0.03, 384)
+            if (bmpRes && bmpRes.bitmap) {
+              if (!this._chestCanvas) {
+                this._chestCanvas = document.createElement('canvas')
+                this._chestCtx = this._chestCanvas.getContext('2d')
+              }
+              if (this._chestCanvas.width !== bmpRes.outW || this._chestCanvas.height !== bmpRes.outH) {
+                this._chestCanvas.width = bmpRes.outW
+                this._chestCanvas.height = bmpRes.outH
+              }
+              if (this._chestCtx) {
+                this._chestCtx.drawImage(bmpRes.bitmap, 0, 0, bmpRes.outW, bmpRes.outH)
+                chestCanvas = this._chestCanvas
+                chestRect = bmpRes.roiBox
+              }
+              try { bmpRes.bitmap.close() } catch (e) {}
             }
-          } catch (e) {
-            // ignore
+          }
+          if (!chestCanvas) {
+            const chestRoi = extractor.extractLeftEyeRoi(video, chestSubBox, 0.03, 384)
+            if (chestRoi) {
+              chestCanvas = chestRoi.canvas
+              chestRect = chestRoi.rect
+            }
+          }
+          if (chestCanvas && chestRect) {
+            try {
+              const lastInChest = toRoiPoint(cachedBustCenter, chestRect)
+              const prefInChest = toRoiPoint(preferredBustCenter, chestRect)
+              const bSub = await detectBestBust(chestCanvas, lastInChest, null, prefInChest)
+              if (bSub) {
+                updateBustCache(bSub, chestRect)
+              }
+            } catch (e) {
+              // ignore
+            }
           }
         }
       } else if (needVzoneOnnx) {
