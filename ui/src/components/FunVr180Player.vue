@@ -127,7 +127,7 @@
                   'is-stale': opt.isStale
                 }"
                 :title="opt.isStale ? '未検出（一時保持中）' : (opt.isLocked || opt.isCastMatched ? '追従中' : (opt.isReconfirming ? '再確認中' : '検出中'))"
-                @mouseenter="showFunPersonPreview($event, opt.dataUrl, formatFunTrackPreviewLabel(opt))"
+                @mouseenter="showFunTrackPreview($event, opt)"
                 @mouseleave="funPersonPreview = null"
                 @click.stop="selectFunTrackById(opt.trackId)"
               >
@@ -371,7 +371,27 @@
           :alt="funPersonPreview.label"
           @error="$event.target.src = '/ui/images/blank_female_profile.png'"
         />
-        <div class="fun-person-preview-label">{{ funPersonPreview.label }}</div>
+        <template v-if="funPersonPreview.meta">
+          <div class="fun-preview-head">
+            <span class="fun-preview-badge" :class="`is-${funPersonPreview.meta.tone}`">{{ funPersonPreview.meta.status }}</span>
+            <span class="fun-preview-id">ID#{{ funPersonPreview.meta.trackId }}</span>
+          </div>
+          <div v-if="funPersonPreview.meta.hasStats" class="fun-preview-stats">
+            <div class="fun-preview-stat-row">
+              <span>類似度</span>
+              <span class="fun-preview-stat-val">{{ funPersonPreview.meta.emaText }}</span>
+            </div>
+            <div v-if="funPersonPreview.meta.rawText" class="fun-preview-stat-row">
+              <span>直近値</span>
+              <span class="fun-preview-stat-val">{{ funPersonPreview.meta.rawText }}</span>
+            </div>
+            <div v-if="funPersonPreview.meta.frontText" class="fun-preview-stat-row">
+              <span>正面度</span>
+              <span class="fun-preview-stat-val">{{ funPersonPreview.meta.frontText }}</span>
+            </div>
+          </div>
+        </template>
+        <div v-else class="fun-person-preview-label">{{ funPersonPreview.label }}</div>
       </div>
 
       <!-- Step 3: クリック選択で複数Boxが重なった場合の候補ピッカー -->
@@ -3126,14 +3146,51 @@ export default {
       }
       return `${opt.isLocked ? '追従中' : '候補'} ID#${opt.trackId}`;
     },
+    showFunTrackPreview(ev, opt) {
+      if (!ev || !ev.currentTarget || !opt || !opt.dataUrl) return;
+      const rect = ev.currentTarget.getBoundingClientRect();
+      const previewW = 160;
+      let left = rect.left + rect.width * 0.5 - previewW * 0.5;
+      left = Math.max(8, Math.min(window.innerWidth - previewW - 8, left));
+      const top = rect.bottom + 10;
+      let status = '検出中';
+      let tone = 'detected';
+      if (opt.isStale) {
+        status = '未検出 (保持)';
+        tone = 'stale';
+      } else if (opt.isCastMatched || opt.isLocked) {
+        status = '追従中';
+        tone = 'tracking';
+      } else if (opt.isReconfirming) {
+        status = '再確認中';
+        tone = 'reconfirming';
+      }
+      const hasStats = this.activePaneHasRefs || opt.similarity != null;
+      const meta = {
+        status,
+        tone,
+        trackId: opt.trackId,
+        hasStats,
+        emaText: opt.similarity != null ? `${Math.round(opt.similarity * 100)}%` : '--%',
+        rawText: opt.rawSimilarity != null ? `${Math.round(opt.rawSimilarity * 100)}%` : '',
+        frontText: opt.frontality != null ? `${Math.round(opt.frontality * 100)}%` : ''
+      };
+      this.funPersonPreview = {
+        src: opt.dataUrl,
+        label: `${status} ID#${opt.trackId}`,
+        meta,
+        left,
+        top
+      };
+    },
     showFunPersonPreview(ev, src, label) {
       if (!ev || !ev.currentTarget || !src) return;
       const rect = ev.currentTarget.getBoundingClientRect();
-      const previewW = 148;
+      const previewW = 160;
       let left = rect.left + rect.width * 0.5 - previewW * 0.5;
       left = Math.max(8, Math.min(window.innerWidth - previewW - 8, left));
-      const top = rect.bottom + (this.activePaneHasRefs ? 20 : 8);
-      this.funPersonPreview = { src, label: label || '', left, top };
+      const top = rect.bottom + 10;
+      this.funPersonPreview = { src, label: label || '', meta: null, left, top };
     },
     syncFunTrackingUi() {
       if (!this.paneTargets) return;
@@ -5599,15 +5656,60 @@ export default {
 .fun-person-preview {
   position: fixed;
   z-index: 1600;
-  width: 148px;
+  width: 160px;
   padding: 6px;
   border-radius: 10px;
   background: rgba(15, 23, 42, 0.96);
-  border: 1px solid rgba(129, 140, 248, 0.7);
+  border: 1px solid rgba(129, 140, 248, 0.6);
   box-shadow: 0 12px 28px rgba(0, 0, 0, 0.65);
   pointer-events: none;
 }
-.fun-person-preview img { display: block; width: 100%; height: 136px; object-fit: cover; object-position: center top; border-radius: 7px; }
+.fun-person-preview img { display: block; width: 100%; height: 140px; object-fit: cover; object-position: center top; border-radius: 7px; }
+.fun-preview-head {
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.fun-preview-badge {
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+.fun-preview-badge.is-tracking { background: rgba(34, 211, 238, 0.2); color: #22d3ee; border: 1px solid rgba(34, 211, 238, 0.5); }
+.fun-preview-badge.is-reconfirming { background: rgba(245, 158, 11, 0.2); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.5); }
+.fun-preview-badge.is-detected { background: rgba(74, 222, 128, 0.16); color: #4ade80; border: 1px solid rgba(74, 222, 128, 0.45); }
+.fun-preview-badge.is-stale { background: rgba(239, 68, 68, 0.18); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.5); }
+.fun-preview-id {
+  font-size: 10px;
+  font-weight: 700;
+  color: #cbd5e1;
+  font-variant-numeric: tabular-nums;
+}
+.fun-preview-stats {
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px solid rgba(148, 163, 184, 0.2);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.fun-preview-stat-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: #94a3b8;
+  line-height: 1.2;
+}
+.fun-preview-stat-val {
+  color: #f8fafc;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
 .fun-person-preview-label {
   margin-top: 4px;
   font-size: 11px;
