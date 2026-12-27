@@ -64,6 +64,38 @@ function applyDownwardPitchShift (box, baseShiftRatio = 0.04) {
   return clampBox(box.x1, box.y1 + shiftDown, box.x2, box.y2 + shiftDown)
 }
 
+function estimateForwardLean (lSh, rSh, lHip, rHip, nose, shW) {
+  if (!lSh || !rSh || !Number.isFinite(shW) || shW < 0.04) return 0
+  const shMidY = (lSh.y + rSh.y) * 0.5
+  const shZ = ((lSh.z != null ? lSh.z : 0) + (rSh.z != null ? rSh.z : 0)) * 0.5
+
+  if (lHip && rHip) {
+    const shMidX = (lSh.x + rSh.x) * 0.5
+    const hx = (lHip.x + rHip.x) * 0.5
+    const hy = (lHip.y + rHip.y) * 0.5
+    const hipZ = ((lHip.z != null ? lHip.z : 0) + (rHip.z != null ? rHip.z : 0)) * 0.5
+    const dz = hipZ - shZ
+    const torso2d = Math.hypot(hx - shMidX, hy - shMidY)
+    const torsoToSh = torso2d / Math.max(1e-4, shW)
+    if (dz > 0 && torsoToSh < 1.38) {
+      const leanAngleDeg = (Math.atan2(dz, Math.max(1e-4, torso2d)) * 180) / Math.PI
+      if (leanAngleDeg >= 45) {
+        return Math.max(0, Math.min(1, (leanAngleDeg - 45) / 30))
+      }
+    }
+  }
+  if (nose) {
+    const headHeightNorm = (shMidY - nose.y) / shW
+    const headForwardZ = (shZ - (nose.z != null ? nose.z : shZ)) / Math.max(0.08, shW)
+    if (headHeightNorm <= 0.16 && headForwardZ >= 0.28) {
+      const dropPart = Math.max(0, Math.min(1, (0.16 - headHeightNorm) / 0.30))
+      const zPart = Math.max(0, Math.min(1, (headForwardZ - 0.28) / 0.45))
+      return Math.min(1, dropPart * 0.5 + zPart * 0.5)
+    }
+  }
+  return 0
+}
+
 /**
  * FramingController:
  * 確定した Track Box と PartEstimator の結果から、8 モード別の左眼元映像領域 (FrameRegion) を算出する。
@@ -134,18 +166,22 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
 
   // 3. バスト (bust)
   if (mode === 'bust') {
+    const shWForLean = (lSh && rSh) ? Math.max(0.06, Math.hypot(rSh.x - lSh.x, rSh.y - lSh.y)) : 0
+    const forwardLean = estimateForwardLean(lSh, rSh, lHip, rHip, nose, shWForLean)
     if (parts.bustBox) {
       const bb = parts.bustBox
       const bh = Math.max(0.03, bb.y2 - bb.y1)
-      // ONNXバスト枠は上側（デコルテ寄り）を広めに含むため、高さを維持したまま少し下方へ寄せて乳首ラインを中央に合わせる
-      const shiftY = bh * 0.14
+      // ONNXバスト枠は上側を広めに含むため少し下方へ寄せ、さらに前かがみ時は重力の垂れ下がり（＋カップ補正）を下方向に加算
+      const leanShiftY = bh * (0.22 * forwardLean * cupMul)
+      const shiftY = bh * 0.14 + leanShiftY
       return { ...clampBox(bb.x1, bb.y1 + shiftY, bb.x2, bb.y2 + shiftY), source: 'onnx-bust', isFallback: false }
     }
     if (lSh && rSh) {
       const shMidX = (lSh.x + rSh.x) * 0.5
       const shMidY = (lSh.y + rSh.y) * 0.5
-      const shW = Math.max(0.06, Math.hypot(rSh.x - lSh.x, rSh.y - lSh.y))
-      const cy = shMidY + shW * 0.54 * cupMul
+      const shW = shWForLean
+      const leanBoost = shW * (0.20 * forwardLean * cupMul)
+      const cy = shMidY + shW * 0.54 * cupMul + leanBoost
       const halfW = shW * 0.58
       const halfH = shW * 0.38 * cupMul
       return { ...clampBox(shMidX - halfW, cy - halfH, shMidX + halfW, cy + halfH), source: 'pose-bust', isFallback: false }
