@@ -183,8 +183,29 @@ export class PartEstimator {
       this.lastOnnxAt = now
       const vzoneOpts = { allowBackView: true }
       const updateBustCache = (localBust, rect) => {
-        const restored = restoreBoxFromRoi(localBust, rect)
+        let restored = restoreBoxFromRoi(localBust, rect)
         if (!restored) return
+        // 片胸のみ検出されて中心が肩の中央からずれている場合、両肩の中線を基準に対称補完して両胸中央を捉える
+        if (Array.isArray(out.poseLandmarks)) {
+          const lSh = out.poseLandmarks[11]
+          const rSh = out.poseLandmarks[12]
+          if (lSh && rSh && (lSh.visibility || 0) >= 0.25 && (rSh.visibility || 0) >= 0.25) {
+            const shSpanX = Math.abs(rSh.x - lSh.x)
+            const shMidX = (lSh.x + rSh.x) * 0.5
+            const bw = restored.x2 - restored.x1
+            const bcx = (restored.x1 + restored.x2) * 0.5
+            if (shSpanX >= 0.06 && bw < shSpanX * 0.95 && Math.abs(bcx - shMidX) > shSpanX * 0.16) {
+              const halfSpan = Math.min(shSpanX * 0.75, Math.max(Math.abs(restored.x1 - shMidX), Math.abs(restored.x2 - shMidX)))
+              if (halfSpan > bw * 0.55) {
+                restored = {
+                  ...restored,
+                  x1: Math.max(0, shMidX - halfSpan),
+                  x2: Math.min(1, shMidX + halfSpan)
+                }
+              }
+            }
+          }
+        }
         this.cachedBust = smoothPartBox(this.cachedBust, restored, now - this.cachedBustAt)
         this.cachedBustAt = now
       }
