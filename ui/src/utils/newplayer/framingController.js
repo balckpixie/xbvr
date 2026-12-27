@@ -96,6 +96,25 @@ function estimateForwardLean (lSh, rSh, lHip, rHip, nose, shW) {
   return 0
 }
 
+function computePoseBustBox (lSh, rSh, lHip, rHip, nose, cupMul) {
+  if (!lSh || !rSh) return null
+  const shMidX = (lSh.x + rSh.x) * 0.5
+  const shMidY = (lSh.y + rSh.y) * 0.5
+  const shW = Math.max(0.06, Math.hypot(rSh.x - lSh.x, rSh.y - lSh.y))
+  const forwardLean = estimateForwardLean(lSh, rSh, lHip, rHip, nose, shW)
+  const leanBoost = shW * (0.20 * forwardLean * cupMul)
+  const cy = shMidY + shW * 0.54 * cupMul + leanBoost
+  const halfW = shW * 0.58
+  const halfH = shW * 0.38 * cupMul
+  return {
+    ...clampBox(shMidX - halfW, cy - halfH, shMidX + halfW, cy + halfH),
+    shW,
+    shMidX,
+    shMidY,
+    forwardLean
+  }
+}
+
 /**
  * FramingController:
  * 確定した Track Box と PartEstimator の結果から、8 モード別の左眼元映像領域 (FrameRegion) を算出する。
@@ -176,15 +195,16 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
       const shiftY = bh * 0.14 + leanShiftY
       return { ...clampBox(bb.x1, bb.y1 + shiftY, bb.x2, bb.y2 + shiftY), source: 'onnx-bust', isFallback: false }
     }
-    if (lSh && rSh) {
-      const shMidX = (lSh.x + rSh.x) * 0.5
-      const shMidY = (lSh.y + rSh.y) * 0.5
-      const shW = shWForLean
-      const leanBoost = shW * (0.20 * forwardLean * cupMul)
-      const cy = shMidY + shW * 0.54 * cupMul + leanBoost
-      const halfW = shW * 0.58
-      const halfH = shW * 0.38 * cupMul
-      return { ...clampBox(shMidX - halfW, cy - halfH, shMidX + halfW, cy + halfH), source: 'pose-bust', isFallback: false }
+    const poseBust = computePoseBustBox(lSh, rSh, lHip, rHip, nose, cupMul)
+    if (poseBust) {
+      return {
+        x1: poseBust.x1,
+        y1: poseBust.y1,
+        x2: poseBust.x2,
+        y2: poseBust.y2,
+        source: 'pose-bust',
+        isFallback: false
+      }
     }
     return { ...clampBox(tb.x1 + tw * 0.15, tb.y1 + th * 0.26, tb.x2 - tw * 0.15, tb.y1 + th * 0.52), source: 'box-bust-fallback', isFallback: true }
   }
@@ -271,65 +291,24 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
     return { ...clampBox(tb.x1 + tw * 0.1, tb.y1 + th * 0.25, tb.x2 - tw * 0.1, tb.y1 + th * 0.76), source: 'box-torso-fallback', isFallback: true }
   }
 
-  // 6. バストトップ / バストアップ (busttop)
+  // 6. バストトップ / バストアップ (busttop: 頭部＋肩＋pose-bust下端で安定化)
   if (mode === 'busttop') {
-    const rawBb = parts.bustBox || null
-    const shMidX = (lSh && rSh) ? (lSh.x + rSh.x) * 0.5 : null
-    const shMidY = (lSh && rSh) ? (lSh.y + rSh.y) * 0.5 : null
-    const shW = (lSh && rSh) ? Math.max(0.06, Math.hypot(rSh.x - lSh.x, rSh.y - lSh.y)) : 0
-
-    // バストONNX結果が認識領域の下端に落ちた誤検出でないか（上下位置）を検証
-    const isBustVerticallyValid = Boolean(rawBb && (
-      (lSh && rSh)
-        ? (((rawBb.y1 + rawBb.y2) * 0.5) >= shMidY - shW * 0.15 && ((rawBb.y1 + rawBb.y2) * 0.5) <= shMidY + shW * 1.15 * cupMul)
-        : (((rawBb.y1 + rawBb.y2) * 0.5) >= tb.y1 + th * 0.08 && ((rawBb.y1 + rawBb.y2) * 0.5) <= tb.y1 + th * 0.72)
-    ))
-    const bb = isBustVerticallyValid ? rawBb : null
-    const bcx = bb ? (bb.x1 + bb.x2) * 0.5 : null
-    const bw = bb ? Math.max(0.05, bb.x2 - bb.x1) : 0
-    const bh = bb ? Math.max(0.04, bb.y2 - bb.y1) : 0
-
-    // バストONNX結果がある場合、骨格（隣人に飛び移った可能性あり）の水平ズレをチェックして本人側を優先
-    const hasAlignedShoulders = Boolean(
-      lSh && rSh && (!bb || Math.abs(shMidX - bcx) <= Math.max(bw, shW) * 0.65)
-    )
-    // 肩が有効なときは鼻を肩基準で判定し、bbの横ズレで頭部が丸ごと欠落（中心が下へ落下）するのを防ぐ
-    const hasAlignedNose = Boolean(
-      nose && (
-        hasAlignedShoulders
-          ? (Math.abs(nose.x - shMidX) <= shW * 0.90 && nose.y <= shMidY + shW * 0.35)
-          : (!bb || Math.abs(nose.x - bcx) <= Math.max(bw, tw * 0.45) * 0.75)
-      )
-    )
-
-    if (bb && !hasAlignedShoulders) {
-      const topY = hasAlignedNose
-        ? Math.max(0.01, nose.y - bh * 0.65)
-        : Math.max(tb.y1, bb.y1 - bh * 1.45)
-      const pts = [
-        { x: bb.x1, y: topY },
-        { x: bb.x2, y: Math.min(tb.y2, bb.y2) }
-      ]
-      const b = boundingBoxOfPoints(pts, 0.14, 0.08)
-      if (b) return { ...b, source: 'onnx-busttop', isFallback: false }
-    }
-
-    const pts = []
-    if (hasAlignedNose) pts.push(nose)
-    if (hasAlignedShoulders) {
-      pts.push(lSh, rSh)
+    const poseBust = computePoseBustBox(lSh, rSh, lHip, rHip, nose, cupMul)
+    if (poseBust) {
+      const { shW, shMidX, shMidY } = poseBust
+      const pts = [lSh, rSh]
+      const hasAlignedNose = Boolean(nose && Math.abs(nose.x - shMidX) <= shW * 0.90 && nose.y <= shMidY + shW * 0.35)
+      if (hasAlignedNose) {
+        pts.push(nose)
+        pts.push({ x: nose.x, y: Math.max(0.01, nose.y - shW * 0.48) })
+      }
       if (lEye && Math.abs(lEye.x - shMidX) <= shW * 0.90) pts.push(lEye)
       if (rEye && Math.abs(rEye.x - shMidX) <= shW * 0.90) pts.push(rEye)
-      const maxBottomY = Math.min(0.99, Math.min(tb.y2, shMidY + shW * 1.15 * cupMul))
-      const baseBottomY = shMidY + shW * 0.78 * cupMul
-      const clampedBbY2 = bb ? Math.min(maxBottomY, bb.y2) : baseBottomY
-      const bottomY = bb ? Math.min(maxBottomY, Math.max(clampedBbY2, shMidY + shW * 0.75 * cupMul)) : Math.min(maxBottomY, baseBottomY)
-      pts.push({ x: lSh.x, y: bottomY }, { x: rSh.x, y: bottomY })
-      if (bb) pts.push({ x: bb.x1, y: clampedBbY2 }, { x: bb.x2, y: clampedBbY2 })
-      if (hasAlignedNose) pts.push({ x: nose.x, y: Math.max(0.01, nose.y - shW * 0.48) })
+      const bottomY = Math.min(0.99, Math.min(tb.y2, poseBust.y2))
+      pts.push({ x: poseBust.x1, y: bottomY }, { x: poseBust.x2, y: bottomY })
+      const b = boundingBoxOfPoints(pts, 0.14, 0.10)
+      if (b) return { ...b, source: 'pose-busttop', isFallback: false }
     }
-    const b = boundingBoxOfPoints(pts, 0.14, 0.10)
-    if (b) return { ...b, source: bb ? 'onnx-pose-busttop' : 'pose-busttop', isFallback: false }
     return { ...clampBox(tb.x1 + tw * 0.08, tb.y1, tb.x2 - tw * 0.08, tb.y1 + th * 0.50), source: 'box-busttop-fallback', isFallback: true }
   }
 

@@ -162,7 +162,7 @@ export class PartEstimator {
     const out = {}
     const needFace = mode === 'face' || mode === 'mouth'
     const needPose = mode === 'torso' || mode === 'busttop' || mode === 'upper' || mode === 'bust' || mode === 'vzone'
-    const needBustOnnx = mode === 'bust' || mode === 'busttop' || mode === 'torso'
+    const needBustOnnx = mode === 'bust' || mode === 'torso'
     const needVzoneOnnx = mode === 'vzone' || mode === 'torso' || mode === 'upper'
 
     // 全身モードは人物Box＋顔Xアンカーで十分高速・安定なため追加推論をスキップ
@@ -325,7 +325,7 @@ export class PartEstimator {
         // ハイブリッドバスト追従: 対象が現在の歪みなしVR描画ビュー内にいる場合は、旧Player同様に描画済み平面画像へ ONNX を適用
         let usedHybridView = false
         if (
-          (mode === 'bust' || mode === 'busttop') &&
+          mode === 'bust' &&
           viewContext &&
           viewContext.canvas &&
           viewContext.camera &&
@@ -347,7 +347,7 @@ export class PartEstimator {
                   const prefDist = Math.hypot(ucx - preferredBustCenter.x, ucy - preferredBustCenter.y)
                   const inTargetChestY = ucy >= tb0.y1 + th0 * 0.08 && ucy <= Math.min(1.0, tb0.y1 + th0 * 0.72)
                   const inTargetX = ucx >= tb0.x1 - tw0 * 0.12 && ucx <= tb0.x2 + tw0 * 0.12
-                  const maxPrefDist = mode === 'busttop' ? Math.max(tw0, th0) * 0.50 : Math.max(tw0, th0) * 0.65
+                  const maxPrefDist = Math.max(tw0, th0) * 0.65
                   if (inTargetChestY && inTargetX && prefDist <= maxPrefDist) {
                     let restored = unproj
                     if (Array.isArray(out.poseLandmarks)) {
