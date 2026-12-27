@@ -33,6 +33,60 @@ export function computeFaceFrontality (landmarks) {
   return Math.max(0.2, Math.min(1.0, 1.0 - yawPenalty - pitchPenalty))
 }
 
+function isPlausibleFaceDetection (det, rw, rh) {
+  if (!det || !det.boundingBox) return false
+  const b = det.boundingBox
+  const w = b.width
+  const h = b.height
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w < 8 || h < 8) return false
+  const aspect = w / h
+  // 極端に横長/縦長な領域（顔+バスト一体誤検出など）を除外
+  if (aspect < 0.50 || aspect > 1.55) return false
+  const score = det.categories && det.categories[0] ? det.categories[0].score : 0.5
+  // ほぼROI全体を占める低〜中信頼ボックス（バスト混入誤検出）を除外
+  if ((w / Math.max(1, rw) > 0.88 && h / Math.max(1, rh) > 0.88) && score < 0.65) {
+    return false
+  }
+  const kps = det.keypoints
+  if (Array.isArray(kps) && kps.length >= 4 && kps[0] && kps[1] && kps[2] && kps[3]) {
+    const e0 = kps[0]
+    const e1 = kps[1]
+    const nose = kps[2]
+    const mouth = kps[3]
+    const eyeDist = Math.hypot(e1.x - e0.x, e1.y - e0.y)
+    if (!Number.isFinite(eyeDist) || eyeDist < w * 0.16 || eyeDist > w * 0.82) return false
+    const eyeMidY = (e0.y + e1.y) * 0.5
+    // 目 → 鼻 → 口 の基本的な上下関係を検証
+    if (mouth.y <= eyeMidY + eyeDist * 0.16) return false
+    if (nose.y < eyeMidY - eyeDist * 0.12) return false
+    if (mouth.y < nose.y - eyeDist * 0.10) return false
+  }
+  return true
+}
+
+function selectBestFaceDetection (dets, rw, rh) {
+  let bestDet = null
+  let bestRank = -1
+  const roiArea = Math.max(1, rw * rh)
+  for (let d = 0; d < dets.length; d++) {
+    const det = dets[d]
+    if (!isPlausibleFaceDetection(det, rw, rh)) continue
+    const b = det.boundingBox
+    const score = det.categories && det.categories[0] ? det.categories[0].score : 0.45
+    const cy = (b.originY + b.height * 0.5) / Math.max(1, rh)
+    const areaRatio = Math.max(0, (b.width * b.height) / roiArea)
+    // 信頼度を主軸に、ROI上側（頭部側）の候補を優先（下側のバスト誤検出を抑制）
+    const upperWeight = 1.0 - Math.max(0, cy - 0.50) * 0.65
+    const sizeWeight = 0.85 + Math.min(0.15, areaRatio * 0.5)
+    const rank = score * Math.max(0.45, upperWeight) * sizeWeight
+    if (rank > bestRank) {
+      bestRank = rank
+      bestDet = det
+    }
+  }
+  return bestDet
+}
+
 /**
  * TargetManager (ペイン単位: left / right):
  * 対象選択（登録顔照合 / クリック選択 / 検出顔クリック）と
@@ -280,34 +334,26 @@ export class TargetManager {
         })
       }
       const tr = activeTracks[i]
-      // 人物 Box の上部 48% を頭部 ROI として高解像度クロップ
+      // 人物 Box の上部 44% を頭部 ROI として高解像度クロップ（胸元の誤検出混入を抑制）
       const headRegion = {
         x1: tr.box.x1,
         y1: tr.box.y1,
         x2: tr.box.x2,
-        y2: tr.box.y1 + (tr.box.y2 - tr.box.y1) * 0.52
+        y2: tr.box.y1 + (tr.box.y2 - tr.box.y1) * 0.44
       }
-      const roi = extractor.extractRectilinearRoi(video, headRegion, projectionMode, 0.15, 224) ||
-        extractor.extractLeftEyeRoi(video, headRegion, 0.15, 360)
+      const roi = extractor.extractRectilinearRoi(video, headRegion, projectionMode, 0.12, 224) ||
+        extractor.extractLeftEyeRoi(video, headRegion, 0.12, 360)
       if (!roi) continue
 
-      const dets = await detectFacesWithYuNet(roi.canvas, 0.38, 0.35)
+      const dets = await detectFacesWithYuNet(roi.canvas, 0.45, 0.35)
       if (!Array.isArray(dets) || dets.length === 0) continue
 
-      // 頭部 ROI 内で最大の顔を採用
-      let faceDet = dets[0]
-      let maxArea = 0
-      for (let d = 0; d < dets.length; d++) {
-        const b = dets[d].boundingBox
-        const area = b ? b.width * b.height : 0
-        if (area > maxArea) {
-          maxArea = area
-          faceDet = dets[d]
-        }
-      }
-      const b = faceDet.boundingBox
       const rw = roi.canvas.width
       const rh = roi.canvas.height
+      // 信頼度・上部優先・顔ランドマーク妥当性フィルタで本物の顔を選択
+      const faceDet = selectBestFaceDetection(dets, rw, rh)
+      if (!faceDet) continue
+      const b = faceDet.boundingBox
       const localCand = {
         cx: (b.originX + b.width * 0.5) / rw,
         cy: (b.originY + b.height * 0.5) / rh,
