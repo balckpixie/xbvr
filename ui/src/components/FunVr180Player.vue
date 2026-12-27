@@ -1904,29 +1904,35 @@ export default {
             float eyeU = vMapUv.x * 2.0;
             float edgeDist = min(eyeU, 1.0 - eyeU);
             float nv = (vMapUv.y - uLensMaskCy) / max(uLensMaskH, 0.15);
-            if (abs(nv) < 1.02 && edgeDist < uLensMaskW + 0.009) {
+            if (abs(nv) < 1.02 && edgeDist < uLensMaskW + 0.010) {
               // 動画からフィット済みの半円弧 validDist(v) に沿って境界を処理し、有効映像側のぼかし幅を最小限に抑える
               float invH = 1.0 / max(uLensMaskH, 0.15);
               float validDist = uLensMaskW * sqrt(max(0.0, 1.0 - nv * nv));
-              float rimMargin = 0.0012;
-              float feather = 0.0045;
+              float rimMargin = 0.0010;
+              float feather = 0.0055;
               if (edgeDist < validDist + rimMargin + feather) {
                 float dirSign = (eyeU < 0.5) ? 1.0 : -1.0;
                 float borderEyeU = (eyeU < 0.5) ? 0.0002 : 0.9998;
-                float fillAlpha = 1.0 - smoothstep(validDist + rimMargin, validDist + rimMargin + feather, edgeDist);
+                // 境界の傾き不連続を抑える滑らかなフェザリング（有効映像側への侵入は最小限）
+                float aLinear = 1.0 - smoothstep(validDist + rimMargin, validDist + rimMargin + feather, edgeDist);
+                float fillAlpha = aLinear * aLinear * (3.0 - 2.0 * aLinear);
                 float depthRatio = clamp((validDist - edgeDist) / max(validDist, 0.01), 0.0, 1.0);
-                // 境界直後はほぼ元の鮮明さを保ち（色段差を回避）、マスク奥側だけ滑らかにぼかす
-                float blurT = smoothstep(0.0, 0.65, depthRatio);
-                float edgeGap = mix(0.0022, 0.0050, blurT);
-                float radiusU = mix(0.0015, 0.016, blurT);
-                float radiusV = mix(0.0030, 0.042, blurT);
+                // 境界直後は元色を忠実に維持しつつ、奥側へ向けて上下方向を強めに2Dガウスぼかしして横縞を解消
+                float blurT = smoothstep(0.0, 0.85, depthRatio);
+                float blurV = pow(blurT, 1.12);
+                float edgeGap = mix(0.0020, 0.0080, blurT);
+                float radiusU = mix(0.0025, 0.075, blurT);
+                float radiusV = mix(0.0120, 0.135, blurV);
+                // ピクセルごとにディスクを微回転させ、筋（バンディング）を細かい自然なボケ味へ分散
+                float pixHash = fract(sin(dot(floor(vMapUv * 2400.0), vec2(12.9898, 78.233))) * 43758.5453);
+                float rotAng = pixHash * 6.2831853 * smoothstep(0.04, 0.30, depthRatio);
                 vec3 accumColor = vec3(0.0);
                 float accumW = 0.0;
-                // 16点 黄金角ボーゲルディスク（各サンプル行ごとに半円弧 sValidDist へ追従して上下端の黒混入・斜め滲みを防止）
-                for (int k = 0; k < 16; k++) {
+                // 24点 回転ボーゲルディスクによる広範囲2D等方性ブラー（各行で半円弧 sValidDist へ追従）
+                for (int k = 0; k < 24; k++) {
                   float fk = float(k);
-                  float r = sqrt((fk + 0.5) / 16.0);
-                  float ang = fk * 2.39996323;
+                  float r = sqrt((fk + 0.5) / 24.0);
+                  float ang = fk * 2.39996323 + rotAng;
                   float dx = cos(ang) * r;
                   float dy = sin(ang) * r;
                   float sV = clamp(vMapUv.y + dy * radiusV, 0.005, 0.995);
@@ -1936,9 +1942,9 @@ export default {
                   float sEyeU = clamp(borderEyeU + dirSign * (sValidDist + edgeGap + uOffset), 0.005, 0.995);
                   vec3 sCol = texture2D(map, vec2(sEyeU * 0.5, sV)).rgb;
                   float sMax = max(sCol.r, max(sCol.g, sCol.b));
-                  // 境界付近は暗い実映像も尊重して明るさジャンプを抑え、奥側のみ黒マスク由来の画素を除外
-                  float validW = mix(smoothstep(0.010, 0.035, sMax), smoothstep(0.030, 0.070, sMax), blurT);
-                  float gaussW = exp(-2.2 * r * r);
+                  // 境界付近は暗い実映像も尊重して段差を抑え、奥側のみ黒マスク由来の画素を除外
+                  float validW = mix(smoothstep(0.008, 0.032, sMax), smoothstep(0.030, 0.075, sMax), blurT);
+                  float gaussW = exp(-1.55 * r * r);
                   float w = gaussW * max(0.002, validW);
                   // リニア近似（二乗平均）でハイライトの白浮き・ぎらつきを防止
                   accumColor += (sCol * sCol) * w;
@@ -1949,8 +1955,11 @@ export default {
                   // 境界直後は元色・彩度を忠実に維持し、マスク奥側に向けてごく穏やかに馴染ませる
                   float luma = dot(fillCol, vec3(0.299, 0.587, 0.114));
                   float centerEase = blurT * blurT;
-                  fillCol = mix(fillCol, vec3(luma), centerEase * 0.12);
-                  fillCol *= mix(1.0, 0.95, centerEase);
+                  fillCol = mix(fillCol, vec3(luma), centerEase * 0.10);
+                  fillCol *= mix(1.0, 0.97, centerEase);
+                  // 周囲の実写ノイズ感に馴染ませるための極薄モノクロ・フィルムグレイン（ぼかし部のみ）
+                  float grain = (pixHash - 0.5) * 0.024 * smoothstep(0.06, 0.55, depthRatio);
+                  fillCol = clamp(fillCol + vec3(grain), 0.0, 1.0);
                   gl_FragColor.rgb = mix(gl_FragColor.rgb, fillCol, fillAlpha);
                 }
               }
