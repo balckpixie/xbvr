@@ -119,6 +119,44 @@ function smoothPartBox (prevBox, nextBox, ageMs) {
   }
 }
 
+function smoothPoseLandmarks (prevLm, nextLm, ageMs) {
+  if (!Array.isArray(prevLm) || !Array.isArray(nextLm) || !Number.isFinite(ageMs) || ageMs > 1200) {
+    return nextLm
+  }
+  const pLH = prevLm[23]
+  const pRH = prevLm[24]
+  const nLH = nextLm[23]
+  const nRH = nextLm[24]
+  let alpha = 0.28
+  if (pLH && pRH && nLH && nRH && (pLH.visibility || 0) >= 0.2 && (pRH.visibility || 0) >= 0.2 && (nLH.visibility || 0) >= 0.2 && (nRH.visibility || 0) >= 0.2) {
+    const pHx = (pLH.x + pRH.x) * 0.5
+    const pHy = (pLH.y + pRH.y) * 0.5
+    const nHx = (nLH.x + nRH.x) * 0.5
+    const nHy = (nLH.y + nRH.y) * 0.5
+    const hw = Math.max(0.06, Math.hypot(pRH.x - pLH.x, pRH.y - pLH.y))
+    const hipJump = Math.hypot(nHx - pHx, nHy - pHy)
+    if (ageMs < 900 && hipJump > hw * 0.65) {
+      // 単発の大きな飛び（誤検出・揺れ）を強く抑制
+      alpha = 0.14
+    } else if (hipJump <= hw * 0.18) {
+      // 微小なジッターを吸収して視点の細かい揺れを防止
+      alpha = 0.18
+    }
+  }
+  const len = Math.min(prevLm.length, nextLm.length)
+  return nextLm.map((n, i) => {
+    if (!n) return null
+    const p = i < len ? prevLm[i] : null
+    if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.y)) return n
+    return {
+      x: p.x + (n.x - p.x) * alpha,
+      y: p.y + (n.y - p.y) * alpha,
+      z: (p.z || 0) + ((n.z || 0) - (p.z || 0)) * alpha,
+      visibility: n.visibility != null ? n.visibility : 1
+    }
+  })
+}
+
 /**
  * PartEstimator:
  * 確定した対象 1 人の ROI のみに対して、現在の追従モードに必要な推定器だけを実行する。
@@ -131,6 +169,8 @@ export class PartEstimator {
     this.cachedBustAt = 0
     this.cachedVzone = null
     this.cachedVzoneAt = 0
+    this.cachedPose = null
+    this.cachedPoseAt = 0
     this.lastTargetTrackId = null
   }
 
@@ -139,6 +179,8 @@ export class PartEstimator {
     this.cachedBustAt = 0
     this.cachedVzone = null
     this.cachedVzoneAt = 0
+    this.cachedPose = null
+    this.cachedPoseAt = 0
     this.lastOnnxAt = 0
   }
 
@@ -253,7 +295,11 @@ export class PartEstimator {
       try {
         const poseRes = await detectBodyByPose(bodyRoi.canvas, null)
         if (poseRes && Array.isArray(poseRes.landmarks) && poseRes.landmarks.length >= 25) {
-          out.poseLandmarks = restoreLandmarksFromRoi(poseRes.landmarks, bodyRoi.rect)
+          const restoredLm = restoreLandmarksFromRoi(poseRes.landmarks, bodyRoi.rect)
+          const smoothedLm = smoothPoseLandmarks(this.cachedPose, restoredLm, now - this.cachedPoseAt)
+          this.cachedPose = smoothedLm
+          this.cachedPoseAt = now
+          out.poseLandmarks = smoothedLm
         }
       } catch (e) {
         // ignore pose errors

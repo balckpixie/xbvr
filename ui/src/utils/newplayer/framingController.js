@@ -229,7 +229,7 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
       // 横向き・ひねり姿勢で腰幅が極端に縮んだ場合でも肩幅から安定下限を確保
       hw = Math.max(0.06, rawHw, shW * 0.65)
       // 開脚・またがり等の広幅姿勢で下端が下方向へ突き抜けないよう、人物枠高さでも上限を設ける
-      const downSpan = Math.min(hw * 0.65, th * 0.28)
+      const downSpan = Math.min(hw * 0.68, th * 0.30)
       let bottomY = Math.min(maxVzoneY, hy + downSpan)
       if (lKnee && rKnee) {
         const kneeMidY = (lKnee.y + rKnee.y) * 0.5
@@ -237,8 +237,9 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
           bottomY = Math.min(bottomY, Math.min(maxVzoneY, hy + (kneeMidY - hy) * 0.55))
         }
       }
-      const topY = Math.min(bottomY - 0.04, hy - Math.min(hw * 0.10, th * 0.08))
-      const halfW = Math.min(hw * 0.58, tw * 0.42)
+      // MediaPipeのlHip/rHipは下腹部寄りにあるため、上端を腰関節より下へ寄せて股間領域を中心に捉える
+      const topY = Math.min(bottomY - 0.04, hy + Math.min(hw * 0.14, th * 0.06))
+      const halfW = Math.min(hw * 0.56, tw * 0.42)
       poseBox = clampBox(hx - halfW, topY, hx + halfW, bottomY)
     }
 
@@ -255,8 +256,8 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
       )
       if (isAlignedToPose) {
         const vh = Math.max(0.04, vb.y2 - vb.y1)
-        const y1 = Math.min(maxVzoneY - 0.03, vb.y1 + vh * 0.05)
-        const y2 = Math.min(maxVzoneY, Math.max(y1 + 0.03, vb.y2 + vh * 0.08))
+        const y1 = Math.min(maxVzoneY - 0.03, vb.y1 + vh * 0.14)
+        const y2 = Math.min(maxVzoneY, Math.max(y1 + 0.03, vb.y2 + vh * 0.10))
         onnxBox = clampBox(vb.x1, y1, vb.x2, y2)
         onnxScore = vb.score != null ? vb.score : 0.45
         if (poseBox) {
