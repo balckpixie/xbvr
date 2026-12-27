@@ -211,8 +211,19 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
 
   // 4. Vゾーン (vzone)
   if (mode === 'vzone') {
-    if (parts.vzoneBox) {
-      const vb = parts.vzoneBox
+    const vb = parts.vzoneBox || null
+    let isVbValid = Boolean(vb && (vb.score == null || vb.score >= 0.28))
+    if (isVbValid && lHip && rHip) {
+      const vcx = (vb.x1 + vb.x2) * 0.5
+      const vcy = (vb.y1 + vb.y2) * 0.5
+      const hx = (lHip.x + rHip.x) * 0.5
+      const hy = (lHip.y + rHip.y) * 0.5
+      const hw = Math.max(0.06, Math.hypot(rHip.x - lHip.x, rHip.y - lHip.y))
+      if (Math.abs(vcx - hx) > hw * 1.15 || vcy < hy - hw * 0.45 || vcy > hy + hw * 1.45) {
+        isVbValid = false
+      }
+    }
+    if (isVbValid) {
       const vh = Math.max(0.04, vb.y2 - vb.y1)
       // 上端引き締め・下端拡張を中間値に調整し、Vゾーン中心に合わせる
       const y1 = vb.y1 + vh * 0.08

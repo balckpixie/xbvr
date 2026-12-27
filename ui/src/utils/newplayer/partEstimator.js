@@ -348,9 +348,29 @@ export class PartEstimator {
           }
         }
       }
+      const isPlausibleVzoneBox = (box) => {
+        if (!box) return false
+        if ((box.score != null ? box.score : 0.5) < 0.30) return false
+        const vcx = (box.x1 + box.x2) * 0.5
+        const vcy = (box.y1 + box.y2) * 0.5
+        if (vcy < tb0.y1 + th0 * 0.32 || vcy > Math.min(1.0, tb0.y2 + th0 * 0.08)) return false
+        if (vcx < tb0.x1 - tw0 * 0.12 || vcx > tb0.x2 + tw0 * 0.12) return false
+        if (Array.isArray(out.poseLandmarks)) {
+          const lHip = out.poseLandmarks[23]
+          const rHip = out.poseLandmarks[24]
+          if (lHip && rHip && (lHip.visibility || 0) >= 0.25 && (rHip.visibility || 0) >= 0.25) {
+            const hx = (lHip.x + rHip.x) * 0.5
+            const hy = (lHip.y + rHip.y) * 0.5
+            const hw = Math.max(0.06, Math.hypot(rHip.x - lHip.x, rHip.y - lHip.y))
+            if (Math.abs(vcx - hx) > hw * 1.15) return false
+            if (vcy < hy - hw * 0.45 || vcy > hy + hw * 1.45) return false
+          }
+        }
+        return true
+      }
       const updateVzoneCache = (localVzone, rect) => {
         const restored = restoreBoxFromRoi(localVzone, rect)
-        if (!restored) return
+        if (!restored || !isPlausibleVzoneBox(restored)) return
         this.cachedVzone = smoothPartBox(this.cachedVzone, restored, now - this.cachedVzoneAt)
         this.cachedVzoneAt = now
       }
@@ -491,13 +511,11 @@ export class PartEstimator {
               const vView = await detectBestVzone(viewContext.canvas, lastInView, null, prefInView, null, vzoneOpts)
               if (vView) {
                 const unproj = unprojectViewBustToLeftEye(vView, viewContext.camera, pm)
-                if (unproj) {
+                if (unproj && isPlausibleVzoneBox(unproj)) {
                   const ucx = (unproj.x1 + unproj.x2) * 0.5
                   const ucy = (unproj.y1 + unproj.y2) * 0.5
                   const prefDist = Math.hypot(ucx - preferredVzoneCenter.x, ucy - preferredVzoneCenter.y)
-                  const inTargetX = ucx >= tb0.x1 - tw0 * 0.15 && ucx <= tb0.x2 + tw0 * 0.15
-                  const inTargetY = ucy >= tb0.y1 + th0 * 0.25 && ucy <= Math.min(1.0, tb0.y2 + th0 * 0.08)
-                  if (inTargetX && inTargetY && prefDist <= Math.max(tw0, th0) * 0.65) {
+                  if (prefDist <= Math.max(tw0, th0) * 0.55) {
                     this.cachedVzone = smoothPartBox(this.cachedVzone, unproj, now - this.cachedVzoneAt)
                     this.cachedVzoneAt = now
                   }
