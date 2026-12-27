@@ -3346,6 +3346,15 @@ export default {
         }
         const tr = tracksSnapshot[i];
         const stat = tm.trackFaceStats.get(tr.id);
+        const isTarget = tm.targetTrackId === tr.id;
+        // 非追従ターゲットかつ顔未検出（--%）のまま端に寄った候補・低信頼候補は誤検出（黒半円＋壁等）として表示を除外
+        if (!isTarget && !(stat && stat.faceBox)) {
+          const bwNorm = tr.box.x2 - tr.box.x1;
+          const isNarrowSideEdge = (tr.box.x1 <= 0.04 && tr.box.x2 <= 0.38) || (tr.box.x2 >= 0.96 && tr.box.x1 >= 0.62);
+          if ((isNarrowSideEdge && bwNorm <= 0.36) || (tr.score || 0) < 0.45) {
+            continue;
+          }
+        }
         const cropBox = (stat && stat.faceBox) ? stat.faceBox : {
           x1: tr.box.x1 + (tr.box.x2 - tr.box.x1) * 0.14,
           y1: tr.box.y1,
@@ -3354,7 +3363,6 @@ export default {
         };
         const dataUrl = await this.detExtractor.cropLeftEyeThumbBlobUrl(video, cropBox, 160, this.vrProjectionMode);
         if (!dataUrl) continue;
-        const isTarget = tm.targetTrackId === tr.id;
         thumbs.push({
           trackId: tr.id,
           dataUrl,

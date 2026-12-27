@@ -120,9 +120,12 @@ function filterBlackMaskBoxes (boxes, imgData, srcW, srcH, scale, padX, padY) {
     const brightRatio = total > 0 ? brightCount / total : 0
     const avgLum = total > 0 ? lumSum / total : 0
 
-    // 1. 片側端の細い黒半円マスク誤検出を除外（人物の肌・明るい服が含まれる場合は残す）
-    if (isNarrowSideEdge && bwNorm <= 0.36 && blackRatio >= 0.60 && brightRatio < 0.15 && avgLum < 28) {
-      return false
+    // 1. 片側端の細い黒半円マスク誤検出を除外
+    //    - 全体がほぼ黒い場合、または黒半円＋単調な壁/天井（低スコア）の複合領域を除外
+    //    - 画面中央〜全体に広がる接近人物（bwNorm > 0.36）は対象外
+    if (isNarrowSideEdge && bwNorm <= 0.36) {
+      if (blackRatio >= 0.60 && brightRatio < 0.15 && avgLum < 28) return false
+      if (blackRatio >= 0.30 && (b.score || 0) < 0.55) return false
     }
     // 2. ほぼ完全な真っ黒領域のみを除外（黒背景・黒い服の人物を誤って消さない）
     if (blackRatio >= 0.85 && avgLum < 16) {
