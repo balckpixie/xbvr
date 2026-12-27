@@ -3655,7 +3655,7 @@ export default {
           if (this.showDetMinimap) {
             this.drawDetMinimap(asyncFrame.bitmap);
           }
-          boxes = await this.personDetector.detectBitmap(asyncFrame.bitmap, 0.30, 0.45);
+          boxes = await this.personDetector.detectBitmap(asyncFrame.bitmap, 0.28, 0.62);
         } else {
           const full = this.detExtractor.extractLeftEyeFull(video, 512, 512);
           if (!full) return;
@@ -3663,7 +3663,7 @@ export default {
           if (this.showDetMinimap) {
             this.drawDetMinimap(full.canvas);
           }
-          boxes = await this.personDetector.detect(full.canvas, 0.30, 0.45);
+          boxes = await this.personDetector.detect(full.canvas, 0.28, 0.62);
         }
 
         if (this.isComponentDestroyed || !this.isPersonDetEnabled) return;

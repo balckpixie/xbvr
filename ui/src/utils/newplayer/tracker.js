@@ -20,7 +20,7 @@ function calcIoU (a, b) {
  */
 export class MultiObjectTracker {
   constructor (options = {}) {
-    this.highThresh = options.highThresh || 0.45
+    this.highThresh = options.highThresh || 0.38
     this.lowThresh = options.lowThresh || 0.25
     this.maxLostSec = options.maxLostSec || 2.0
     this.nextTrackId = 1
