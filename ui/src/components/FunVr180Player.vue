@@ -844,12 +844,13 @@
 
             <button
               type="button"
-              class="ctrl-btn"
+              class="ctrl-btn is-ratio-btn"
               :class="{ 'is-active': isZoomTuningMode }"
               @click.stop="toggleZoomTuningMode"
-              title="ズーム設定 (拡大縮小率チューニング)"
+              title="拡大縮小率チューニング (現在倍率表示 & 調整)"
             >
-              <span class="material-icons">settings</span>
+              <span class="material-icons">tune</span>
+              <span class="ctrl-ratio-text">{{ totalZoomLabel }}</span>
             </button>
           </div>
 
@@ -871,23 +872,35 @@
             <button
               type="button"
               class="ctrl-btn"
-              :class="{ 'is-active': isPersonDetEnabled && showTrackTuning }"
-              :disabled="!isPersonDetEnabled"
-              @click.stop="showTrackTuning = !showTrackTuning"
-              title="追従設定"
-              aria-label="追従設定"
-            >
-              <span class="material-icons">settings</span>
-            </button>
-
-            <button
-              type="button"
-              class="ctrl-btn"
               :class="{ 'is-active': showDetMinimap }"
               @click.stop="showDetMinimap = !showDetMinimap"
               title="ミニマップ表示 / 非表示"
             >
               <span class="material-icons">picture_in_picture_alt</span>
+            </button>
+
+            <button
+              type="button"
+              class="ctrl-btn"
+              :class="{ 'is-active': showDetOverlay }"
+              @click.stop="showDetOverlay = !showDetOverlay; needsUpdate = true"
+              :title="showDetOverlay ? '検出枠表示: ON (クリックでOFF)' : '検出枠表示: OFF (クリックでON)'"
+              aria-label="検出枠表示"
+            >
+              <span class="material-icons">crop_free</span>
+            </button>
+
+            <button
+              type="button"
+              class="ctrl-btn is-stacked"
+              :class="{ 'is-active': isPersonDetEnabled && showTrackTuning }"
+              :disabled="!isPersonDetEnabled"
+              @click.stop="showTrackTuning = !showTrackTuning"
+              title="追従パラメータ設定"
+              aria-label="追従パラメータ設定"
+            >
+              <span class="material-icons">center_focus_strong</span>
+              <span class="ctrl-sub-label">SET</span>
             </button>
           </div>
 
@@ -895,20 +908,6 @@
 
           <!-- ＜再生設定・システム＞ -->
           <div class="ctrl-group">
-            <button
-              v-if="viewMode === 'vr'"
-              type="button"
-              class="ctrl-btn is-ratio-btn"
-              :class="{ 'is-active': isZoomTuningMode }"
-              @click.stop="toggleZoomTuningMode"
-              title="拡大縮小率チューニング (現在倍率表示 & 調整)"
-            >
-              <span class="material-icons">tune</span>
-              <span class="ctrl-ratio-text">{{ totalZoomLabel }}</span>
-            </button>
-
-            <span v-if="viewMode === 'vr'" class="ctrl-sep"></span>
-
             <button type="button" class="ctrl-btn" :class="{ 'is-active': isMuted }" @click="onToggleMute" :title="isMuted ? 'ミュート解除' : 'ミュート'">
               <span class="material-icons">{{ isMuted ? 'volume_off' : 'volume_up' }}</span>
             </button>
