@@ -257,79 +257,69 @@
           </div>
           <div class="fun-track-tuning-section">
             <label class="fun-track-tuning-row">
-              <div class="fun-track-tuning-row-head">
-                <span class="fun-track-tuning-label">追従スピード</span>
-                <span class="fun-track-tuning-val">{{ speedToSlider(trackDirSpeed) }}</span>
-              </div>
+              <span class="fun-track-tuning-label">追従スピード</span>
               <input
                 type="range"
-                class="fun-track-slider"
+                class="fun-track-slider is-compact"
                 min="1"
                 max="20"
                 step="1"
                 :value="speedToSlider(trackDirSpeed)"
                 @input="onTrackDirSpeedSlider($event.target.value)"
               />
+              <span class="fun-track-tuning-val is-compact">{{ speedToSlider(trackDirSpeed) }}</span>
             </label>
             <label class="fun-track-tuning-row">
-              <div class="fun-track-tuning-row-head">
-                <span class="fun-track-tuning-label">ズームスピード</span>
-                <span class="fun-track-tuning-val">{{ speedToSlider(trackZoomSpeed) }}</span>
-              </div>
+              <span class="fun-track-tuning-label">ズームスピード</span>
               <input
                 type="range"
-                class="fun-track-slider"
+                class="fun-track-slider is-compact"
                 min="1"
                 max="20"
                 step="1"
                 :value="speedToSlider(trackZoomSpeed)"
                 @input="onTrackZoomSpeedSlider($event.target.value)"
               />
+              <span class="fun-track-tuning-val is-compact">{{ speedToSlider(trackZoomSpeed) }}</span>
             </label>
             <label class="fun-track-tuning-row">
-              <div class="fun-track-tuning-row-head">
-                <span class="fun-track-tuning-label">遊び：ズーム不感帯</span>
-                <span class="fun-track-tuning-val">{{ trackZoomDeadband }}%</span>
-              </div>
+              <span class="fun-track-tuning-label">遊び：ズーム不感帯</span>
               <input
                 type="range"
-                class="fun-track-slider"
+                class="fun-track-slider is-compact"
                 min="0"
                 max="30"
                 step="1"
                 v-model.number="trackZoomDeadband"
                 @input="saveTrackTuningSettings"
               />
+              <span class="fun-track-tuning-val is-compact">{{ trackZoomDeadband }}%</span>
             </label>
             <label class="fun-track-tuning-row">
-              <div class="fun-track-tuning-row-head">
-                <span class="fun-track-tuning-label">遊び：位置不感帯</span>
-                <span class="fun-track-tuning-val">{{ trackPosDeadband.toFixed(1) }}°</span>
-              </div>
+              <span class="fun-track-tuning-label">遊び：位置不感帯</span>
               <input
                 type="range"
-                class="fun-track-slider"
+                class="fun-track-slider is-compact"
                 min="0"
                 max="15"
                 step="0.5"
                 v-model.number="trackPosDeadband"
                 @input="saveTrackTuningSettings"
               />
+              <span class="fun-track-tuning-val is-compact">{{ trackPosDeadband.toFixed(1) }}°</span>
             </label>
             <label class="fun-track-tuning-row">
-              <div class="fun-track-tuning-row-head">
-                <span class="fun-track-tuning-label">IDロスト保持時間</span>
-                <span class="fun-track-tuning-val">{{ trackLostHoldSec.toFixed(1) }}秒</span>
-              </div>
+              <span class="fun-track-tuning-label">IDロスト保持時間</span>
               <input
                 type="range"
-                class="fun-track-slider"
+                class="fun-track-slider is-compact"
                 min="1"
                 max="15"
                 step="0.5"
                 v-model.number="trackLostHoldSec"
                 @input="onTrackLostHoldSecInput"
               />
+              <span class="fun-track-tuning-val is-compact">{{ trackLostHoldSec.toFixed(1) }}秒</span>
             </label>
           </div>
           <div class="fun-track-tuning-sep"></div>
@@ -5998,19 +5988,14 @@ export default {
 .fun-track-tuning-section {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
 }
 .fun-track-tuning-row {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  cursor: pointer;
-}
-.fun-track-tuning-row-head {
-  display: flex;
+  display: grid;
+  grid-template-columns: 112px 1fr 48px;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
+  cursor: pointer;
 }
 .fun-track-tuning-label {
   white-space: nowrap;
