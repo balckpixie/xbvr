@@ -66,21 +66,63 @@ export function isPlausibleFaceDetection (det, rw, rh) {
   return true
 }
 
-export function selectBestFaceDetection (dets, rw, rh) {
+function calcBoxIoU (a, b) {
+  const ix1 = Math.max(a.x1, b.x1)
+  const iy1 = Math.max(a.y1, b.y1)
+  const ix2 = Math.min(a.x2, b.x2)
+  const iy2 = Math.min(a.y2, b.y2)
+  const inter = Math.max(0, ix2 - ix1) * Math.max(0, iy2 - iy1)
+  if (inter <= 0) return 0
+  const areaA = Math.max(0, a.x2 - a.x1) * Math.max(0, a.y2 - a.y1)
+  const areaB = Math.max(0, b.x2 - b.x1) * Math.max(0, b.y2 - b.y1)
+  return inter / Math.max(1e-6, areaA + areaB - inter)
+}
+
+function isSameGlobalFace (a, b) {
+  if (calcBoxIoU(a, b) > 0.32) return true
+  const ax = (a.x1 + a.x2) * 0.5
+  const ay = (a.y1 + a.y2) * 0.5
+  const bx = (b.x1 + b.x2) * 0.5
+  const by = (b.y1 + b.y2) * 0.5
+  const refSize = Math.min(
+    Math.max(0.01, a.x2 - a.x1),
+    Math.max(0.01, a.y2 - a.y1),
+    Math.max(0.01, b.x2 - b.x1),
+    Math.max(0.01, b.y2 - b.y1)
+  )
+  return Math.hypot(ax - bx, ay - by) < refSize * 0.55
+}
+
+export function selectBestFaceDetection (dets, rw, rh, preferredCenterX = 0.5, excludedGlobalBoxes = null, mapBoxToGlobal = null) {
   let bestDet = null
   let bestRank = -1
   const roiArea = Math.max(1, rw * rh)
   for (let d = 0; d < dets.length; d++) {
     const det = dets[d]
     if (!isPlausibleFaceDetection(det, rw, rh)) continue
+    if (excludedGlobalBoxes && excludedGlobalBoxes.length > 0 && typeof mapBoxToGlobal === 'function') {
+      const gBox = mapBoxToGlobal(det.boundingBox)
+      let duplicated = false
+      for (let e = 0; e < excludedGlobalBoxes.length; e++) {
+        if (isSameGlobalFace(gBox, excludedGlobalBoxes[e])) {
+          duplicated = true
+          break
+        }
+      }
+      if (duplicated) continue
+    }
     const b = det.boundingBox
     const score = det.categories && det.categories[0] ? det.categories[0].score : 0.45
+    const cx = (b.originX + b.width * 0.5) / Math.max(1, rw)
     const cy = (b.originY + b.height * 0.5) / Math.max(1, rh)
     const areaRatio = Math.max(0, (b.width * b.height) / roiArea)
-    // 信頼度を主軸に、ROI上側（頭部側）の候補を優先（下側のバスト誤検出を抑制）
+    // 信頼度を主軸に、ROI上側（頭部側）＆トラック自身の水平中心に近い候補を優先
+    // （人物ボックス同士が重なる密集シーンで隣の人物の顔を奪うのを防止）
     const upperWeight = 1.0 - Math.max(0, cy - 0.50) * 0.65
+    const distX = Math.abs(cx - preferredCenterX)
+    const centerWeight = Math.max(0.25, 1.0 - distX * 1.45)
     const sizeWeight = 0.85 + Math.min(0.15, areaRatio * 0.5)
-    const rank = score * Math.max(0.45, upperWeight) * sizeWeight
+    const rank = score * Math.max(0.45, upperWeight) * centerWeight * sizeWeight
     if (rank > bestRank) {
       bestRank = rank
       bestDet = det
@@ -327,6 +369,7 @@ export class TargetManager {
     let secondEma = -1
     let bestRaw = -1
     let bestFront = 0.75
+    const assignedGlobalFaces = []
 
     for (let i = 0; i < activeTracks.length; i++) {
       if (i > 0) {
@@ -352,8 +395,41 @@ export class TargetManager {
 
       const rw = roi.canvas.width
       const rh = roi.canvas.height
-      // 信頼度・上部優先・顔ランドマーク妥当性フィルタで本物の顔を選択
-      const faceDet = selectBestFaceDetection(dets, rw, rh)
+      const mapBoxToGlobal = (box) => {
+        if (typeof roi.mapPointToLeftEye === 'function') {
+          const u1 = box.originX / rw
+          const v1 = box.originY / rh
+          const u2 = (box.originX + box.width) / rw
+          const v2 = (box.originY + box.height) / rh
+          const pts = [
+            roi.mapPointToLeftEye(u1, v1),
+            roi.mapPointToLeftEye(u2, v1),
+            roi.mapPointToLeftEye(u1, v2),
+            roi.mapPointToLeftEye(u2, v2)
+          ]
+          return {
+            x1: Math.min(...pts.map(p => p.x)),
+            y1: Math.min(...pts.map(p => p.y)),
+            x2: Math.max(...pts.map(p => p.x)),
+            y2: Math.max(...pts.map(p => p.y))
+          }
+        }
+        const roiW = roi.rect.x2 - roi.rect.x1
+        const roiH = roi.rect.y2 - roi.rect.y1
+        return {
+          x1: roi.rect.x1 + (box.originX / rw) * roiW,
+          y1: roi.rect.y1 + (box.originY / rh) * roiH,
+          x2: roi.rect.x1 + ((box.originX + box.width) / rw) * roiW,
+          y2: roi.rect.y1 + ((box.originY + box.height) / rh) * roiH
+        }
+      }
+      const trCx = (tr.box.x1 + tr.box.x2) * 0.5
+      const preferredCenterX = (typeof roi.mapPointToLeftEye === 'function')
+        ? 0.5
+        : Math.max(0.1, Math.min(0.9, (trCx - roi.rect.x1) / Math.max(1e-6, roi.rect.x2 - roi.rect.x1)))
+
+      // 信頼度・上部優先・トラック中心優先・顔重複除外で本物の顔を選択
+      const faceDet = selectBestFaceDetection(dets, rw, rh, preferredCenterX, assignedGlobalFaces, mapBoxToGlobal)
       if (!faceDet) continue
       const b = faceDet.boundingBox
       const localCand = {
@@ -365,34 +441,8 @@ export class TargetManager {
       }
 
       // ROI 座標 → 左眼元映像座標へ復元（接平面補正時は球面逆変換で正確に戻す）
-      let globalFaceBox
-      if (typeof roi.mapPointToLeftEye === 'function') {
-        const u1 = b.originX / rw
-        const v1 = b.originY / rh
-        const u2 = (b.originX + b.width) / rw
-        const v2 = (b.originY + b.height) / rh
-        const pts = [
-          roi.mapPointToLeftEye(u1, v1),
-          roi.mapPointToLeftEye(u2, v1),
-          roi.mapPointToLeftEye(u1, v2),
-          roi.mapPointToLeftEye(u2, v2)
-        ]
-        globalFaceBox = {
-          x1: Math.min(...pts.map(p => p.x)),
-          y1: Math.min(...pts.map(p => p.y)),
-          x2: Math.max(...pts.map(p => p.x)),
-          y2: Math.max(...pts.map(p => p.y))
-        }
-      } else {
-        const roiW = roi.rect.x2 - roi.rect.x1
-        const roiH = roi.rect.y2 - roi.rect.y1
-        globalFaceBox = {
-          x1: roi.rect.x1 + (b.originX / rw) * roiW,
-          y1: roi.rect.y1 + (b.originY / rh) * roiH,
-          x2: roi.rect.x1 + ((b.originX + b.width) / rw) * roiW,
-          y2: roi.rect.y1 + ((b.originY + b.height) / rh) * roiH
-        }
-      }
+      const globalFaceBox = mapBoxToGlobal(b)
+      assignedGlobalFaces.push(globalFaceBox)
       const frontality = computeFaceFrontality(localCand.landmarks)
 
       let rawSim = null
