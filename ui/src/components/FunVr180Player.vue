@@ -4222,9 +4222,10 @@ export default {
       const ctx = ov.getContext('2d');
       if (!ctx) return;
       ctx.clearRect(0, 0, w, h);
-      if (!this.isPersonDetEnabled || !this.showDetOverlay || this.detTracks.length === 0) return;
+      const hasAnyRegion = Boolean(this.paneTargetRegion && (this.paneTargetRegion.left || this.paneTargetRegion.right));
+      if (!this.isPersonDetEnabled || !this.showDetOverlay || (this.detTracks.length === 0 && !hasAnyRegion)) return;
 
-      const drawForViewport = (cam, vpX, vpW, vpH) => {
+      const drawForViewport = (cam, vpX, vpW, vpH, pk) => {
         if (!cam || vpW <= 0 || vpH <= 0) return;
         ctx.save();
         ctx.beginPath();
@@ -4297,14 +4298,65 @@ export default {
           ctx.fillStyle = color;
           ctx.fillText(label, lx + 5, ly - 5);
         }
+
+        // 追従モードの対象領域（顔/口/バスト/Vゾーン/バストトップ等）を水色点線で投影表示
+        const reg = this.paneTargetRegion && this.paneTargetRegion[pk];
+        if (reg) {
+          const steps = 8;
+          const rPerim = [];
+          for (let s = 0; s < steps; s++) rPerim.push([reg.x1 + ((reg.x2 - reg.x1) * s) / steps, reg.y1]);
+          for (let s = 0; s < steps; s++) rPerim.push([reg.x2, reg.y1 + ((reg.y2 - reg.y1) * s) / steps]);
+          for (let s = 0; s < steps; s++) rPerim.push([reg.x2 - ((reg.x2 - reg.x1) * s) / steps, reg.y2]);
+          for (let s = 0; s < steps; s++) rPerim.push([reg.x1, reg.y2 - ((reg.y2 - reg.y1) * s) / steps]);
+          const rProj = rPerim.map(([u, v]) => projectPoint(u, v));
+          const rVisible = rProj.filter(Boolean);
+          if (rVisible.length >= 3) {
+            ctx.strokeStyle = '#22d3ee';
+            ctx.lineWidth = 2;
+            ctx.setLineDash([6, 4]);
+            ctx.beginPath();
+            let started = false;
+            for (let k = 0; k <= rProj.length; k++) {
+              const pt = rProj[k % rProj.length];
+              if (!pt) {
+                started = false;
+                continue;
+              }
+              if (!started) {
+                ctx.moveTo(pt.x, pt.y);
+                started = true;
+              } else {
+                ctx.lineTo(pt.x, pt.y);
+              }
+            }
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            if (reg.source) {
+              const botCenter = projectPoint((reg.x1 + reg.x2) * 0.5, reg.y2);
+              const lPt = (botCenter && botCenter.x >= vpX && botCenter.x <= vpX + vpW && botCenter.y >= 18 && botCenter.y <= vpH - 4)
+                ? botCenter
+                : rVisible.reduce((best, p) => (p.y > best.y ? p : best), rVisible[0]);
+              const rLabel = this.doubleAngle ? `${pk === 'right' ? 'R' : 'L'}:${reg.source}` : reg.source;
+              ctx.font = 'bold 11px sans-serif';
+              const rtw = ctx.measureText(rLabel).width + 10;
+              const rlx = Math.max(vpX + 2, Math.min(vpX + vpW - rtw - 2, lPt.x - rtw * 0.5));
+              const rly = Math.max(18, Math.min(vpH - 4, lPt.y + 18));
+              ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+              ctx.fillRect(rlx, rly - 16, rtw, 16);
+              ctx.fillStyle = '#22d3ee';
+              ctx.fillText(rLabel, rlx + 5, rly - 4);
+            }
+          }
+        }
         ctx.restore();
       };
 
       if (this.doubleAngle && this.vr.cameraRight) {
-        drawForViewport(this.vr.camera, 0, leftW, h);
-        drawForViewport(this.vr.cameraRight, rightX, rightW, h);
+        drawForViewport(this.vr.camera, 0, leftW, h, 'left');
+        drawForViewport(this.vr.cameraRight, rightX, rightW, h, 'right');
       } else {
-        drawForViewport(this.vr.camera, 0, w, h);
+        drawForViewport(this.vr.camera, 0, w, h, 'left');
       }
     },
     animate() {
