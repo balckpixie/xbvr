@@ -96,7 +96,17 @@ export class FrameExtractor {
     if (!ctx) return ''
     try {
       ctx.clearRect(0, 0, size, size)
-      ctx.drawImage(video, sx, sy, sq, sq, 0, 0, size, size)
+      if (typeof createImageBitmap === 'function') {
+        const bitmap = await createImageBitmap(video, sx, sy, sq, sq, {
+          resizeWidth: size,
+          resizeHeight: size,
+          resizeQuality: 'low'
+        })
+        ctx.drawImage(bitmap, 0, 0, size, size)
+        try { bitmap.close() } catch (e) {}
+      } else {
+        ctx.drawImage(video, sx, sy, sq, sq, 0, 0, size, size)
+      }
       if (typeof canvas.toBlob === 'function') {
         const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/jpeg', 0.82))
         return blob ? URL.createObjectURL(blob) : ''
@@ -179,6 +189,23 @@ export class FrameExtractor {
     } catch (e) {
       return null
     }
+  }
+
+  /**
+   * 非同期 ImageBitmap 経由で対象1人の正規化ROIを再利用 canvas へ抽出する（8K動画の同期 drawImage カクつき回避）。
+   */
+  async extractLeftEyeRoiCanvasAsync (video, normBox, padRatio = 0.12, maxSize = 360) {
+    const bmpRes = await this.extractLeftEyeRoiBitmap(video, normBox, padRatio, maxSize)
+    if (bmpRes && bmpRes.bitmap) {
+      const { canvas, ctx } = this._ensureCanvas('roiCanvas', 'roiCtx', bmpRes.outW, bmpRes.outH)
+      if (ctx) {
+        ctx.drawImage(bmpRes.bitmap, 0, 0, bmpRes.outW, bmpRes.outH)
+        try { bmpRes.bitmap.close() } catch (e) {}
+        return { canvas, rect: bmpRes.roiBox }
+      }
+      try { bmpRes.bitmap.close() } catch (e) {}
+    }
+    return this.extractLeftEyeRoi(video, normBox, padRatio, maxSize)
   }
 
   /**

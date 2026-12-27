@@ -3307,7 +3307,9 @@ export default {
           x2: track.box.x2,
           y2: track.box.y1 + (track.box.y2 - track.box.y1) * 0.52
         };
-        const roi = this.detExtractor.extractLeftEyeRoi(video, headRegion, 0.15, 360);
+        const roi = typeof this.detExtractor.extractLeftEyeRoiCanvasAsync === 'function'
+          ? await this.detExtractor.extractLeftEyeRoiCanvasAsync(video, headRegion, 0.15, 360)
+          : this.detExtractor.extractLeftEyeRoi(video, headRegion, 0.15, 360);
         if (!roi) return null;
         const dets = await detectFacesWithYuNet(roi.canvas, 0.46, 0.35);
         if (!Array.isArray(dets) || dets.length === 0) return null;
@@ -3659,15 +3661,33 @@ export default {
         }
       }
     },
-    updateMinimapPreview(video) {
+    async updateMinimapPreview(video) {
       if (!this.showDetMinimap || !video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) return;
+      if (this._minimapPreviewBusy) return;
       const now = performance.now();
-      if (this._lastMinimapPreviewAt && now - this._lastMinimapPreviewAt < 100) return;
+      const minGap = video.videoWidth >= 5000 ? 180 : 100;
+      if (this._lastMinimapPreviewAt && now - this._lastMinimapPreviewAt < minGap) return;
       this._lastMinimapPreviewAt = now;
       const mm = this.$refs.detMinimapCanvas;
       if (!mm) return;
       const ctx = mm.getContext('2d');
       if (!ctx) return;
+      if (this.detExtractor && typeof this.detExtractor.extractLeftEyeBitmap === 'function') {
+        this._minimapPreviewBusy = true;
+        try {
+          const res = await this.detExtractor.extractLeftEyeBitmap(video, mm.width, mm.height);
+          if (res && res.bitmap && !this.isComponentDestroyed && this.showDetMinimap) {
+            ctx.drawImage(res.bitmap, 0, 0, mm.width, mm.height);
+            this.drawMinimapCameraViews(ctx, mm.width, mm.height);
+          }
+          if (res && res.bitmap) {
+            try { res.bitmap.close(); } catch (e) {}
+          }
+        } finally {
+          this._minimapPreviewBusy = false;
+        }
+        return;
+      }
       const eyeW = video.videoWidth * 0.5;
       ctx.drawImage(video, 0, 0, eyeW, video.videoHeight, 0, 0, mm.width, mm.height);
       this.drawMinimapCameraViews(ctx, mm.width, mm.height);
