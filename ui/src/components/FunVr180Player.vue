@@ -21,29 +21,27 @@
         @pointerdown.stop
         @click.stop
       >
-        <!-- Step 3: ペイン別 追従状態ピル (TRACKING / RECONFIRMING / LOST / MANUAL_VIEW) -->
+        <!-- Step 3: ペイン別 追従状態ピル (左ウィンドウ左上: Lのみ / 右は右上リボン下へ配置) -->
         <div class="fun-state-row">
           <div
-            v-for="paneKey in (doubleAngle ? ['left', 'right'] : ['left'])"
-            :key="`fun-st-${paneKey}`"
             class="fun-state-pill"
             :class="[
-              `is-${(paneTrackState[paneKey] || 'UNSELECTED').toLowerCase()}`,
-              { 'is-selected': doubleAngle && activePane === paneKey }
+              `is-${(paneTrackState.left || 'UNSELECTED').toLowerCase()}`,
+              { 'is-selected': doubleAngle && activePane === 'left' }
             ]"
-            @click.stop="setActivePane(paneKey)"
+            @click.stop="setActivePane('left')"
           >
             <span class="fun-state-dot"></span>
-            <span v-if="doubleAngle" class="fun-state-pane">{{ paneKey === 'left' ? 'L' : 'R' }}</span>
-            <span class="fun-state-mode">[{{ getFunModeLabel(paneTrackMode[paneKey]) }}]</span>
-            <span>{{ getFunStateLabel(paneTrackState[paneKey]) }}</span>
-            <span v-if="paneTargetLabel[paneKey]" class="fun-state-target">{{ paneTargetLabel[paneKey] }}</span>
-            <span v-if="paneBoundaryClamped[paneKey]" class="fun-state-warn" title="投影境界クランプ中">⚠境界</span>
+            <span class="fun-state-pane">L</span>
+            <span class="fun-state-mode">[{{ getFunModeLabel(paneTrackMode.left) }}]</span>
+            <span>{{ getFunStateLabel(paneTrackState.left) }}</span>
+            <span v-if="paneTargetLabel.left" class="fun-state-target">{{ paneTargetLabel.left }}</span>
+            <span v-if="paneBoundaryClamped.left" class="fun-state-warn" title="投影境界クランプ中">⚠境界</span>
             <button
-              v-if="paneTrackState[paneKey] === 'MANUAL_VIEW'"
+              v-if="paneTrackState.left === 'MANUAL_VIEW'"
               type="button"
               class="fun-resume-btn"
-              @click.stop="resumeFunTracking(paneKey)"
+              @click.stop="resumeFunTracking('left')"
             >追従へ戻る</button>
           </div>
         </div>
@@ -182,6 +180,30 @@
               <span class="material-icons">close</span>
             </button>
           </div>
+        </div>
+
+        <!-- ダブルアングル時: 右ウィンドウの追従状態ピルを検出・出演バーの下に表示 -->
+        <div
+          v-if="isPersonDetEnabled && doubleAngle"
+          class="fun-state-pill fun-state-pill-right"
+          :class="[
+            `is-${(paneTrackState.right || 'UNSELECTED').toLowerCase()}`,
+            { 'is-selected': activePane === 'right' }
+          ]"
+          @click.stop="setActivePane('right')"
+        >
+          <span class="fun-state-dot"></span>
+          <span class="fun-state-pane">R</span>
+          <span class="fun-state-mode">[{{ getFunModeLabel(paneTrackMode.right) }}]</span>
+          <span>{{ getFunStateLabel(paneTrackState.right) }}</span>
+          <span v-if="paneTargetLabel.right" class="fun-state-target">{{ paneTargetLabel.right }}</span>
+          <span v-if="paneBoundaryClamped.right" class="fun-state-warn" title="投影境界クランプ中">⚠境界</span>
+          <button
+            v-if="paneTrackState.right === 'MANUAL_VIEW'"
+            type="button"
+            class="fun-resume-btn"
+            @click.stop="resumeFunTracking('right')"
+          >追従へ戻る</button>
         </div>
 
         <!-- 追従パラメータ調整パネル（スピード・遊び/不感帯・操作） -->
@@ -6154,5 +6176,10 @@ export default {
 .fun-state-mode {
   color: #38bdf8;
   font-weight: 700;
+}
+.fun-state-pill-right {
+  align-self: flex-end;
+  pointer-events: auto;
+  cursor: pointer;
 }
 </style>
