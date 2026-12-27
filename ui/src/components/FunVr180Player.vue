@@ -987,7 +987,7 @@ function loadModeFillRatios () {
 }
 
 const TRACK_SPEED_MIN = 0.001;
-const TRACK_SPEED_MAX = 0.030;
+const TRACK_SPEED_MAX = 0.045;
 
 function loadTrackTuningSettings () {
   const defaults = {
