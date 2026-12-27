@@ -214,6 +214,8 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
     const lKnee = getValidPoint(lm, 25, 0.20)
     const rKnee = getValidPoint(lm, 26, 0.20)
     const vb = parts.vzoneBox || null
+    // 人物枠の下端を超えて南極側（視聴者自身の胴体方向）へ落ちないように上限を制限
+    const maxVzoneY = Math.min(0.95, tb.y2 + th * 0.02)
     let poseBox = null
     let hx = 0
     let hy = 0
@@ -226,17 +228,18 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
       const shW = (lSh && rSh) ? Math.hypot(rSh.x - lSh.x, rSh.y - lSh.y) : 0
       // 横向き・ひねり姿勢で腰幅が極端に縮んだ場合でも肩幅から安定下限を確保
       hw = Math.max(0.06, rawHw, shW * 0.65)
-      let bottomY = Math.min(0.99, hy + hw * 0.90)
+      // 開脚・またがり等の広幅姿勢で下端が下方向へ突き抜けないよう、人物枠高さでも上限を設ける
+      const downSpan = Math.min(hw * 0.65, th * 0.28)
+      let bottomY = Math.min(maxVzoneY, hy + downSpan)
       if (lKnee && rKnee) {
         const kneeMidY = (lKnee.y + rKnee.y) * 0.5
         if (kneeMidY > hy + 0.04) {
-          bottomY = Math.min(bottomY, Math.min(0.99, hy + (kneeMidY - hy) * 0.58))
+          bottomY = Math.min(bottomY, Math.min(maxVzoneY, hy + (kneeMidY - hy) * 0.55))
         }
       }
-      poseBox = applyDownwardPitchShift(
-        clampBox(hx - hw * 0.62, hy - hw * 0.12, hx + hw * 0.62, bottomY),
-        0.0
-      )
+      const topY = Math.min(bottomY - 0.04, hy - Math.min(hw * 0.10, th * 0.08))
+      const halfW = Math.min(hw * 0.58, tw * 0.42)
+      poseBox = clampBox(hx - halfW, topY, hx + halfW, bottomY)
     }
 
     let onnxBox = null
@@ -252,9 +255,9 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
       )
       if (isAlignedToPose) {
         const vh = Math.max(0.04, vb.y2 - vb.y1)
-        const y1 = vb.y1 + vh * 0.08
-        const y2 = Math.min(0.99, Math.max(vb.y2, vb.y2 + vh * 0.28))
-        onnxBox = applyDownwardPitchShift(clampBox(vb.x1, y1, vb.x2, y2), 0.0)
+        const y1 = Math.min(maxVzoneY - 0.03, vb.y1 + vh * 0.05)
+        const y2 = Math.min(maxVzoneY, Math.max(y1 + 0.03, vb.y2 + vh * 0.08))
+        onnxBox = clampBox(vb.x1, y1, vb.x2, y2)
         onnxScore = vb.score != null ? vb.score : 0.45
         if (poseBox) {
           const pcx = (poseBox.x1 + poseBox.x2) * 0.5
@@ -266,9 +269,9 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
 
     // 骨格＋ONNXの両方が有効な場合はハード切替せず信頼度・距離で滑らかに融合
     if (poseBox && onnxBox) {
-      const wScore = Math.max(0, Math.min(1, (onnxScore - 0.28) / 0.35))
+      const wScore = Math.max(0, Math.min(1, (onnxScore - 0.28) / 0.32))
       const wDist = Math.max(0, Math.min(1, 1.0 - onnxDistNorm / 1.15))
-      const wOnnx = Math.max(0, Math.min(0.65, wScore * wDist * 0.65))
+      const wOnnx = Math.max(0, Math.min(0.82, wScore * wDist * 0.82))
       return {
         x1: poseBox.x1 + (onnxBox.x1 - poseBox.x1) * wOnnx,
         y1: poseBox.y1 + (onnxBox.y1 - poseBox.y1) * wOnnx,
@@ -280,7 +283,7 @@ export function computeFrameRegion (mode, track, parts = {}, options = {}) {
     }
     if (poseBox) return { ...poseBox, source: 'pose-vzone', isFallback: false }
     if (onnxBox) return { ...onnxBox, source: 'onnx-vzone', isFallback: false }
-    return { ...clampBox(tb.x1 + tw * 0.2, tb.y1 + th * 0.51, tb.x2 - tw * 0.2, tb.y1 + th * 0.77), source: 'box-vzone-fallback', isFallback: true }
+    return { ...clampBox(tb.x1 + tw * 0.2, tb.y1 + th * 0.51, tb.x2 - tw * 0.2, Math.min(maxVzoneY, tb.y1 + th * 0.77)), source: 'box-vzone-fallback', isFallback: true }
   }
 
   // 5. トルソー (torso: 胸〜Vゾーン)
