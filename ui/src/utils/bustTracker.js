@@ -248,13 +248,23 @@ function selectPrimaryBox (boxes, lastCenter = null, avoidCenter = null, preferr
     const h = b.h != null ? b.h : b.height
     let rank = b.score + Math.sqrt(w * h) * 1.1 + (b.priorityBonus || 0)
     if (lastCenter) {
-      const dist = Math.hypot(b.cx - lastCenter.cx, b.cy - lastCenter.cy)
-      rank -= dist * 1.8
+      const lx = lastCenter.cx != null ? lastCenter.cx : lastCenter.x
+      const ly = lastCenter.cy != null ? lastCenter.cy : lastCenter.y
+      if (Number.isFinite(lx) && Number.isFinite(ly)) {
+        const dist = Math.hypot(b.cx - lx, b.cy - ly)
+        rank -= dist * 1.8
+      }
     }
     if (preferredCenter) {
-      const prefDist = Math.hypot(b.cx - preferredCenter.cx, b.cy - preferredCenter.cy)
-      if (prefDist <= 0.18) {
-        rank += 100 - prefDist * 80
+      const px = preferredCenter.cx != null ? preferredCenter.cx : preferredCenter.x
+      const py = preferredCenter.cy != null ? preferredCenter.cy : preferredCenter.y
+      if (Number.isFinite(px) && Number.isFinite(py)) {
+        const prefDist = Math.hypot(b.cx - px, b.cy - py)
+        if (prefDist <= 0.24) {
+          rank += 100 - prefDist * 80
+        } else {
+          rank -= prefDist * 2.5
+        }
       }
     }
     if (useSide) {

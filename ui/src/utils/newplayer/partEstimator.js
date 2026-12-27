@@ -196,7 +196,9 @@ export class PartEstimator {
         const x = (pt.x - rect.x1) / rw
         const y = (pt.y - rect.y1) / rh
         if (x < -0.2 || x > 1.2 || y < -0.2 || y > 1.2) return null
-        return { x: Math.max(0, Math.min(1, x)), y: Math.max(0, Math.min(1, y)) }
+        const cx = Math.max(0, Math.min(1, x))
+        const cy = Math.max(0, Math.min(1, y))
+        return { cx, cy, x: cx, y: cy }
       }
       const tb0 = track.box
       const tw0 = Math.max(0.04, tb0.x2 - tb0.x1)
