@@ -1152,8 +1152,8 @@ export default {
         right: TRACK_STATE.UNSELECTED
       },
       paneTrackMode: {
-        left: 'body',
-        right: 'body'
+        left: 'busttop',
+        right: 'busttop'
       },
       funTrackModes: FUN_TRACK_MODES,
       modeFillRatios: loadModeFillRatios(),
