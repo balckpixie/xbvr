@@ -41,6 +41,27 @@ function restoreLandmarksFromRoi (landmarks, roiRect) {
   })
 }
 
+function smoothPartBox (prevBox, nextBox, ageMs) {
+  if (!prevBox || !Number.isFinite(ageMs) || ageMs > 1800) return nextBox
+  const pcx = (prevBox.x1 + prevBox.x2) * 0.5
+  const pcy = (prevBox.y1 + prevBox.y2) * 0.5
+  const pw = Math.max(0.02, prevBox.x2 - prevBox.x1)
+  const ph = Math.max(0.02, prevBox.y2 - prevBox.y1)
+  const ncx = (nextBox.x1 + nextBox.x2) * 0.5
+  const ncy = (nextBox.y1 + nextBox.y2) * 0.5
+  const dist = Math.hypot(ncx - pcx, ncy - pcy)
+  // 直前キャッシュが新しい状態で大きく飛んだ場合は外れ値ジャンプを強く抑制
+  const isJump = ageMs < 900 && dist > Math.max(pw, ph) * 0.9
+  const alpha = isJump ? 0.18 : 0.38
+  return {
+    x1: prevBox.x1 + (nextBox.x1 - prevBox.x1) * alpha,
+    y1: prevBox.y1 + (nextBox.y1 - prevBox.y1) * alpha,
+    x2: prevBox.x2 + (nextBox.x2 - prevBox.x2) * alpha,
+    y2: prevBox.y2 + (nextBox.y2 - prevBox.y2) * alpha,
+    score: nextBox.score
+  }
+}
+
 /**
  * PartEstimator:
  * 確定した対象 1 人の ROI のみに対して、現在の追従モードに必要な推定器だけを実行する。
@@ -155,17 +176,24 @@ export class PartEstimator {
       }
     }
 
-    // ONNX 部位検出 (320n.onnx) は 280ms 間隔で実行（バスト＋Vゾーン同時時は 1 回の推論で両方取得）
-    const shouldRunOnnx = (needBustOnnx || needVzoneOnnx) && (now - this.lastOnnxAt >= 280)
+    // ONNX 部位検出 (320n.onnx) — bust 単独モードは高応答 190ms、それ以外は 280ms 間隔
+    const onnxInterval = (needBustOnnx && !needVzoneOnnx) ? 190 : 280
+    const shouldRunOnnx = (needBustOnnx || needVzoneOnnx) && (now - this.lastOnnxAt >= onnxInterval)
     if (shouldRunOnnx) {
       this.lastOnnxAt = now
       const vzoneOpts = { allowBackView: true }
+      const updateBustCache = (localBust, rect) => {
+        const restored = restoreBoxFromRoi(localBust, rect)
+        if (!restored) return
+        this.cachedBust = smoothPartBox(this.cachedBust, restored, now - this.cachedBustAt)
+        this.cachedBustAt = now
+      }
+
       if (needBustOnnx && needVzoneOnnx) {
         try {
           const both = await detectBestBustAndVzone(bodyRoi.canvas, null, null, null, null, vzoneOpts)
           if (both && both.bust) {
-            this.cachedBust = restoreBoxFromRoi(both.bust, bodyRoi.rect)
-            this.cachedBustAt = now
+            updateBustCache(both.bust, bodyRoi.rect)
           }
           if (both && both.vzone) {
             this.cachedVzone = restoreBoxFromRoi(both.vzone, bodyRoi.rect)
@@ -175,14 +203,37 @@ export class PartEstimator {
           // ignore transient ONNX errors
         }
       } else if (needBustOnnx) {
-        try {
-          const bRes = await detectBestBust(bodyRoi.canvas, null)
-          if (bRes) {
-            this.cachedBust = restoreBoxFromRoi(bRes, bodyRoi.rect)
-            this.cachedBustAt = now
+        // バスト単独時は胸専用サブ ROI（約 2〜3 倍解像度）を優先して高精度検出
+        const tb = track.box
+        const th = Math.max(0.05, tb.y2 - tb.y1)
+        const chestSubBox = {
+          x1: tb.x1,
+          y1: Math.max(0.0, tb.y1 + th * 0.14),
+          x2: tb.x2,
+          y2: Math.min(1.0, tb.y1 + th * 0.62)
+        }
+        const chestRoi = extractor.extractLeftEyeRoi(video, chestSubBox, 0.10, 384)
+        let detected = false
+        if (chestRoi) {
+          try {
+            const bSub = await detectBestBust(chestRoi.canvas, null)
+            if (bSub) {
+              updateBustCache(bSub, chestRoi.rect)
+              detected = true
+            }
+          } catch (e) {
+            // ignore
           }
-        } catch (e) {
-          // ignore
+        }
+        if (!detected) {
+          try {
+            const bRes = await detectBestBust(bodyRoi.canvas, null)
+            if (bRes) {
+              updateBustCache(bRes, bodyRoi.rect)
+            }
+          } catch (e) {
+            // ignore
+          }
         }
       } else if (needVzoneOnnx) {
         try {
@@ -193,6 +244,29 @@ export class PartEstimator {
           }
         } catch (e) {
           // ignore
+        }
+      }
+
+      // 全身 ROI でバスト未検出だった場合の胸サブ ROI 補完（torso/upper 等の同時検出時）
+      if (needBustOnnx && needVzoneOnnx && (now - this.cachedBustAt > 500 || !this.cachedBust)) {
+        const tb = track.box
+        const th = Math.max(0.05, tb.y2 - tb.y1)
+        const chestSubBox = {
+          x1: tb.x1,
+          y1: Math.max(0.0, tb.y1 + th * 0.14),
+          x2: tb.x2,
+          y2: Math.min(1.0, tb.y1 + th * 0.62)
+        }
+        const chestRoi = extractor.extractLeftEyeRoi(video, chestSubBox, 0.10, 384)
+        if (chestRoi) {
+          try {
+            const bSub = await detectBestBust(chestRoi.canvas, null)
+            if (bSub) {
+              updateBustCache(bSub, chestRoi.rect)
+            }
+          } catch (e) {
+            // ignore
+          }
         }
       }
 
@@ -221,7 +295,7 @@ export class PartEstimator {
       }
     }
 
-    if (needBustOnnx && this.cachedBust && (now - this.cachedBustAt) < 1800) out.bustBox = this.cachedBust
+    if (needBustOnnx && this.cachedBust && (now - this.cachedBustAt) < 2400) out.bustBox = this.cachedBust
     if (needVzoneOnnx && this.cachedVzone && (now - this.cachedVzoneAt) < 1800) out.vzoneBox = this.cachedVzone
 
     return out
