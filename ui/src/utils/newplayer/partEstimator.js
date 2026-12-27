@@ -176,8 +176,8 @@ export class PartEstimator {
       }
     }
 
-    // ONNX 部位検出 (320n.onnx) — bust 単独モードは高応答 190ms、それ以外は 280ms 間隔
-    const onnxInterval = (needBustOnnx && !needVzoneOnnx) ? 190 : 280
+    // ONNX 部位検出 (320n.onnx) は 320ms 間隔・1ティック最大1回に制限してカクツキを防止
+    const onnxInterval = 320
     const shouldRunOnnx = (needBustOnnx || needVzoneOnnx) && (now - this.lastOnnxAt >= onnxInterval)
     if (shouldRunOnnx) {
       this.lastOnnxAt = now
@@ -241,29 +241,42 @@ export class PartEstimator {
           // ignore transient ONNX errors
         }
       } else if (needBustOnnx) {
-        // バスト単独時は胸専用サブ ROI（約 2〜3 倍解像度）を優先して高精度検出
-        const chestRoi = extractor.extractLeftEyeRoi(video, chestSubBox, 0.03, 384)
-        let detected = false
-        if (chestRoi) {
-          try {
-            const lastInChest = toRoiPoint(cachedBustCenter, chestRoi.rect)
-            const prefInChest = toRoiPoint(preferredBustCenter, chestRoi.rect)
-            const bSub = await detectBestBust(chestRoi.canvas, lastInChest, null, prefInChest)
-            if (bSub) {
-              updateBustCache(bSub, chestRoi.rect)
-              detected = true
+        // バスト単独時は胸専用サブ ROI（非同期 ImageBitmap で 8K 動画の同期リードバックを回避）で 1 回だけ高精度検出
+        let chestCanvas = null
+        let chestRect = null
+        if (typeof extractor.extractLeftEyeRoiBitmap === 'function') {
+          const bmpRes = await extractor.extractLeftEyeRoiBitmap(video, chestSubBox, 0.03, 384)
+          if (bmpRes && bmpRes.bitmap) {
+            if (!this._chestCanvas) {
+              this._chestCanvas = document.createElement('canvas')
+              this._chestCtx = this._chestCanvas.getContext('2d')
             }
-          } catch (e) {
-            // ignore
+            if (this._chestCanvas.width !== bmpRes.outW || this._chestCanvas.height !== bmpRes.outH) {
+              this._chestCanvas.width = bmpRes.outW
+              this._chestCanvas.height = bmpRes.outH
+            }
+            if (this._chestCtx) {
+              this._chestCtx.drawImage(bmpRes.bitmap, 0, 0, bmpRes.outW, bmpRes.outH)
+              chestCanvas = this._chestCanvas
+              chestRect = bmpRes.roiBox
+            }
+            try { bmpRes.bitmap.close() } catch (e) {}
           }
         }
-        if (!detected) {
+        if (!chestCanvas) {
+          const chestRoi = extractor.extractLeftEyeRoi(video, chestSubBox, 0.03, 384)
+          if (chestRoi) {
+            chestCanvas = chestRoi.canvas
+            chestRect = chestRoi.rect
+          }
+        }
+        if (chestCanvas && chestRect) {
           try {
-            const lastInBody = toRoiPoint(cachedBustCenter, bodyRoi.rect)
-            const prefInBody = toRoiPoint(preferredBustCenter, bodyRoi.rect)
-            const bRes = await detectBestBust(bodyRoi.canvas, lastInBody, null, prefInBody)
-            if (bRes) {
-              updateBustCache(bRes, bodyRoi.rect)
+            const lastInChest = toRoiPoint(cachedBustCenter, chestRect)
+            const prefInChest = toRoiPoint(preferredBustCenter, chestRect)
+            const bSub = await detectBestBust(chestCanvas, lastInChest, null, prefInChest)
+            if (bSub) {
+              updateBustCache(bSub, chestRect)
             }
           } catch (e) {
             // ignore
@@ -278,23 +291,6 @@ export class PartEstimator {
           }
         } catch (e) {
           // ignore
-        }
-      }
-
-      // 全身 ROI でバスト未検出だった場合の胸サブ ROI 補完（torso/upper 等の同時検出時）
-      if (needBustOnnx && needVzoneOnnx && (now - this.cachedBustAt > 500 || !this.cachedBust)) {
-        const chestRoi = extractor.extractLeftEyeRoi(video, chestSubBox, 0.03, 384)
-        if (chestRoi) {
-          try {
-            const lastInChest = toRoiPoint(cachedBustCenter, chestRoi.rect)
-            const prefInChest = toRoiPoint(preferredBustCenter, chestRoi.rect)
-            const bSub = await detectBestBust(chestRoi.canvas, lastInChest, null, prefInChest)
-            if (bSub) {
-              updateBustCache(bSub, chestRoi.rect)
-            }
-          } catch (e) {
-            // ignore
-          }
         }
       }
 
