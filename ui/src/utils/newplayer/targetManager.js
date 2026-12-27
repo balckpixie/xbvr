@@ -53,8 +53,10 @@ function isPlausibleFaceDetection (det, rw, rh) {
     const e1 = kps[1]
     const nose = kps[2]
     const mouth = kps[3]
+    // yunet.worker.js の keypoints は正規化座標 (0..1)、boundingBox はピクセル座標
+    const wNorm = w / Math.max(1, rw)
     const eyeDist = Math.hypot(e1.x - e0.x, e1.y - e0.y)
-    if (!Number.isFinite(eyeDist) || eyeDist < w * 0.16 || eyeDist > w * 0.82) return false
+    if (!Number.isFinite(eyeDist) || eyeDist < wNorm * 0.16 || eyeDist > wNorm * 0.82) return false
     const eyeMidY = (e0.y + e1.y) * 0.5
     // 目 → 鼻 → 口 の基本的な上下関係を検証
     if (mouth.y <= eyeMidY + eyeDist * 0.16) return false
